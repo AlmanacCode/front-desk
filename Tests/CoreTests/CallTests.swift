@@ -47,6 +47,32 @@ struct CallTests {
         #expect(await engine.inputs.count == 2)
     }
 
+    @Test func selectionAloneDoesNotConfirmClickingAWebRowLabel() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        func sidebar(selected: Bool) -> Element {
+            let label = Element(
+                role: "AXStaticText", identity: ElementIdentity("link-label"), locator: ElementLocator("link-label"),
+                value: "Second page")
+            let row = Element(
+                role: "AXRow", identity: ElementIdentity("link-row"), roleDescription: "row", selected: selected,
+                children: [label])
+            return Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [row])
+        }
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(onInput: 0, sidebar(selected: false))
+        let open = line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))
+        let initial = await call([open], engine: engine, sessions: sessions).run()
+        #expect(initial.output.contains("6 element Value: Second page"))
+
+        await engine.showingSheet(onInput: 1, sidebar(selected: true))
+        let click = line("click 6", .click(target: .element(id: ElementID(6)), options: Click()))
+        let reply = await call([click], engine: engine, sessions: sessions).run()
+        #expect(reply.problem?.type == .outcomeUnknown)
+        #expect(reply.output.contains("row (selected)"))
+        #expect(await engine.inputs.count == 2)
+    }
+
     @Test func typingWithAnUnverifiedReceiptSucceedsWhenTheFocusedValueChanges() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
