@@ -30,6 +30,7 @@ struct AgentConnectionsTests {
 
         var connections = AgentConnections(supportDirectory: support)
         connections.home = home
+        connections.brewBins = []
         connections.bundle = bundle
         let result = connections.connect()
 
@@ -79,6 +80,94 @@ struct AgentConnectionsTests {
         try Data("user command".utf8).write(to: link)
         #expect(connections.connect().command == nil)
         #expect(try String(contentsOf: link, encoding: .utf8) == "user command")
+    }
+
+    @Test func connectionRetryReportsActualFilesAndKeepsUserConfiguration() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: "fd-connect-\(UUID())")
+        defer { try? files.removeItem(at: root) }
+        let home = root.appending(path: "home")
+        let bundle = root.appending(path: "Front Desk.app")
+        let support = root.appending(path: "support")
+        let source = bundle.appending(path: "Contents/Resources/skill")
+        let target = bundle.appending(path: "Contents/Helpers/computer")
+        let brewBin = root.appending(path: "brew/bin")
+        for directory in [home, source, support, brewBin, target.deletingLastPathComponent()] {
+            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try Data("skill".utf8).write(to: source.appending(path: "SKILL.md"))
+        try Data().write(to: target)
+        var connections = AgentConnections(supportDirectory: support)
+        connections.bundle = bundle
+        connections.home = home
+        connections.brewBins = [brewBin]
+        #expect(connections.connect().agents.isEmpty)
+        let local = home.appending(path: ".local/bin/computer")
+        #expect(local.resolvingSymlinksInPath() == target.resolvingSymlinksInPath())
+
+        let brew = brewBin.appending(path: "computer")
+        try files.createSymbolicLink(at: brew, withDestinationURL: target)
+        let skills = home.appending(path: ".claude/skills")
+        let configDir = home.appending(path: ".codex")
+        for directory in [skills.deletingLastPathComponent(), configDir] {
+            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try Data("keep".utf8).write(to: skills)
+        let config = configDir.appending(path: "config.toml")
+        let malformed = CodexSandbox.begin + "\nuser_setting = true\n"
+        try malformed.write(to: config, atomically: true, encoding: .utf8)
+        let failed = connections.connect()
+        #expect(failed.command == brew)
+        #expect(!files.fileExists(atPath: local.path))
+        #expect(failed.agents.count == 2)
+        #expect(failed.agents.allSatisfy { !$0.connected && $0.issue != nil })
+        #expect(try String(contentsOf: config, encoding: .utf8) == malformed)
+        #expect(CodexConfig(home: home).remove() == [config.path])
+
+        try files.removeItem(at: skills)
+        try Data("sandbox_mode = \"workspace-write\"\n".utf8).write(to: config)
+        let repaired = connections.connect()
+        #expect(repaired.agents.allSatisfy { $0.connected })
+        #expect(repaired.codexSandboxOn)
+        #expect(connections.connect() == repaired)
+        #expect(CodexConfig(home: home).remove().isEmpty)
+        #expect(CodexConfig(home: home).remove().isEmpty)
+    }
+
+    @Test func aSymlinkedConfigKeepsItsLinkAndReportsUnwritableOrConflictingTargets() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: "fd-config-\(UUID())")
+        let home = root.appending(path: "home")
+        let parents = root.appending(path: "dotfiles")
+        let target = parents.appending(path: "shared.toml")
+        let link = home.appending(path: ".codex/config.toml")
+        defer {
+            try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parents.path)
+            try? files.removeItem(at: root)
+        }
+        try files.createDirectory(at: parents, withIntermediateDirectories: true)
+        try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: link, withDestinationURL: target)
+        let socket = root.appending(path: "host.sock")
+        let config = CodexConfig(home: home)
+        let userProfile = "[permissions.front-desk]\nextends = \":workspace\"\n"
+        try userProfile.write(to: target, atomically: true, encoding: .utf8)
+        if case .skipped = config.configure(socket: socket, mcpCommand: nil).sandbox {
+            #expect(try String(contentsOf: target, encoding: .utf8) == userProfile)
+        } else {
+            Issue.record("The user's profile was not recognized")
+        }
+
+        let native = "sandbox_mode = \"workspace-write\"\n"
+        try native.write(to: target, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: parents.path)
+        #expect(config.configure(socket: socket, mcpCommand: nil).sandbox == nil)
+        #expect(try String(contentsOf: target, encoding: .utf8) == native)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parents.path)
+        #expect(config.configure(socket: socket, mcpCommand: nil).sandbox == .on)
+        #expect(try files.destinationOfSymbolicLink(atPath: link.path) == target.path)
+        #expect(CodexConfig(home: home).remove().isEmpty)
+        #expect(try String(contentsOf: target, encoding: .utf8) == native)
     }
 
     @Test func aUserOwnedRegistrationIsNeverReplaced() {

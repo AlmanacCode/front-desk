@@ -42,6 +42,7 @@ public enum EngineError: Error, Sendable, Equatable {
         case textNotFound
         case textAmbiguous(count: Int)
         /// An Accessibility or Screen Recording switch is off.
+        case screenAccessOff
         case permissionMissing
         /// The screen is locked or asleep.
         case screenLocked
@@ -94,6 +95,8 @@ public enum EngineError: Error, Sendable, Equatable {
                 .outcomeUnknown,
                 detail: "Front Desk could not confirm what happened. Check the app before you repeat the command.",
                 effect: .unknown)
+        case .refused(.screenAccessOff):
+            .screenAccessOff
         case .refused(.permissionMissing):
             Problem(
                 .permissionMissing,

@@ -41,13 +41,19 @@ Front Desk checks for signed updates once a day through Sparkle. It installs an 
 
 ## First run
 
-Open **Front Desk** once to complete setup:
+Open **Front Desk** from Applications in Finder. If you opened it from a download or disk image,
+drag the app to Applications, then open the copy there. Your own Applications folder also works.
 
-1. **Click Let's go.** Setup links the `computer` command and writes the skill for Claude Code, Codex, and Gemini CLI.
-2. **Turn on Accessibility.** Setup opens System Settings and highlights **Front Desk**. Turn on the switch so agents can click and type.
-3. **Turn on Screen Recording.** Setup opens the Screen Recording list and highlights **Front Desk**. Turn on the switch so agents can see windows and show the live view.
-4. **Watch the practice run.** A practice agent writes on a postcard window behind setup without moving your pointer. Press `⌃⌘⎋` to trigger Stop.
-5. **Click Done.** Setup lists each connected agent, shows the menu shortcut (`⌃⌘C`), and gives a sample prompt. Front Desk opens at login after setup finishes.
+1. **Turn on Accessibility.** This lets agents read and operate apps. Use **Open System Settings**, then turn on Front Desk under **Privacy & Security → Accessibility**.
+2. **Choose whether to enable Screen Recording.** Enable it for screenshots and live view, or continue without it. If macOS offers **Quit & Reopen**, choose it, then open Front Desk again if needed. macOS may ask for additional consent the first time you capture a window.
+3. **Try or skip practice.** Front Desk shows which agents it connected. If a connection fails, check the path shown and click **Retry**.
+4. **Click Done.** You can turn on **Open at login** from the final screen or from Settings.
+
+If a switch keeps turning off, click **I’ve turned it on** in setup. Check the copies listed there. Remove the outdated or ambiguous Front Desk row with **−**, then use **+** to add the exact app path shown. If the switch is locked, ask an administrator.
+
+Run `computer doctor` to see the active app, your shell’s `computer` target, and the next step.
+It runs in the background. Open **Resume Setup** or **Turn On Screen Access** in the Front Desk
+menu when you want to change setup. Homebrew provides the command link for a cask install.
 
 ## Use it with your agent
 

@@ -67,7 +67,6 @@ struct SetupCardTests {
         try draw(
             RemoveSheet(appName: "Front Desk", actions: SettingsWindow.Actions(), left: []),
             NSSize(width: 440, height: 200), "72-remove-done")
-        try draw(SettlingInView(), SettlingIn.size, "73-settling-in")
     }
 
     /// The ring that finds the menu bar item, drawn as it looks around the real glyph in a menu bar.
@@ -133,7 +132,7 @@ struct SetupCardTests {
     /// `setup_declined` without a card.
     @Test func beforeSetupAnAgentWaitsThenIsDeclined() async throws {
         let setup = Setup.preview(screen: .hello)
-        guard !Setup.missing().isEmpty, !setup.isFinished else { return }
+        guard !setup.decision.allowsApps, !setup.isFinished else { return }
         let card = SetupCard(onScreen: false)
         let gate = SetupGate(setup: setup, card: card)
         defer { UserDefaults.standard.removeObject(forKey: "setupDeclinedAt") }
@@ -143,7 +142,7 @@ struct SetupCardTests {
             deadline: Deadline(fromNow: .milliseconds(1_600)))
         #expect(waiting?.type == .setupInProgress)
         #expect(waiting?.exitStatus == 75)
-        #expect(waiting?.detail.contains("A setup card is open on your Mac.") == true)
+        #expect(waiting?.detail.contains("in Finder to finish setup") == true)
         #expect(card.form == .contact(agent: "Claude Code", app: "Notes"))
         #expect(card.needsYou)
         gate.declined()

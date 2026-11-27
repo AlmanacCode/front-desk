@@ -20,17 +20,15 @@ extension Timing {
     /// 1.4 s: a stamp stays in view this long before the next step opens by itself.
     static let setupStampHold: Duration = .milliseconds(1_400)
 
-    /// 5 s: a setup step started by setup itself (a relaunch, the next screen) takes the keyboard
-    /// only after the user has typed, clicked and scrolled nowhere for this long. Typing pauses
-    /// between words and sentences are well under it, so a window never catches the next word.
-    static let setupIdleBeforeFocus: Duration = .seconds(5)
-
-    /// 3 s: the next switch's announcement stays up this long before setup asks macOS for it, so
-    /// the user reads what macOS is about to say before it says it.
+    /// How long the Settings illustration holds its first panel.
     static let setupAnnounce: Duration = .seconds(3)
 
-    /// 20 s: with no switch change for this long, the guide card adds how to find the right row.
-    static let setupStuck: Duration = .seconds(20)
+    /// After a few seconds in Settings with no effective grant, show the exact row repair.
+    static let setupStuck: Duration = .seconds(8)
+    static let settingsAXTimeout: Float = 0.15
+    static let permissionProbeSeconds: Double = 2
+    static let permissionProbeLimit: Duration = .seconds(2)
+    static let permissionProbePoll: Duration = .milliseconds(50)
 
     /// 2 s: System Settings closed for this long counts as the user leaving it, not as a pane
     /// change (which briefly has no window).
@@ -46,10 +44,6 @@ extension Timing {
 
     /// 1.6 s: the "Stopped" stamp stays before the last screen opens.
     static let practiceStoppedHold: Duration = .milliseconds(1_600)
-
-    /// 0.8 s: "Settling in…" shows at least this long before the app copies itself into
-    /// Applications and reopens, so the line is read rather than flashed.
-    static let settlingIn: Duration = .milliseconds(800)
 
     /// 4 s: the ring stays around the menu bar item this long after the tag lands there: long
     /// enough to look up and find it, short enough not to linger.

@@ -4,6 +4,7 @@
 import AppKit
 import ApplicationServices
 import Core
+import Wire
 
 /// Finds this app's row in the System Settings list that is open, through System Settings'
 /// accessibility tree, so setup can ring it. Needs the first switch: before it is on, macOS lets
@@ -23,54 +24,62 @@ final class SettingsRowFinder {
         }
     }
 
-    /// The row found last time: re-reading its frame is cheap; searching the tree is not.
-    private var row: AXUIElement?
     private var lastSearch: ContinuousClock.Instant?
+    private var cached: Target?
 
-    /// The target to ring now, or nil when System Settings is not open or cannot be read.
-    func find(appName: String, at now: ContinuousClock.Instant) -> Target? {
+    /// A ring is an aid for a unique visible match in the expected pane. The instructions work
+    /// without the tree, and nothing here scrolls or changes another app's UI.
+    func find(appName: String, permission: Permission, at now: ContinuousClock.Instant) -> Target? {
         guard AXIsProcessTrusted(),
-            let settings = NSRunningApplication.runningApplications(withBundleIdentifier: SystemSettings.bundleID)
-                .first
-        else { return nil }
-        if let row, let frame = visibleFrame(of: row) { return .row(frame) }
-        // 1 s between searches: a search walks a few hundred elements of another app.
-        if let lastSearch, now - lastSearch < Timing.setupFacts { return nil }
-        lastSearch = now
+            let settings = NSRunningApplication.runningApplications(withBundleIdentifier: SystemSettings.bundleID).first
+        else {
+            reset()
+            return nil
+        }
         let application = AXUIElementCreateApplication(settings.processIdentifier)
-        // 0.25 s per call: a System Settings that hangs must not stall setup's window.
-        AXUIElementSetMessagingTimeout(application, 0.25)
-        guard let window = Self.element(application, kAXFocusedWindowAttribute) else { return nil }
-        var found: AXUIElement?
-        var add: AXUIElement?
+        AXUIElementSetMessagingTimeout(application, Timing.settingsAXTimeout)
+        guard let window = Self.element(application, kAXFocusedWindowAttribute),
+            Self.isExpectedPane(Self.string(window, kAXTitleAttribute), permission: permission)
+        else {
+            reset()
+            return nil
+        }
+        if let lastSearch, now - lastSearch < Timing.setupFacts { return cached }
+        lastSearch = now
+        var rows: [NSRect] = []
+        var matches = 0
         Self.walk(window) { element, role in
             if role == kAXStaticTextRole, Self.string(element, kAXValueAttribute) == appName {
-                found = Self.rowContaining(element)
-            } else if role == kAXButtonRole, add == nil, Self.isAddButton(element) {
-                add = element
+                matches += 1
+                if let row = Self.rowContaining(element), let frame = Self.visibleFrame(of: row) {
+                    rows.append(frame)
+                }
             }
-            return found == nil
+            return matches < 2
         }
-        if let found {
-            row = found
-            AXUIElementPerformAction(found, "AXScrollToVisible" as CFString)
-            return visibleFrame(of: found).map(Target.row)
-        }
-        return add.flatMap { Self.frame($0) }.map(Target.addButton)
+        cached = Self.unambiguousRow(matches: matches, visible: rows)
+        return cached
     }
 
-    /// Forgets the row, for the next switch or the next visit.
+    static func isExpectedPane(_ title: String?, permission: Permission) -> Bool {
+        switch permission {
+        case .accessibility: title == "Accessibility"
+        case .screenRecording: title == "Screen Recording" || title == "Screen & System Audio Recording"
+        }
+    }
+
+    static func unambiguousRow(matches: Int, visible: [NSRect]) -> Target? {
+        matches == 1 && visible.count == 1 ? visible.first.map(Target.row) : nil
+    }
+
     func reset() {
-        row = nil
+        cached = nil
         lastSearch = nil
     }
 
     /// The row's frame, or nil when it is gone or scrolled out of its list.
-    private func visibleFrame(of element: AXUIElement) -> NSRect? {
-        guard let frame = Self.frame(element) else {
-            row = nil
-            return nil
-        }
+    private static func visibleFrame(of element: AXUIElement) -> NSRect? {
+        guard let frame = Self.frame(element) else { return nil }
         var parent = Self.element(element, kAXParentAttribute)
         while let current = parent {
             if Self.string(current, kAXRoleAttribute) == kAXScrollAreaRole {
@@ -82,21 +91,16 @@ final class SettingsRowFinder {
         return frame
     }
 
-    /// The + under a privacy list: titled "+", or described as "Add".
-    private static func isAddButton(_ button: AXUIElement) -> Bool {
-        if string(button, kAXTitleAttribute) == "+" { return true }
-        return string(button, kAXDescriptionAttribute)?.localizedCaseInsensitiveCompare("add") == .orderedSame
-    }
-
-    /// The row holding the name: the nearest parent wide enough to also hold the switch.
-    private static func rowContaining(_ text: AXUIElement) -> AXUIElement {
+    /// Match a row containing a switch. Changed Settings layouts use the manual path.
+    private static func rowContaining(_ text: AXUIElement) -> AXUIElement? {
         var current = text
         for _ in 0..<4 {
-            guard let parent = element(current, kAXParentAttribute), let frame = frame(parent) else { break }
+            guard let parent = element(current, kAXParentAttribute) else { return nil }
+            let role = string(parent, kAXRoleAttribute)
+            if role == kAXRowRole { return parent }
             current = parent
-            if frame.width > 300 { break }
         }
-        return current
+        return nil
     }
 
     /// Visits the tree breadth first until `visit` returns false, at most 4,000 elements.

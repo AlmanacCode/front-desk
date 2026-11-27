@@ -19,6 +19,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let stopAll: @MainActor () -> Void
         /// Opens setup at the switches that are off.
         let fix: @MainActor () -> Void
+        var resume: @MainActor () -> Void = {}
+        var enableScreen: @MainActor () -> Void = {}
+        var screenDisabled: @MainActor () -> Bool = { false }
+        var unfinished: @MainActor () -> Bool = { false }
         let settings: @MainActor () -> Void
         let copyReport: @MainActor () -> Void
         let quit: @MainActor () -> Void
@@ -81,7 +85,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             header.image = AgentIcons.menuImage(for: model.working[0].agent)
         }
         menu.addItem(header)
-        if !model.switchesOff.isEmpty { menu.addItem(entry("Fix it", #selector(fix))) }
+        if actions.unfinished() { menu.addItem(entry("Resume Setup…", #selector(resume))) }
+        if model.switchesOff.contains(.accessibility) { menu.addItem(entry("Fix it", #selector(fix))) }
+        if actions.screenDisabled() || model.switchesOff.contains(.screenRecording) {
+            menu.addItem(entry("Turn On Screen Access…", #selector(enableScreen)))
+        }
         if model.keyboardElsewhere { menu.addItem(label(MenuText.keyboardElsewhere)) }
         // With one agent the header already says what it is doing.
         for session in model.working {
@@ -151,6 +159,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func settings() { actions.settings() }
     @objc private func stopAll() { actions.stopAll() }
+    @objc private func resume() { actions.resume() }
+    @objc private func enableScreen() { actions.enableScreen() }
     @objc private func fix() { actions.fix() }
     @objc private func copyReport() { actions.copyReport() }
     @objc private func quit() { actions.quit() }

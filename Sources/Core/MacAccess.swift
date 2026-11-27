@@ -19,6 +19,7 @@ public struct MacAccess: Sendable {
     /// Where the person's keyboard is, and giving it back.
     public var keyboard: Keyboard
     /// Whether the screen can be used and typing reaches apps.
+    public var screenProblem: @Sendable () async -> Problem?
     public var macState: @Sendable () -> MacState
     /// The user's last click, scroll or key press in the app with this pid, as the activity tap saw
     /// it; never Front Desk's own input.
@@ -57,13 +58,15 @@ public struct MacAccess: Sendable {
         isHidden: @escaping @Sendable (Int32) async -> Bool = { _ in false },
         pointsMiss: @escaping @Sendable (Window) async -> PointsMiss? = { _ in nil },
         windowExists: @escaping @Sendable (Window) -> Bool? = { _ in false },
-        onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] }
+        onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] },
+        screenProblem: @escaping @Sendable () async -> Problem? = { nil }
     ) {
         self.focus = focus
         self.focusedWindow = focusedWindow
         self.watchSettle = watchSettle
         self.keyboard = keyboard
         self.macState = macState
+        self.screenProblem = screenProblem
         self.lastUserInput = lastUserInput
         self.lastUserInputAnywhere = lastUserInputAnywhere
         self.windows = windows

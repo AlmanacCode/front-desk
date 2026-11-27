@@ -36,6 +36,14 @@ public struct Problem: Error, Sendable, Equatable, Codable {
         self.instance = instance
     }
 
+    public static var screenAccessOff: Problem {
+        Problem(
+            .screenAccessOff,
+            detail:
+                "Screenshots and live view need screen access. Ask the user to choose Turn On Screen Access in the Front Desk menu."
+        )
+    }
+
     /// The process exit status the CLI uses for this problem. The 64–77 values are BSD's
     /// sysexits.h codes, so scripts can tell "fix the command" from "try again later".
     public var exitStatus: Int32 {
@@ -100,6 +108,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case menuNotFound = "menu_not_found"
     case setupInProgress = "setup_in_progress"
     case setupDeclined = "setup_declined"
+    case screenAccessOff = "screen_access_off"
     case permissionMissing = "permission_missing"
     case keyboardReturned = "keyboard_returned"
     case deadlineReached = "deadline_reached"
@@ -137,9 +146,10 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .actionNotFound: "The element has no such action"
         case .textNotFound: "The text is not in the element"
         case .menuNotFound: "No menu item has that path"
-        case .setupInProgress: "Setup is open on the user's screen"
+        case .setupInProgress: "Front Desk setup is incomplete"
         case .setupDeclined: "The user chose not to set up Front Desk"
         case .permissionMissing: "A switch was turned off"
+        case .screenAccessOff: "Screen access is off"
         case .keyboardReturned: "The user's keyboard was given back"
         case .deadlineReached: "The shell's time limit came first"
         case .scriptError: "Your code threw an error"
@@ -154,7 +164,9 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .computerNotRunning, .versionMismatch, .screenLocked, .appQuit, .appNotResponding, .windowNotOpen,
             .windowNotVisible:
             .unavailable
-        case .sandboxBlocked, .userStopped, .inputBlocked, .permissionMissing, .setupDeclined, .needsFront: .needsAuth
+        case .sandboxBlocked, .userStopped, .inputBlocked, .permissionMissing, .screenAccessOff, .setupDeclined,
+            .needsFront:
+            .needsAuth
         case .invalidCommand, .appProtected, .appNotFound, .appAmbiguous, .appNotChosen, .windowNotFound,
             .elementUnknown,
             .elementNotSettable, .actionNotFound, .textNotFound, .menuNotFound:

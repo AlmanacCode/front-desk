@@ -18,6 +18,7 @@ final class SetupGate {
     private var contacted: String?
     /// Set by "Not now" while a call waits, so that call answers at once.
     private var declinedNow = false
+    private var accepted = false
 
     private static let declinedKey = "setupDeclinedAt"
 
@@ -30,17 +31,21 @@ final class SetupGate {
     func admit(
         agent: String, session: SessionKey, app: String?, shell: AgentShell, deadline: Deadline
     ) async -> Problem? {
-        var missing = Setup.missing()
-        if missing.isEmpty { return passed(agent: agent, session: session, app: app) }
-        if setup.isFinished { return lost(missing) }
+        let decision = setup.decision
+        if decision.allowsApps { return passed(agent: agent, session: session, app: app) }
+        if decision.step == .move {
+            return Problem(.permissionMissing, detail: InstalledApp.moveInstruction)
+        }
+        if setup.isFinished { return lost() }
         if let declined = declinedAt, Date().timeIntervalSince(declined) < Timing.setupDeclinedQuiet.timeInterval {
             return Self.declined
         }
-        if !setup.isWindowVisible, card.form == nil || isContact {
+        if card.form == nil || isContact, MacStatus.current().screen == .unlocked {
             card.show(.contact(agent: agent, app: app))
         }
         contacted = agent
         declinedNow = false
+        guard accepted else { return inProgress }
         let cap = min(Timing.userWaitCap(for: shell), deadline.remaining - Timing.lineReserve)
         let started = ContinuousClock.now
         while ContinuousClock.now - started < cap {
@@ -50,15 +55,15 @@ final class SetupGate {
                 break
             }
             if declinedNow { return Self.declined }
-            missing = Setup.missing()
-            if missing.isEmpty { return passed(agent: agent, session: session, app: app) }
+            if setup.decision.allowsApps { return passed(agent: agent, session: session, app: app) }
         }
         Log.setup.notice("A call waited for setup until its shell's limit")
-        return Self.inProgress
+        return inProgress
     }
 
     /// "Let's go": the trip, straight away; Hello is skipped, the user knows why they are here.
     func letsGo() {
+        accepted = true
         card.hide()
         setup.startForAgent()
     }
@@ -67,19 +72,22 @@ final class SetupGate {
     func declined() {
         declinedAt = Date()
         declinedNow = true
+        accepted = false
         contacted = nil
         if isContact { card.hide() }
     }
 
-    /// `computer setup`: the user said yes to their agent, so setup opens, without taking the keyboard.
+    /// The CLI offers a passive invitation. Only a click inside the card opens setup.
     func openSetup() -> String {
-        guard !Setup.missing().isEmpty else {
+        if setup.decision.step == .move { return InstalledApp.moveInstruction }
+        if setup.decision.step == .finish && setup.isFinished {
             return "Front Desk is already set up. Run your command again."
         }
         declinedAt = nil
-        if isContact { card.hide() }
-        setup.openForAgent()
-        return "Setup is open on the user's screen. Tell them it's there; when they finish, run your command again."
+        if card.form == nil || isContact, MacStatus.current().screen == .unlocked {
+            card.show(.contact(agent: contacted ?? "An agent", app: nil))
+        }
+        return "Open \(setup.appPath) in Finder to finish setup."
     }
 
     private var isContact: Bool {
@@ -90,6 +98,7 @@ final class SetupGate {
     private func passed(agent: String, session: SessionKey, app: String?) -> Problem? {
         if contacted == agent {
             contacted = nil
+            accepted = false
             card.show(.carryingOn(agent: agent, app: app, session: session))
         } else if isContact {
             card.hide()
@@ -97,18 +106,11 @@ final class SetupGate {
         return nil
     }
 
-    /// A switch went off after setup. Without the first, nothing can work; without only the screen
-    /// switch, reading and acting still can, and what needs the screen says so itself.
-    private func lost(_ missing: [Permission]) -> Problem? {
-        if !setup.isWindowVisible, card.form == nil, let first = missing.first {
-            card.show(.fix(first))
-        }
-        guard missing.contains(.accessibility) else { return nil }
+    private func lost() -> Problem {
+        if card.form == nil { card.show(.fix(.accessibility)) }
         return Problem(
             .permissionMissing,
-            detail: "Front Desk can no longer use apps because one of its switches was turned off, so nothing "
-                + "ran. A card on the user's screen shows how to turn it back on; ask them to do that, then run "
-                + "the command again.")
+            detail: "Front Desk needs Accessibility. Open \(setup.appPath) in Finder to restore it.")
     }
 
     private var declinedAt: Date? {
@@ -116,11 +118,10 @@ final class SetupGate {
         set { UserDefaults.standard.set(newValue, forKey: Self.declinedKey) }
     }
 
-    static var inProgress: Problem {
+    var inProgress: Problem {
         Problem(
             .setupInProgress,
-            detail: "Setup is open on the user's screen, so nothing ran yet. Tell the user in one line: "
-                + "\"A setup card is open on your Mac.\" Then run the same command again, and don't end your turn.")
+            detail: "Nothing ran. Open \(setup.appPath) in Finder to finish setup, then retry.")
     }
 
     static var declined: Problem {

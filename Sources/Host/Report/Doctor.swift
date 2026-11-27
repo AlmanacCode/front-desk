@@ -11,12 +11,26 @@ import Wire
 struct Doctor: Sendable {
     let engine: any Engine
     let bundleID: String
+    var bundle: URL? = nil
     /// The Stop shortcut, the activity tap, the keyboard and the Mac's state, read fresh for each
     /// report.
     let safety: @Sendable () async -> SafetyStatus
+    var facts: @Sendable () async -> SetupDecision.Facts? = { nil }
 
-    func report(deadline: Deadline) async -> DoctorReport {
+    func report(deadline: Deadline, commandOnPath: String? = nil) async -> DoctorReport {
         let permissions = Permissions.status()
+        let installed = bundle.map { InstalledApp.isAllowed($0) } ?? true
+        let copy = bundle?.resolvingSymlinksInPath()
+        let expected = copy?.appending(path: "Contents/Helpers/computer").path
+        let resolved = commandOnPath.flatMap { $0.isEmpty ? nil : URL(filePath: $0).resolvingSymlinksInPath().path }
+        let wrongCommand = resolved != nil && expected != nil && resolved != expected
+        var setup =
+            await facts()
+            ?? .init(
+                installed: installed,
+                live: Dictionary(uniqueKeysWithValues: permissions.map { ($0.permission, $0.granted) }))
+        setup.wrongCopy = wrongCommand
+        let decision = SetupDecision(setup)
         let engineStatus: EngineStatus
         do {
             let health = try await engine.health(deadline: deadline)
@@ -40,7 +54,9 @@ struct Doctor: Sendable {
             safety: safety,
             output: Self.text(
                 host: host, bundleID: bundleID, macOS: macOS, permissions: permissions, engine: engineStatus,
-                safety: safety))
+                safety: safety, step: decision.step, path: copy?.path, command: commandOnPath, resolved: resolved,
+                limited: !decision.allowsScreen),
+            setupBlocked: !decision.allowsApps)
     }
 
     /// The report in plain words. Agents read it and repeat it to the user, so it names switches by
@@ -48,18 +64,26 @@ struct Doctor: Sendable {
     /// keeps agents from working; ! marks what stops only some of their work, for now.
     static func text(
         host: Software, bundleID: String, macOS: String, permissions: [PermissionStatus], engine: EngineStatus,
-        safety: SafetyStatus
+        safety: SafetyStatus, step: SetupDecision.Step? = nil, path: String? = nil,
+        command: String? = nil, resolved: String? = nil, limited: Bool? = nil
     ) -> String {
         var lines = ["Front Desk \(host.version) is running."]
+        if let path { lines.append("App: \(path)") }
+        if let command {
+            if let resolved {
+                lines.append("computer on PATH: \(command) → \(resolved)")
+            } else {
+                lines.append("computer on PATH: unavailable")
+            }
+        }
         for status in permissions {
             let (mark, state) = status.granted ? ("✓", "on") : ("✗", "off")
             let permission = status.permission
             lines.append("\(mark) \(permission.benefit) (macOS \(permission.systemName)): \(state)")
-            if permission == .screenRecording, !status.granted {
-                lines.append(
-                    "! Live view: off until that switch is on, so the user can't watch agents in windows they can't see."
-                )
-            }
+        }
+        let screenOff = limited ?? !permissions.contains { $0.permission == .screenRecording && $0.granted }
+        if screenOff, permissions.contains(where: { $0.permission == .accessibility && $0.granted }) {
+            lines.append("! " + SetupDecision.limitedMessage)
         }
         switch engine.state {
         case .ready:
@@ -77,14 +101,33 @@ struct Doctor: Sendable {
         lines += safetyLines(safety)
         lines.append("macOS \(macOS) · \(bundleID)")
         lines.append("")
-        if DoctorReport.isReady(permissions: permissions, engine: engine, safety: safety) {
-            lines.append("Ready.")
-        } else if !permissions.allSatisfy(\.granted) {
-            lines.append(
-                "Not ready. Ask the user to turn on the switches marked off: Front Desk's setup shows how. "
-                    + "It opens from Front Desk's menu bar item, then Fix it.")
-        } else {
-            lines.append("Not ready. Tell the user what the lines marked ✗ say.")
+        let actual =
+            step
+            ?? SetupDecision(
+                .init(
+                    installed: true,
+                    live: Dictionary(uniqueKeysWithValues: permissions.map { ($0.permission, $0.granted) }))
+            ).step
+        switch actual {
+        case .move: lines.append(InstalledApp.moveInstruction)
+        case .chooseCopy:
+            lines.append("Run “\(path ?? "Front Desk.app")/Contents/Helpers/computer” instead of the command on PATH.")
+        case .permission(.accessibility), .repair(.accessibility):
+            lines.append("Open \(path ?? "Front Desk") in Finder to finish Accessibility setup.")
+        case .reopen(.accessibility), .restart(.accessibility):
+            lines.append("Reopen \(path ?? "Front Desk") in Finder so macOS can apply Accessibility.")
+        default:
+            if DoctorReport.isReady(permissions: permissions, engine: engine, safety: safety) {
+                if screenOff {
+                    lines.append("To turn on screen access, choose Turn On Screen Access in the Front Desk menu.")
+                } else if command == "", let path {
+                    lines.append("Run “\(path)/Contents/Helpers/computer” to use Front Desk.")
+                } else {
+                    lines.append("Ready.")
+                }
+            } else {
+                lines.append("Not ready. Tell the user what the lines marked ✗ say.")
+            }
         }
         return lines.joined(separator: "\n")
     }

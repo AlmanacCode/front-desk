@@ -3,7 +3,6 @@
 
 import AppKit
 import Core
-import CoreGraphics
 import Darwin
 import Wire
 
@@ -11,9 +10,15 @@ import Wire
 // Sockets also get SO_NOSIGPIPE, but that does not cover the child's pipes.
 signal(SIGPIPE, SIG_IGN)
 
-// Setup's fresh look at the screen switch: a new process reads it without a running one's old answer.
-if CommandLine.arguments.contains(SetupLaunch.screenCheckArgument) {
-    exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
+// No app startup, prompts or agent files on the fresh process path.
+if let check = CommandLine.arguments.firstIndex(of: PermissionProbe.argument),
+    let value = CommandLine.arguments.dropFirst(check + 1).first,
+    let permission = Permission(rawValue: value)
+{
+    let granted = Permissions.live(permission)
+    Log.setup.info("Permission check \(permission.rawValue, privacy: .public) granted=\(granted)")
+    FileHandle.standardOutput.write(Data((granted ? "granted\n" : "denied\n").utf8))
+    exit(granted ? 0 : 1)
 }
 
 guard let bundleID = Bundle.main.bundleIdentifier else {

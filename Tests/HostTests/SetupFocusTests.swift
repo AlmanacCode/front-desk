@@ -19,11 +19,11 @@ struct SetupFocusTests {
         #expect(SetupFocus.userClick.takesKeyboard(lastInput: typed(0.1), now: now))
     }
 
-    @Test func aStepSetupStartedWaitsForTheUserToPause() {
+    @Test func aStepSetupStartedNeverTakesTheKeyboard() {
         #expect(!SetupFocus.setupStep.takesKeyboard(lastInput: typed(0.2), now: now))
         #expect(!SetupFocus.setupStep.takesKeyboard(lastInput: typed(4.9), now: now))
-        #expect(SetupFocus.setupStep.takesKeyboard(lastInput: typed(5), now: now))
-        #expect(SetupFocus.setupStep.takesKeyboard(lastInput: nil, now: now))
+        #expect(!SetupFocus.setupStep.takesKeyboard(lastInput: typed(5), now: now))
+        #expect(!SetupFocus.setupStep.takesKeyboard(lastInput: nil, now: now))
     }
 
     /// The relaunch for the screen switch was the case that held the keyboard for 20 s while the

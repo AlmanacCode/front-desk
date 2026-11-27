@@ -252,8 +252,12 @@ final class LiveView: NSObject {
         }
     }
 
+    var screenAccess = true {
+        didSet { if oldValue != screenAccess { reconcile() } }
+    }
+
     private func reconcile() {
-        let wanted = Array(recency.filter { shows($0) }.prefix(StackLayout.visibleTiles))
+        let wanted = screenAccess ? Array(recency.filter { shows($0) }.prefix(StackLayout.visibleTiles)) : []
         for (key, tile) in tiles where !wanted.contains(key) {
             tiles[key] = nil
             tile.leave(reduceMotion: Self.reduceMotion)

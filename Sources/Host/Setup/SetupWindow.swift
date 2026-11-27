@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Front Desk contributors
 
 import AppKit
+import Core
 import SwiftUI
 
 /// Setup's one window: paper, no title, the size of a postcard laid flat. It comes forward and
@@ -43,22 +44,34 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         content.sizingOptions = []
         window.contentView = content
         window.delegate = self
-        window.center()
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
     }
 
     var isVisible: Bool { window.isVisible }
 
+    var number: Int { window.windowNumber }
+
     var frame: NSRect { window.frame }
 
-    /// Shows the window. Activating takes the keyboard; without it the window comes forward but
-    /// whatever the user is typing into keeps it.
-    func present(activate: Bool) {
-        if activate {
-            NSApplication.shared.activate()
-            window.makeKeyAndOrderFront(nil)
-        } else {
-            window.orderFrontRegardless()
+    /// Place a deliberate open at the pointer, including when an existing window was on another display.
+    func present() {
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        if let screen {
+            let area = screen.visibleFrame
+            let width = min(window.frame.width, area.width)
+            let height = min(window.frame.height, area.height)
+            window.setFrame(
+                NSRect(x: area.midX - width / 2, y: area.midY - height / 2, width: width, height: height),
+                display: true)
         }
+        NSApplication.shared.unhide(nil)
+        NSApplication.shared.activate()
+        window.makeKeyAndOrderFront(nil)
+        let id = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+        Log.setup.notice(
+            "Setup displayed screen=\(id.map { $0.stringValue } ?? "unknown") frame=\(NSStringFromRect(self.frame), privacy: .public) key=\(self.window.isKeyWindow)"
+        )
     }
 
     func close() {
@@ -110,7 +123,6 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         let covering = NSRect(
             x: postcard.midX - frame.width / 2, y: postcard.midY - frame.height / 2, width: frame.width,
             height: frame.height)
-        window.orderFrontRegardless()
         animate(to: covering, duration: 0.7)
     }
 

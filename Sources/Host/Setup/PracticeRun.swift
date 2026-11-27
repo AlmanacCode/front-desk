@@ -87,7 +87,6 @@ final class PracticeRun {
     /// On macOS 15 and later, the first look at a window raises macOS's own screen question.
     let asksScreenQuestion = ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 15
 
-    private let stopAll: @Sendable () -> Void
     private let finished: @MainActor () -> Void
     @ObservationIgnored private var process: Process?
     @ObservationIgnored private var window: SetupWindow?
@@ -98,8 +97,7 @@ final class PracticeRun {
     @ObservationIgnored private var pending = ""
     @ObservationIgnored private var attempts = 0
 
-    init(stopAll: @escaping @Sendable () -> Void, finished: @escaping @MainActor () -> Void) {
-        self.stopAll = stopAll
+    init(finished: @escaping @MainActor () -> Void) {
         self.finished = finished
     }
 
@@ -157,9 +155,10 @@ final class PracticeRun {
         }
     }
 
-    /// "Stop" on setup's window: the same Stop as the menu's.
+    /// The practice button stops only the postcard. The global shortcut still stops all agents.
     func stop() {
-        stopAll()
+        end()
+        heard("stopped")
     }
 
     /// "Try again" after a failure.
@@ -285,7 +284,7 @@ final class PracticeRun {
         static func preview(
             stage: Stage, held: HeldKeys = HeldKeys(), coach: Bool = false
         ) -> PracticeRun {
-            let run = PracticeRun(stopAll: {}, finished: {})
+            let run = PracticeRun(finished: {})
             run.stage = stage
             run.held = held
             run.coach = coach

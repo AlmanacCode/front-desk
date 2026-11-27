@@ -2,9 +2,7 @@
 // Copyright (c) 2026 Front Desk contributors
 
 import AppKit
-import ApplicationServices
 import Core
-import CoreGraphics
 import Observation
 import ServiceManagement
 import Wire
@@ -17,6 +15,7 @@ import Wire
 @Observable
 final class Setup {
     enum Screen: Equatable {
+        case move
         case hello
         case trip
         case watch
@@ -25,7 +24,7 @@ final class Setup {
         case fixed
     }
 
-    enum Mode: Equatable {
+    enum Mode: String {
         /// The user opened the app for the first time.
         case firstRun
         /// An agent asked before setup was done: no Hello and no practice; the agent's own run is it.
@@ -36,14 +35,13 @@ final class Setup {
 
     /// Where the trip is, for the switch it is on.
     enum Phase: Equatable {
-        /// Setup says what macOS will show. With a time, it asks macOS by itself once the user had
-        /// time to read; without one, it waits for "Turn it on".
+        /// Setup explains the current switch and waits for a deliberate action.
         case announce(at: ContinuousClock.Instant?)
         /// Setup asked macOS and waits to see whether its prompt appears.
         case asking(since: ContinuousClock.Instant)
         /// macOS's own prompt is on screen.
         case prompt
-        /// The prompt went away; System Settings should open next unless the user said no.
+        /// A prompt that went away leaves the manual Settings route available.
         case promptGone(at: ContinuousClock.Instant)
         /// The pane is open; the guide card sits under it.
         case settings(since: ContinuousClock.Instant)
@@ -58,12 +56,33 @@ final class Setup {
     private(set) var current: Permission = .accessibility
     private(set) var phase: Phase = .announce(at: nil)
     private(set) var stamps: Set<Permission> = []
-    /// The user dismissed macOS's prompt, so setup opened the pane itself.
-    private(set) var declined = false
-    /// The switch has not moved for a while: the guide card adds how to find the row.
     private(set) var stuck = false
-    /// The screen switch is on, but this process keeps macOS's old answer until it restarts.
-    private(set) var relaunchNeeded = false
+    private(set) var needsReopen = false
+    private(set) var checkingScreen = false
+    private(set) var captureFailed = false
+    private var capturePath = UserDefaults.standard.string(forKey: Saved.capturePath)
+    var canTryScreen: Bool {
+        ScreenAccessCheck.needsConsent && Permissions.live(.screenRecording) && capturePath != appPath
+    }
+    private(set) var copies: [AppLocation.Copy] = []
+    private(set) var screenLater = UserDefaults.standard.bool(forKey: Saved.screenLater)
+    private(set) var practiceOutcome = UserDefaults.standard.string(forKey: Saved.practiceOutcome)
+    private var fresh: [Permission: Bool] = [:]
+    private var attempted: Set<Permission> = []
+    private var acknowledged: Set<Permission> = []
+    private var pendingProbes: Set<Permission> = []
+    private var probing = false
+    private var restartPending = false
+    private var installed = InstalledApp.isAllowed(Bundle.main.bundleURL)
+    var screenProblem: Problem? { decision.allowsScreen ? nil : .screenAccessOff }
+    let appPath = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
+    var holdsUpdate: Bool { isWindowVisible && (screen == .trip || screen == .watch) }
+    var limited: Bool { !decision.allowsScreen }
+    private var loginStatusChanged = false
+    var loginEnabled: Bool {
+        _ = loginStatusChanged
+        return SMAppService.mainApp.status == .enabled
+    }
     #if DEBUG
         /// Drawings of the last screen show every tag already printed.
         var tagsPrinted = 0
@@ -81,7 +100,6 @@ final class Setup {
 
     /// The name macOS shows in its lists: the app's own name, so the words match the row.
     let appName: String
-    private let stopAll: @Sendable () -> Void
     private let supportDirectory: URL
     @ObservationIgnored private var window: SetupWindow?
     @ObservationIgnored private let card = GuideCard()
@@ -90,13 +108,9 @@ final class Setup {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var lastFacts = ContinuousClock.now
     @ObservationIgnored private var settingsGoneSince: ContinuousClock.Instant?
-    @ObservationIgnored private var lossShown = false
     @ObservationIgnored private var activation: (any NSObjectProtocol)?
-    /// Shows the Fix card for a switch that is off.
-    @ObservationIgnored var showFix: @MainActor (Permission) -> Void = { _ in }
-    /// The user's last key press, click or scroll anywhere, so a step setup starts itself never
-    /// takes the keyboard while they type.
-    @ObservationIgnored var lastInput: @MainActor () -> UserInput? = { nil }
+    @ObservationIgnored var canRestart: @MainActor () -> Bool = { true }
+    @ObservationIgnored var changed: @MainActor () -> Void = {}
     /// Opens Settings: the app opened by hand once set up.
     @ObservationIgnored var showSettings: @MainActor () -> Void = {}
     /// The window closed with a switch still off.
@@ -108,11 +122,14 @@ final class Setup {
     private enum Saved {
         static let finished = "setupFinished"
         static let practiceSeen = "practiceSeen"
+        static let practiceOutcome = "practiceOutcome"
+        static let capturePath = "setupScreenCapturePath"
+        static let screenLater = "setupScreenLater"
+        static let restart = "setupPermissionRestart"
         static let codexMCPEnabled = "CodexMCPEnabled"
     }
 
-    init(stopAll: @escaping @Sendable () -> Void, supportDirectory: URL, appName: String? = nil) {
-        self.stopAll = stopAll
+    init(supportDirectory: URL, appName: String? = nil) {
         self.supportDirectory = supportDirectory
         self.appName =
             appName ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
@@ -129,136 +146,196 @@ final class Setup {
         set { UserDefaults.standard.set(newValue, forKey: Saved.finished) }
     }
 
-    private var practiceSeen: Bool {
-        get { UserDefaults.standard.bool(forKey: Saved.practiceSeen) }
-        set { UserDefaults.standard.set(newValue, forKey: Saved.practiceSeen) }
+    var decision: SetupDecision {
+        SetupDecision(facts)
     }
 
-    // The ways in.
+    var facts: SetupDecision.Facts {
+        .init(
+            installed: installed,
+            live: Dictionary(uniqueKeysWithValues: Permissions.status().map { ($0.permission, $0.granted) }),
+            fresh: fresh, attempted: attempted, acknowledged: acknowledged, screenLater: screenLater,
+            capturePending: canTryScreen)
+    }
 
-    /// At launch. Opened by the user before setup is done: setup. Opened by the user after: Settings.
-    /// Started by an agent's command before setup: nothing yet, the first-contact card comes with its
-    /// call. A switch off after setup: the Fix card, never the whole setup.
+    private var restartIdentity: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        return appPath + "|" + build
+    }
+
     func launched(_ launch: SetupLaunch) {
         Log.setup.notice("Setup: launched (\(String(describing: launch), privacy: .public))")
-        connectAgents()
-        let missing = Self.missing()
-        switch launch {
-        case .user where finished:
-            showSettings()
-        case .user, .resume:
-            mode = .firstRun
-            begin(launch.focus)
-        case .agent, .login:
-            if finished, let first = missing.first {
-                lossShown = true
-                showFix(first)
-            } else if !finished, launch == .login {
-                mode = .firstRun
-                begin(.setupStep)
-            }
+        // A restart carries its purpose and budget through to the new host. No window is
+        // created until a deliberate open. A normal OS reopen can also consume the marker.
+        if let marker = UserDefaults.standard.dictionary(forKey: Saved.restart),
+            marker["identity"] as? String == restartIdentity,
+            let raw = marker["permission"] as? String, let permission = Permission(rawValue: raw)
+        {
+            attempted.insert(permission)
+            if let rawMode = marker["mode"] as? String, let mode = Mode(rawValue: rawMode) { self.mode = mode }
         }
+        UserDefaults.standard.removeObject(forKey: Saved.restart)
+        if launch.focus == .userClick { reopened() }
     }
 
-    /// The user opened the app again while it runs (Finder, Spotlight, the Dock).
     func reopened() {
         Log.setup.notice("Setup: the app was opened again")
-        if let window, window.isVisible {
-            show(.userClick)
-            return
+        if window != nil {
+            show()
+        } else if finished && decision.step == .finish {
+            showSettings()
+        } else {
+            begin(welcome: mode == .firstRun && !finished)
         }
-        launched(.user)
     }
 
-    /// The menu's "Fix it": the trip for the switches that are off.
     func fix() {
-        Log.setup.notice("Setup: Fix it")
-        mode = .fix
-        begin(.userClick)
+        if finished && !decision.allowsApps { mode = .fix }
+        begin(welcome: false)
     }
 
-    /// Called on every sweep with the switches as the host reads them. A switch that goes off
-    /// after setup shows the Fix card once, without taking the keyboard.
-    func switchesChanged(_ status: [PermissionStatus]) {
-        let off = status.filter { !$0.granted }
-        guard finished, window?.isVisible != true else { return }
-        if off.isEmpty {
-            lossShown = false
-        } else if !lossShown {
-            lossShown = true
-            showFix(off[0].permission)
-        }
+    func enableScreen() {
+        screenLater = false
+        capturePath = nil
+        UserDefaults.standard.removeObject(forKey: Saved.capturePath)
+        fresh.removeValue(forKey: .screenRecording)
+        UserDefaults.standard.set(false, forKey: Saved.screenLater)
+        if finished { mode = .fix }
+        begin(welcome: false)
     }
 
-    /// "Let's go" on the first-contact card: the trip at once, with the keyboard, since the user
-    /// just clicked.
     func startForAgent() {
-        Log.setup.notice("Setup: the trip, for an agent")
-        mode = .forAgent
-        startTrip()
-        show(.userClick)
+        mode = finished ? .fix : .forAgent
+        begin(welcome: false)
     }
 
-    /// `computer setup`, after the user told their agent yes: the trip opens without taking the
-    /// keyboard from the chat they are typing in.
-    func openForAgent() {
-        Log.setup.notice("Setup: opened by `computer setup`")
-        mode = .forAgent
-        begin(.setupStep)
+    func letsGo() { startTrip() }
+
+    func notNow() {
+        closedUnfinished()
+        window?.close()
     }
 
-    // Hello.
-
-    func letsGo() {
-        startTrip()
-    }
-
-    // The trip.
-
-    /// "Turn it on": ask macOS for the current switch.
     func turnOn() {
-        ask(at: .now)
+        SystemSettings.ask(current)
+        phase = .asking(since: .now)
     }
 
-    /// "Take me there": the pane again, when System Settings was closed or shows another page.
     func openPane() {
         SystemSettings.open(current)
         phase = .settings(since: .now)
+        pendingProbes.insert(current)
     }
 
-    /// The trip's first step waits for the user; every later one opens by itself.
-    private func startTrip() {
-        stamps = Set(Self.granted())
-        guard let first = Permission.allCases.first(where: { !stamps.contains($0) }) else {
-            afterTrip()
-            return
+    func confirmedGrant() {
+        acknowledged.insert(current)
+        stuck = true
+        copies = AppLocation.otherCopies()
+        pendingProbes.insert(current)
+        lastFacts = .now - Timing.setupFacts
+    }
+
+    func tryScreenAccess() async {
+        guard !checkingScreen, let window else { return }
+        checkingScreen = true
+        defer { checkingScreen = false }
+        let allowed = await ScreenAccessCheck.tryWindow(window.number)
+        guard self.window === window, !screenLater, current == .screenRecording else { return }
+        captureFailed = !allowed
+        if allowed {
+            capturePath = appPath
+            UserDefaults.standard.set(appPath, forKey: Saved.capturePath)
+            startTrip()
         }
-        current = first
-        declined = false
-        phase = .announce(at: nil)
-        screen = .trip
-        startLoop()
     }
 
-    private func ask(at now: ContinuousClock.Instant) {
-        SystemSettings.ask(current)
-        phase = .asking(since: now)
-        stuck = false
+    func continueWithoutScreen() {
+        screenLater = true
+        UserDefaults.standard.set(true, forKey: Saved.screenLater)
+        startTrip()
+    }
+
+    func manualReopen() {
+        if !Relaunch.now(Bundle.main.bundleURL, arguments: [SetupLaunch.resumeArgument]) {
+            needsReopen = true
+        }
+    }
+
+    func permissionChanged(_ permission: Permission? = nil) {
+        pendingProbes.insert(permission ?? current)
+        lastFacts = .now - Timing.setupFacts
+    }
+
+    private func startTrip() {
+        apply(decision)
+        startLoop()
     }
 
     private func tick() async {
         let now = ContinuousClock.now
+        if now - lastFacts >= Timing.setupFacts {
+            lastFacts = now
+            if !probing, !checkingScreen, let permission = Permission.allCases.first(where: pendingProbes.contains) {
+                pendingProbes.remove(permission)
+                probing = true
+                let answer = await PermissionProbe.fresh(permission)
+                guard !Task.isCancelled else {
+                    probing = false
+                    return
+                }
+                fresh[permission] = answer
+                probing = false
+            }
+            apply(decision)
+            guard screen == .trip else { return }
+        }
         let settings = SystemSettings.windowFrame()
+        advance(at: now, settingsOpen: settings != nil)
         point(at: now, settings: settings)
         card.follow(settings, visible: cardShown, near: target?.frame)
-        if now - lastFacts >= Timing.setupFacts, !isStamped {
-            lastFacts = now
-            if await isOn(current) {
-                stamp(at: now)
-                return
+    }
+
+    private func apply(_ decision: SetupDecision) {
+        stamps = []
+        if decision.allowsApps { stamps.insert(.accessibility) }
+        if decision.allowsScreen { stamps.insert(.screenRecording) }
+        switch decision.step {
+        case .move: screen = .move
+        case .chooseCopy: screen = .trip
+        case .permission(let permission), .repair(let permission):
+            setStep(permission)
+            needsReopen = false
+        case .reopen(let permission):
+            setStep(permission)
+            needsReopen = true
+        case .restart(let permission):
+            setStep(permission)
+            guard !restartPending else { return }
+            attempted.insert(permission)
+            needsReopen = true
+            guard canRestart() else { return }
+            restartPending = true
+            UserDefaults.standard.set(
+                ["identity": restartIdentity, "permission": permission.rawValue, "mode": mode.rawValue],
+                forKey: Saved.restart)
+            if !Relaunch.now(Bundle.main.bundleURL, arguments: [SetupLaunch.resumeArgument]) {
+                UserDefaults.standard.removeObject(forKey: Saved.restart)
+                restartPending = false
             }
+        case .finish:
+            afterTrip()
         }
-        advance(at: now, settingsOpen: settings != nil)
+    }
+
+    private func setStep(_ permission: Permission) {
+        if screen != .trip || current != permission {
+            phase = .announce(at: nil)
+            stuck = false
+            settingsGoneSince = nil
+            finder.reset()
+        }
+        current = permission
+        screen = .trip
     }
 
     /// Rings our row in System Settings while the user looks for it, and follows it as the list
@@ -267,9 +344,12 @@ final class Setup {
         var found: SettingsRowFinder.Target?
         // Only while System Settings shows: tucked into Stage Manager's strip, its tree still
         // answers, but a ring there would circle nothing.
-        if case .settings = phase, let window = settings {
-            found = finder.find(appName: appName, at: now).flatMap { window.intersects($0.frame) ? $0 : nil }
+        if case .settings = phase, let window = settings, copies.isEmpty {
+            found = finder.find(appName: appName, permission: current, at: now).flatMap {
+                window.intersects($0.frame) ? $0 : nil
+            }
         }
+        if settings == nil { finder.reset() }
         if found != target { target = found }
         if let found {
             ring.show(around: found.frame)
@@ -278,122 +358,74 @@ final class Setup {
         }
     }
 
-    private var isStamped: Bool {
-        if case .stamped = phase { return true }
-        return false
-    }
-
-    /// The guide card belongs under System Settings while the user works there.
     private var cardShown: Bool {
-        switch phase {
-        case .announce(let at): at != nil
-        case .settings, .stamped, .prompt, .promptGone: true
-        case .asking, .away: false
-        }
+        if case .settings = phase { return true }
+        return false
     }
 
     private func advance(at now: ContinuousClock.Instant, settingsOpen: Bool) {
         switch phase {
-        case .announce(let at):
-            if let at, now - at >= Timing.setupAnnounce { ask(at: now) }
         case .asking(let since):
             if SystemSettings.promptShowing() {
                 phase = .prompt
             } else if now - since >= Timing.setupPromptGrace {
-                // macOS shows its prompt once per app; it will not come again, so open the pane.
-                openPane()
+                phase = .away
             }
-        case .prompt:
-            if !SystemSettings.promptShowing() { phase = .promptGone(at: now) }
-        case .promptGone(let at):
-            if settingsOpen {
-                phase = .settings(since: now)
-            } else if now - at >= Timing.setupSettingsGone {
-                declined = true
-                openPane()
+        case .prompt, .promptGone:
+            if !SystemSettings.promptShowing() {
+                phase = settingsOpen ? .settings(since: now) : .away
+                pendingProbes.insert(current)
             }
         case .settings(let since):
-            stuck = now - since >= Timing.setupStuck
+            if !stuck && !(current == .screenRecording && canTryScreen) && now - since >= Timing.setupStuck {
+                confirmedGrant()
+            }
             if settingsOpen {
                 settingsGoneSince = nil
             } else if let gone = settingsGoneSince {
                 if now - gone >= Timing.setupSettingsGone {
                     phase = .away
-                    show(.setupStep)
+                    pendingProbes.insert(current)
                 }
             } else {
                 settingsGoneSince = now
             }
-        case .away:
-            if settingsOpen { phase = .settings(since: now) }
-        case .stamped(let at):
-            if now - at >= Timing.setupStampHold { next(at: now) }
+        case .announce, .away, .stamped: break
         }
     }
 
-    private func stamp(at now: ContinuousClock.Instant) {
-        stamps.insert(current)
-        phase = .stamped(at: now)
-        ring.hide()
-        finder.reset()
-        target = nil
-        stuck = false
-        NSSound(named: "Pop")?.play()
-        Log.setup.notice("Switch on: \(self.current.rawValue, privacy: .public)")
-    }
-
-    private func next(at now: ContinuousClock.Instant) {
-        guard let missing = Permission.allCases.first(where: { !stamps.contains($0) }) else {
-            afterTrip()
-            return
-        }
-        current = missing
-        declined = false
-        phase = .announce(at: now)
-    }
-
-    /// Both stamps are in: the tag flies home. If this process cannot see the screen yet, the app
-    /// reopens itself here and lands on the next screen.
     private func afterTrip() {
         card.hide()
         ring.hide()
-        if relaunchNeeded {
-            Log.setup.notice("Reopening so the screen switch applies")
-            Relaunch.now(Bundle.main.bundleURL, arguments: [SetupLaunch.resumeArgument])
-            return
-        }
-        if mode == .forAgent {
-            // The agent's own run is the magic moment: setup steps aside, and the card under the
-            // menu bar item shows the agent carrying on, with Stop.
-            done()
-            return
-        }
-        // The switch was turned on in System Settings, not here: the next screen comes up without
-        // taking the keyboard from wherever the user went next.
         screen = screenAfterTrip
-        show(.setupStep)
-        if screen == .watch { startPractice() }
+        window?.settle()
+        if screen == .ready { connectAgents() }
+        changed()
     }
 
     // Watch it work.
 
-    private func startPractice() {
-        let run = PracticeRun(stopAll: stopAll) { [weak self] in self?.practiceFinished() }
+    func startPractice() {
+        let run = PracticeRun { [weak self] in self?.practiceFinished() }
         practice = run
         run.start(beside: window)
     }
 
     private func practiceFinished() {
-        practiceSeen = true
-        practice = nil
-        screen = .ready
-        window?.settle()
+        completePractice("completed")
     }
 
-    /// "Skip" after a practice that failed twice.
+    /// The person can skip practice at any point.
     func skipPractice() {
+        completePractice("skipped")
+    }
+
+    private func completePractice(_ outcome: String) {
         practice?.end()
-        practiceFinished()
+        practice = nil
+        practiceOutcome = outcome
+        UserDefaults.standard.set(outcome, forKey: Saved.practiceOutcome)
+        startTrip()
     }
 
     // The last screen.
@@ -414,51 +446,30 @@ final class Setup {
         }
     }
 
-    /// "Done": open at login from now on, and close. macOS announces the login item itself; the
-    /// last screen said so first.
     func done() {
+        guard decision.step == .finish else {
+            startTrip()
+            return
+        }
         finished = true
+        window?.close()
+    }
+
+    func openAtLogin() {
         do {
             try SMAppService.mainApp.register()
         } catch {
             Log.setup.error("Could not open at login: \(error, privacy: .public)")
         }
-        window?.close()
+        loginAttempted = true
+        loginStatusChanged.toggle()
     }
 
-    // Facts.
+    private(set) var loginAttempted = false
 
-    private static func granted() -> [Permission] {
-        var on: [Permission] = []
-        if AXIsProcessTrusted() { on.append(.accessibility) }
-        if CGPreflightScreenCaptureAccess() { on.append(.screenRecording) }
-        return on
-    }
-
-    static func missing() -> [Permission] {
-        let on = granted()
-        return Permission.allCases.filter { !on.contains($0) }
-    }
-
-    private func isOn(_ permission: Permission) async -> Bool {
-        switch permission {
-        case .accessibility:
-            return AXIsProcessTrusted()
-        case .screenRecording:
-            if CGPreflightScreenCaptureAccess() { return true }
-            guard await ScreenRecordingCheck.fresh() else { return false }
-            relaunchNeeded = true
-            return true
-        }
-    }
-
-    private func connectAgents() {
-        let directory = supportDirectory
-        Task { [weak self] in
-            guard let self else { return }
-            let connections = AgentConnections(supportDirectory: directory, codexMCPEnabled: codexMCPEnabled)
-            self.connections = connections.connect()
-        }
+    func connectAgents() {
+        guard installed, decision.allowsApps else { return }
+        connections = AgentConnections(supportDirectory: supportDirectory, codexMCPEnabled: codexMCPEnabled).connect()
     }
 
     func setCodexMCPEnabled(_ enabled: Bool) {
@@ -471,44 +482,38 @@ final class Setup {
 
     // The window.
 
-    /// Opens setup on the screen its facts call for.
-    private func begin(_ focus: SetupFocus) {
-        stamps = Set(Self.granted())
-        let allOn = stamps.count == Permission.allCases.count
-        if allOn {
-            screen = screenAfterTrip
-        } else if mode != .firstRun || !stamps.isEmpty {
-            startTrip()
-        } else {
+    private func begin(welcome: Bool) {
+        copies = installed ? AppLocation.otherCopies() : []
+        if welcome, decision.step == .permission(.accessibility), !Permissions.live(.screenRecording) {
             screen = .hello
+        } else {
+            startTrip()
         }
-        show(focus)
-        if screen == .watch { startPractice() }
+        show()
     }
 
     private var screenAfterTrip: Screen {
         switch mode {
-        case .fix: .fixed
+        case .fix: finished ? .fixed : .ready
         case .forAgent: .ready
-        case .firstRun: practiceSeen ? .ready : .watch
+        case .firstRun:
+            practiceOutcome != nil || UserDefaults.standard.bool(forKey: Saved.practiceSeen) ? .ready : .watch
         }
     }
 
-    private func show(_ focus: SetupFocus) {
+    private func show() {
         let window = self.window ?? SetupWindow(setup: self) { [weak self] in self?.closed() }
         self.window = window
-        let takes = focus.takesKeyboard(lastInput: lastInput(), now: .now)
-        Log.setup.notice(
-            "Setup window shown on \(String(describing: self.screen), privacy: .public) (\(String(describing: focus), privacy: .public)); took the keyboard: \(takes, privacy: .public)"
-        )
-        window.present(activate: takes)
+        window.present()
         startLoop()
+        changed()
         if activation == nil {
-            // Back from System Settings: check at once rather than at the next second.
             activation = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.lastFacts = .now - Timing.setupFacts }
+            ) { [weak self] note in
+                let application = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard application?.processIdentifier == ProcessInfo.processInfo.processIdentifier else { return }
+                MainActor.assumeIsolated { self?.permissionChanged() }
             }
         }
     }
@@ -529,8 +534,7 @@ final class Setup {
         }
     }
 
-    /// The user closed the window. With both switches on, setup is done even if the practice
-    /// never ran; the next launch asks nothing.
+    /// Closing preserves progress without finishing.
     private func closed() {
         loop?.cancel()
         loop = nil
@@ -540,16 +544,16 @@ final class Setup {
         practice = nil
         if let activation { NSWorkspace.shared.notificationCenter.removeObserver(activation) }
         activation = nil
-        if Self.missing().isEmpty {
-            finished = true
-        } else if mode == .forAgent {
+        if !finished && mode == .forAgent && !decision.allowsApps {
             closedUnfinished()
         }
         window = nil
+        changed()
     }
 
     /// The fixed screen closes itself once the stamp has been seen.
     func fixedShown() {
+        mode = .firstRun
         window?.close()
     }
 }
@@ -566,7 +570,8 @@ final class Setup {
         ) -> Setup {
             let home = FileManager.default.homeDirectoryForCurrentUser
             let setup = Setup(
-                stopAll: {}, supportDirectory: URL(filePath: NSTemporaryDirectory()), appName: "Front Desk")
+                supportDirectory: URL(filePath: NSTemporaryDirectory()), appName: "Front Desk")
+            setup.installed = true
             setup.screen = screen
             setup.mode = mode
             setup.current = current

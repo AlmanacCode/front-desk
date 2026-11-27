@@ -7,6 +7,7 @@ public import Wire
 /// Problem type; the details tell the agent whether anything ran and what to do next. `line` is
 /// the 1-based batch line, absent for a single command.
 public enum CallError: Error, Sendable, Equatable {
+    case screenAccessOff
     case appNotFound(name: String)
     case appAmbiguous(name: String, choices: [String])
     case appNotChosen
@@ -35,6 +36,7 @@ public enum CallError: Error, Sendable, Equatable {
 
     public var problem: Problem {
         switch self {
+        case .screenAccessOff: .screenAccessOff
         case .appNotFound(let name):
             Problem(
                 .appNotFound,

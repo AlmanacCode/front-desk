@@ -12,7 +12,12 @@ struct WatchView: View {
         if let run = setup.practice {
             WatchStage(run: run, skip: { setup.skipPractice() })
         } else {
-            Color.clear
+            VStack(spacing: 20) {
+                Text.headline("Watch it ", italic: "work", ".").font(Ink.display(34)).foregroundStyle(Ink.ink)
+                Text("Try a short practice with a postcard.").font(Ink.body).foregroundStyle(Ink.muted)
+                Button("Start practice") { setup.startPractice() }.buttonStyle(InkButtonStyle())
+                Button("Skip practice") { setup.skipPractice() }.buttonStyle(QuietButtonStyle())
+            }
         }
     }
 }
@@ -35,6 +40,7 @@ private struct WatchStage: View {
             notes
                 .padding(.top, 22)
             Spacer(minLength: 0)
+            Button("Skip practice", action: skip).buttonStyle(QuietButtonStyle())
         }
         .padding(.horizontal, 44)
         .padding(.top, 50)
@@ -75,7 +81,7 @@ private struct WatchStage: View {
                 .transition(.stampLanding)
                 .padding(.top, 8)
                 .padding(.leading, 6)
-        case .failed(let failure, let attempts):
+        case .failed(let failure, _):
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 6) {
                     Note(text: failure.what)
@@ -87,7 +93,6 @@ private struct WatchStage: View {
                 .frame(maxWidth: 420, alignment: .leading)
                 HStack(spacing: 16) {
                     Button("Try again") { run.retry() }.buttonStyle(InkButtonStyle())
-                    if attempts >= 2 { Button("Skip", action: skip).buttonStyle(QuietButtonStyle()) }
                 }
             }
         }
@@ -112,7 +117,6 @@ private struct WatchStage: View {
                 Text("or").font(Ink.small).foregroundStyle(Ink.muted)
                 Button("Stop") { run.stop() }.buttonStyle(InkButtonStyle())
             }
-            .opacity(run.coach ? 1 : 0.0)
         }
     }
 

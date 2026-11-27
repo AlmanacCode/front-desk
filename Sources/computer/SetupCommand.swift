@@ -3,7 +3,7 @@
 
 import Wire
 
-/// `computer setup`: asks Front Desk to open setup on the user's screen, and returns at once.
+/// `computer setup`: asks Front Desk for a passive setup invitation, and returns at once.
 struct SetupCommand {
     let output: Output
     let shell: AgentShell

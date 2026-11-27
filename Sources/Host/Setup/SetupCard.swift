@@ -20,6 +20,7 @@ final class SetupCard {
         case carryingOn(agent: String, app: String?, session: SessionKey)
         /// A switch was turned off after setup.
         case fix(Permission)
+        case resume
     }
 
     struct Actions {
@@ -27,6 +28,7 @@ final class SetupCard {
         var notNow: @MainActor () -> Void = {}
         var stop: @MainActor (SessionKey) -> Void = { _ in }
         var fix: @MainActor () -> Void = {}
+        var resume: @MainActor () -> Void = {}
     }
 
     private(set) var form: Form?
@@ -50,7 +52,7 @@ final class SetupCard {
     /// Whether the card asks something of the user: the menu bar glyph shows its dot meanwhile.
     var needsYou: Bool {
         switch form {
-        case .contact, .fix: true
+        case .contact, .fix, .resume: true
         case .carryingOn, nil: false
         }
     }
@@ -97,8 +99,10 @@ final class SetupCard {
         let size = NSSize(
             width: Self.width, height: NSHostingView(rootView: SetupCardView(card: self)).fittingSize.height)
         let item = anchor()
-        let screen = item.flatMap { item in NSScreen.screens.first { $0.frame.intersects(item) } } ?? NSScreen.main
-        let frame = Self.frame(size: size, under: item, on: screen)
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
+        let visibleAnchor = item.flatMap { frame in screen?.frame.intersects(frame) == true ? frame : nil }
+        let frame = Self.frame(size: size, under: visibleAnchor, on: screen)
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if arriving {
             // Slides down from the menu bar item, fading in.
@@ -152,6 +156,14 @@ struct SetupCardView: View {
             case .contact(let agent, let app): contact(agent, app)
             case .carryingOn(let agent, let app, let session): carryingOn(agent, app, session)
             case .fix(let permission): fix(permission)
+            case .resume:
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Front Desk reopened").font(Ink.display(19)).foregroundStyle(Ink.ink)
+                    HStack {
+                        Button("Not now") { card.hide() }.buttonStyle(QuietButtonStyle())
+                        Button("Resume Setup") { card.actions.resume() }.buttonStyle(InkButtonStyle())
+                    }
+                }
             case nil: Color.clear.frame(height: 1)
             }
         }
@@ -175,7 +187,7 @@ struct SetupCardView: View {
                     .foregroundStyle(Ink.ink)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("One minute of setup, then never again. \(agent) will wait.")
+            Text("Finish setup before \(agent) tries again.")
                 .font(Ink.small)
                 .foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -226,7 +238,7 @@ struct SetupCardView: View {
                 .buttonStyle(QuietButtonStyle())
                 .accessibilityLabel("Close")
             }
-            Text("It got switched off, often by a macOS update. One click turns it back on.")
+            Text("Open setup to restore access in System Settings.")
                 .font(Ink.small)
                 .foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)

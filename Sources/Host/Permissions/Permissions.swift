@@ -9,9 +9,13 @@ import Wire
 /// either off at any moment in System Settings.
 enum Permissions {
     static func status() -> [PermissionStatus] {
-        [
-            PermissionStatus(permission: .accessibility, granted: AXIsProcessTrusted()),
-            PermissionStatus(permission: .screenRecording, granted: CGPreflightScreenCaptureAccess()),
-        ]
+        Permission.allCases.map { PermissionStatus(permission: $0, granted: live($0)) }
+    }
+
+    static func live(_ permission: Permission) -> Bool {
+        switch permission {
+        case .accessibility: AXIsProcessTrusted()
+        case .screenRecording: CGPreflightScreenCaptureAccess()
+        }
     }
 }

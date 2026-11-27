@@ -22,6 +22,10 @@ cask "front-desk" do
   app "Front Desk.app"
   binary "#{appdir}/Front Desk.app/Contents/Helpers/computer"
 
+  caveats <<~EOS
+    Open Front Desk from Applications to finish setup.
+  EOS
+
   uninstall quit: "com.usealmanac.computeruse"
 
   # Everything the app's own Remove takes away. Remove is the better way: it deletes only the

@@ -15,12 +15,28 @@ struct HostClient {
 
     /// Connects and says `hello`. Starts Front Desk if needed, unless the user quit it.
     func connect() async -> Result<HostConnection, Problem> {
+        // Even a background open can make Gatekeeper present consent for a download.
+        guard InstalledApp.isAllowed(app.bundle) else {
+            return .failure(
+                Problem(
+                    .permissionMissing,
+                    detail: "Front Desk is at \(app.bundle.path). " + InstalledApp.moveInstruction))
+        }
         let paths = HostPaths(bundleID: app.bundleID)
         guard !FileManager.default.fileExists(atPath: paths.quitMarker.path(percentEncoded: false)) else {
             return .failure(Self.userQuit)
         }
-        guard let address = UnixSocketAddress(paths.socket) else { return .failure(Self.notRunning) }
+        guard let address = UnixSocketAddress(paths.socket) else {
+            return .failure(
+                Problem(
+                    .computerNotRunning,
+                    detail:
+                        "The socket path is too long at \(paths.socket.path). Use Front Desk from an account with a shorter home path."
+                ))
+        }
 
+        let launchLock = Self.launchLock(paths)
+        defer { if let launchLock { close(launchLock) } }
         var launched = false
         var attempt = 0
         while true {
@@ -30,9 +46,9 @@ struct HostClient {
             case .refusedBySandbox:
                 return .failure(sandboxBlocked)
             case .notListening:
-                if !launched {
+                if !launched, let launchLock, flock(launchLock, LOCK_EX | LOCK_NB) == 0 {
                     launched = true
-                    guard launchHost() else { return .failure(Self.notRunning) }
+                    guard hostHasLock(paths) || launchHost() else { return .failure(Self.notRunning) }
                 }
             }
             let delay = Timing.connectRetryDelay(afterAttempt: attempt)
@@ -47,7 +63,9 @@ struct HostClient {
     }
 
     private func greet(_ connection: HostConnection) -> Result<HostConnection, Problem> {
-        let hello = Hello(client: Software(name: "computer", version: ProductVersion.current))
+        let hello = Hello(
+            client: Software(name: "computer", version: ProductVersion.current),
+            bundlePath: app.bundle.resolvingSymlinksInPath().path)
         return connection.call(.hello(hello), expecting: HelloReply.self).map { _ in connection }
     }
 
@@ -58,7 +76,7 @@ struct HostClient {
         let open = Process()
         open.executableURL = URL(filePath: "/usr/bin/open")
         // The flag tells setup an agent is waiting, so it shows without taking the keyboard.
-        open.arguments = ["-g", "-a", app.bundle.path(percentEncoded: false), "--args", LaunchArgument.forAgent]
+        open.arguments = ["-g", "-n", "-a", app.bundle.path(percentEncoded: false), "--args", LaunchArgument.forAgent]
         do {
             try open.run()
         } catch {
@@ -66,6 +84,28 @@ struct HostClient {
         }
         open.waitUntilExit()
         return open.terminationStatus == 0
+    }
+
+    // Concurrent CLI starts share a launch lock until the socket answers. They never
+    // send a reopen event to the running host, even during a Finder or update startup.
+    private static func launchLock(_ paths: HostPaths) -> Int32? {
+        do {
+            try FileManager.default.createDirectory(
+                at: paths.supportDirectory, withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+        } catch {
+            return nil
+        }
+        let file = paths.supportDirectory.appending(path: "launch.lock").path
+        let descriptor = open(file, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        return descriptor >= 0 ? descriptor : nil
+    }
+
+    private func hostHasLock(_ paths: HostPaths) -> Bool {
+        let descriptor = open(paths.lock.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        return flock(descriptor, LOCK_EX | LOCK_NB) != 0
     }
 
     private var sandboxBlocked: Problem {

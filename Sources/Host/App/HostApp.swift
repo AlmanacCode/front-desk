@@ -92,6 +92,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         let shortcut = hotKeys.state(.stop)
         doctor = Doctor(
             engine: engine, bundleID: paths.bundleID,
+            bundle: Bundle.main.bundleURL,
             safety: { [tap, keeper] in
                 Doctor.safety(
                     shortcut: shortcut, tap: tap, mac: MacStatus.current(), keyboard: await keeper.state())
@@ -105,21 +106,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Grants follow the app's location, so the app moves into Applications before anything
-        // can ask for one; the copy there starts over. The user sees one line meanwhile.
-        guard AppLocation.needsMove() else { return start() }
-        let settling = SettlingIn()
-        settling.show()
-        Task { [weak self] in
-            do {
-                try await Task.sleep(for: Timing.settlingIn)
-            } catch {
-                return
-            }
-            if AppLocation.move() { return }
-            settling.hide()
-            self?.start()
-        }
+        start()
     }
 
     private func start() {
@@ -129,16 +116,20 @@ final class HostApp: NSObject, NSApplicationDelegate {
         pidFile.endLeftover()
         SessionCaches.removeAll(paths.sessionCaches)
         let card = SetupCard()
-        let setup = Setup(stopAll: stopAll, supportDirectory: paths.supportDirectory)
+        let setup = Setup(supportDirectory: paths.supportDirectory)
         let gate = SetupGate(setup: setup, card: card)
         self.setup = setup
-        startSocket(setup: .gate(gate))
+        startSocket(setup: setup, access: .gate(gate))
         let menu = StatusMenu(
             model: model,
             actions: StatusMenu.Actions(
                 stop: { [weak self] session in self?.stop(session) },
                 stopAll: stopAll,
                 fix: { setup.fix() },
+                resume: { setup.reopened() },
+                enableScreen: { setup.enableScreen() },
+                screenDisabled: { setup.limited },
+                unfinished: { !setup.isFinished },
                 settings: { [weak self] in self?.settings?.show() },
                 copyReport: { [weak self] in self?.copyReport() },
                 quit: { [weak self] in self?.quitByUser() }))
@@ -159,7 +150,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 },
                 quit: { NSApplication.shared.terminate(nil) }))
         self.settings = settings
-        card.anchor = { [weak menu] in menu?.anchor }
+        card.anchor = { [weak menu] in menu?.seenFrame }
         card.changed = { [model, card] in model.cardWaiting(card.needsYou) }
         card.actions = SetupCard.Actions(
             letsGo: { gate.letsGo() },
@@ -168,16 +159,21 @@ final class HostApp: NSObject, NSApplicationDelegate {
             fix: {
                 card.hide()
                 setup.fix()
+            },
+            resume: {
+                card.hide()
+                setup.reopened()
             })
         model.onChange = { [weak menu, model, card] in
             menu?.showGlyph()
             card.working(model.working)
         }
-        setup.showFix = { [card] permission in
-            if card.form == nil { card.show(.fix(permission)) }
-        }
         setup.showSettings = { settings.show() }
-        setup.lastInput = { [tap] in tap.lastInputAnywhere() }
+        setup.canRestart = { [model] in model.working.isEmpty }
+        setup.changed = { [weak self, weak setup] in
+            self?.liveView?.screenAccess = setup?.decision.allowsScreen == true
+            self?.offerUpdate()
+        }
         setup.closedUnfinished = { gate.declined() }
         setup.menuItem = { [weak menu] in (menu?.seenFrame, menu?.notched ?? false) }
         observers.append(
@@ -186,6 +182,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated { menu?.open() }
             })
         setup.launched(launch)
+        if launch == .resume, MacStatus.current().screen == .unlocked { card.show(.resume) }
         let liveView = LiveView(stop: { [weak self] session in self?.stop(session) })
         self.liveView = liveView
         updates = Updates.start()
@@ -228,14 +225,9 @@ final class HostApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A second background launch request can arrive before our socket is ready. Only handle a
-    /// reopen once macOS has already made Front Desk active.
+    // The CLI uses a quiet new-instance launch and cannot send a reopen to this host.
+    // Handle the user's reopen even when AppKit has not activated an accessory app yet.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        guard frontmost == ProcessInfo.processInfo.processIdentifier else {
-            Log.setup.info("Ignored a reopen while Front Desk was inactive")
-            return false
-        }
         setup?.reopened()
         return false
     }
@@ -258,12 +250,12 @@ final class HostApp: NSObject, NSApplicationDelegate {
         tap.refresh(trusted: AXIsProcessTrusted(), secureInput: secure, at: now)
         let switches = Permissions.status()
         model.update(switches)
-        setup?.switchesChanged(switches)
+        liveView?.screenAccess = setup?.decision.allowsScreen == true
     }
 
     /// A downloaded update installs only once no agent holds an app.
     private func offerUpdate() {
-        updates?.agentsWorking(!model.working.isEmpty)
+        updates?.agentsWorking(!model.working.isEmpty || setup?.holdsUpdate == true)
     }
 
     /// The kept-out apps: built in, the defaults, and the user's saved changes to them. Our own
@@ -333,7 +325,10 @@ final class HostApp: NSObject, NSApplicationDelegate {
             forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main
         ) { [weak self, tap] _ in
             tap.end()
-            MainActor.assumeIsolated { self?.refreshSwitches(at: .now) }
+            MainActor.assumeIsolated {
+                self?.setup?.permissionChanged(.accessibility)
+                self?.refreshSwitches(at: .now)
+            }
         }
         observers.append(changed)
         selfTestFilter = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -364,6 +359,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     }
 
     private func copyReport() {
+        var doctor = doctor
+        doctor.facts = { [weak setup] in await setup?.facts }
         Task { [doctor] in
             let report = await doctor.report(deadline: Deadline(fromNow: Timing.engineStart))
             NSPasteboard.general.clearContents()
@@ -371,22 +368,24 @@ final class HostApp: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func startSocket(setup: SetupAccess) {
+    private func startSocket(setup: Setup, access: SetupAccess) {
         do {
             let socket = try HostSocket(paths: paths)
-            let doctor = doctor
+            var doctor = doctor
+            doctor.facts = { await setup.facts }
             let sessions = sessions
             let engine = engine
-            let mac = HostMac.access(tap: tap, keeper: keeper)
+            var mac = HostMac.access(tap: tap, keeper: keeper)
+            mac.screenProblem = { await setup.screenProblem }
             let instructions = instructions
             let scripts = scripts
             let caches = paths.sessionCaches
             let callers = VerifiedCallers()
-            socket.acceptForever { client in
+            socket.acceptForever { [mac, doctor] client in
                 Task {
                     await ClientConnection(
                         client: client, doctor: doctor, sessions: sessions, engine: engine, mac: mac,
-                        instructions: instructions, scripts: scripts, setup: setup, caches: caches, callers: callers
+                        instructions: instructions, scripts: scripts, setup: access, caches: caches, callers: callers
                     ).serve()
                 }
             }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import Foundation
 import Wire
 
 /// `computer doctor`: asks the host what is missing and prints its answer. Works before setup is
@@ -19,13 +20,24 @@ struct Doctor {
         case .success(let connected): connection = connected
         case .failure(let problem): return output.fail(problem)
         }
-        switch connection.call(.doctor(DoctorRequest(deadline: deadline)), expecting: DoctorReport.self) {
+        switch connection.call(
+            .doctor(DoctorRequest(deadline: deadline, commandOnPath: Self.commandOnPath)), expecting: DoctorReport.self)
+        {
         case .failure(let problem):
             return output.fail(problem)
         case .success(let report):
             output.result(report, text: report.output)
             if report.isReady { return 0 }
-            return report.permissions.allSatisfy(\.granted) ? 69 : 77
+            return report.permissions.contains { $0.permission == .accessibility && !$0.granted } ? 77 : 69
         }
+    }
+    private static var commandOnPath: String {
+        let environment = ProcessInfo.processInfo.environment
+        for part in (environment["PATH", default: String()]).components(separatedBy: ":") {
+            let directory = part.isEmpty ? FileManager.default.currentDirectoryPath : part
+            let path = URL(filePath: directory).appending(path: "computer").standardizedFileURL.path
+            if FileManager.default.isExecutableFile(atPath: path) { return path }
+        }
+        return ""
     }
 }

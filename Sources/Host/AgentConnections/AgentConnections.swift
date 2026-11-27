@@ -5,17 +5,16 @@ import Core
 import Foundation
 import Wire
 
-/// Connects the agents on this Mac: the `computer` skill in each agent's own skill folder, and the
-/// `computer` command on the user's PATH. Silent and repeated at every launch, so a newly
-/// installed agent is connected and an app update refreshes the skill. Every file and folder it
-/// creates is recorded, so removing Front Desk can take each one away again. It writes only its
-/// own files and marked sections in Codex's config, which removing takes out.
+/// Connects detected agents from the Ready screen or an explicit retry. Only recorded files
+/// and marked configuration are owned by Front Desk.
 struct AgentConnections: Sendable {
     struct Agent: Sendable, Equatable, Identifiable {
         let name: String
         /// Where its skill is, or nil when its folder could not be written.
         let skill: URL?
+        var issue: String? = nil
         var id: String { name }
+        var connected: Bool { skill != nil && issue == nil }
     }
 
     struct Result: Sendable, Equatable {
@@ -54,6 +53,7 @@ struct AgentConnections: Sendable {
     let supportDirectory: URL
     var home = FileManager.default.homeDirectoryForCurrentUser
     var bundle = Bundle.main.bundleURL
+    var brewBins = [URL(filePath: "/opt/homebrew/bin"), URL(filePath: "/usr/local/bin")]
 
     private var record: WrittenFiles { WrittenFiles(file: supportDirectory.appending(path: "written.json")) }
 
@@ -82,11 +82,19 @@ struct AgentConnections: Sendable {
         var agents: [Agent] = []
         for kind in Self.kinds where kind.homes.contains(where: { exists(home.appending(path: $0)) }) {
             let skill = installSkill(into: home.appending(path: kind.skills), &written)
-            agents.append(Agent(name: kind.name, skill: skill))
+            let file = home.appending(path: kind.skills).appending(path: "computer/SKILL.md")
+            agents.append(Agent(name: kind.name, skill: skill, issue: skill == nil ? "Check \(file.path)." : nil))
         }
-        let command = linkCommand(&written)
+        let command: URL?
+        do {
+            command = try CommandLink(home: home, brewBins: brewBins)
+                .install(target: URL(filePath: commandPath), written: &written)
+        } catch {
+            command = nil
+            Log.setup.error("Could not install the command link: \(error, privacy: .private)")
+        }
         var result = Result(agents: agents, command: command)
-        if agents.contains(where: { $0.name == "Codex" }) {
+        if let codex = agents.firstIndex(where: { $0.name == "Codex" && $0.connected }) {
             let config = CodexConfig(home: home)
             let configured = config.configure(
                 socket: HostPaths.socket(in: supportDirectory), mcpCommand: codexMCPEnabled ? commandPath : nil)
@@ -95,11 +103,23 @@ struct AgentConnections: Sendable {
                 result.codexConfig = config.file
                 result.codexSandboxOn = true
             case .added: result.codexConfig = config.file
-            case .skipped, nil: break
+            case .skipped(let reason): agents[codex].issue = reason + " (" + config.file.path + ")."
+            case nil: agents[codex].issue = "Check \(config.file.path)."
             }
-            result.codexMCPOn = configured.mcp
+            if codexMCPEnabled, !configured.mcp, agents[codex].issue == nil {
+                agents[codex].issue = "Check the Front Desk server in \(config.file.path)."
+            }
             if configured.sandbox != nil { recordCodexMCP(configured.mcp, in: &written) }
+            result.codexMCPOn = configured.mcp
         }
+        if command == nil {
+            for index in agents.indices where agents[index].connected {
+                agents[index].issue = "Check the computer command with computer doctor."
+            }
+        }
+        result = Result(
+            agents: agents, command: command, codexConfig: result.codexConfig,
+            codexSandboxOn: result.codexSandboxOn, codexMCPOn: result.codexMCPOn)
         record.save(written)
         return result
     }
@@ -119,41 +139,18 @@ struct AgentConnections: Sendable {
             let text = try Data(contentsOf: source)
             if exists(folder), !written.contains(folder.path(percentEncoded: false)) {
                 // Another copy of Front Desk (a development build, say) put it there.
-                return exists(file) ? file : nil
+                return (try Data(contentsOf: file)) == text ? file : nil
             }
             if !exists(folder) { try create(folder, &written) }
             if (try? Data(contentsOf: file)) != text {
                 try text.write(to: file, options: .atomic)
             }
+            guard try Data(contentsOf: file) == text else { return nil }
             written.insert(file.path(percentEncoded: false))
             return file
         } catch {
             let path = skills.path(percentEncoded: false)
             Log.setup.error("Could not give \(path, privacy: .public) the skill: \(error, privacy: .public)")
-            return nil
-        }
-    }
-
-    /// Installs at a fixed location without running the user's shell startup files.
-    private func linkCommand(_ written: inout Set<String>) -> URL? {
-        let target = commandPath
-        let folder = home.appending(path: ".local/bin", directoryHint: .isDirectory)
-        let link = folder.appending(path: "computer")
-        let linkPath = link.path(percentEncoded: false)
-        do {
-            if let existing = try? FileManager.default.destinationOfSymbolicLink(atPath: linkPath) {
-                if existing == target {
-                    written.insert(linkPath)
-                    return link
-                }
-                return nil
-            }
-            if !exists(folder) { try create(folder, &written) }
-            try FileManager.default.createSymbolicLink(atPath: linkPath, withDestinationPath: target)
-            written.insert(linkPath)
-            return link
-        } catch {
-            Log.setup.error("Could not link the command into the user's bin folder: \(error, privacy: .private)")
             return nil
         }
     }

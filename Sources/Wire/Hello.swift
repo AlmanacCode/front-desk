@@ -6,10 +6,12 @@
 public struct Hello: Sendable, Equatable, Codable {
     public let `protocol`: Int
     public let client: Software
+    public let bundlePath: String?
 
-    public init(protocol: Int = ProtocolVersion.current, client: Software) {
+    public init(protocol: Int = ProtocolVersion.current, client: Software, bundlePath: String? = nil) {
         self.protocol = `protocol`
         self.client = client
+        self.bundlePath = bundlePath
     }
 }
 

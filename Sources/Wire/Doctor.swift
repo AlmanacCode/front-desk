@@ -5,8 +5,11 @@
 public struct DoctorRequest: Sendable, Equatable, Codable {
     public let deadline: Deadline
 
-    public init(deadline: Deadline) {
+    public let commandOnPath: String?
+
+    public init(deadline: Deadline, commandOnPath: String? = nil) {
         self.deadline = deadline
+        self.commandOnPath = commandOnPath
     }
 }
 
@@ -20,6 +23,7 @@ public struct DoctorReport: Sendable, Equatable, Codable {
     public let engine: EngineStatus
     public let safety: SafetyStatus
     public let output: String
+    public let setupBlocked: Bool?
 
     public init(
         host: Software,
@@ -28,7 +32,8 @@ public struct DoctorReport: Sendable, Equatable, Codable {
         permissions: [PermissionStatus],
         engine: EngineStatus,
         safety: SafetyStatus,
-        output: String
+        output: String,
+        setupBlocked: Bool? = nil
     ) {
         self.host = host
         self.bundleID = bundleID
@@ -37,16 +42,18 @@ public struct DoctorReport: Sendable, Equatable, Codable {
         self.engine = engine
         self.safety = safety
         self.output = output
+        self.setupBlocked = setupBlocked
     }
 
     /// True when agents can use apps now, with the user able to take over and stop them. A
     /// blocked keyboard is not counted: it stops typing only, and only while it lasts.
     public var isReady: Bool {
-        Self.isReady(permissions: permissions, engine: engine, safety: safety)
+        setupBlocked != true && Self.isReady(permissions: permissions, engine: engine, safety: safety)
     }
 
     public static func isReady(permissions: [PermissionStatus], engine: EngineStatus, safety: SafetyStatus) -> Bool {
-        permissions.allSatisfy(\.granted) && engine.state == .ready && safety.activity == .ready
+        permissions.contains { $0.permission == .accessibility && $0.granted } && engine.state == .ready
+            && safety.activity == .ready
             && safety.screen == .unlocked
     }
 }

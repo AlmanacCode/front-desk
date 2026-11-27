@@ -21,6 +21,15 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 26) {
                 header
                 section("Your Mac") {
+                    Row {
+                        Text("Open at login").font(Ink.body).foregroundStyle(Ink.ink)
+                        Spacer()
+                        if setup.loginEnabled {
+                            Text("On").font(Ink.small).foregroundStyle(Ink.muted)
+                        } else {
+                            Button("Turn On") { setup.openAtLogin() }.buttonStyle(QuietButtonStyle())
+                        }
+                    }
                     switchRow("Let agents use your apps", .accessibility)
                     switchRow("Let agents see the apps they work in", .screenRecording)
                 }
@@ -74,7 +83,9 @@ struct SettingsView: View {
         Row {
             Text(title).font(Ink.body).foregroundStyle(Ink.ink)
             Spacer()
-            if model.switchesOff.contains(permission) {
+            if permission == .screenRecording && setup.limited {
+                Button("Turn On Screen Access") { setup.enableScreen() }.buttonStyle(InkButtonStyle())
+            } else if model.switchesOff.contains(permission) {
                 Button("Fix it") { actions.fix() }.buttonStyle(InkButtonStyle())
             } else {
                 HStack(spacing: 5) {
@@ -88,17 +99,18 @@ struct SettingsView: View {
     // Your agents: every folder setup wrote, so a developer can see exactly what changed.
 
     @ViewBuilder private var agents: some View {
+        Button("Refresh connections") { setup.connectAgents() }.buttonStyle(QuietButtonStyle())
         ForEach(setup.connections.agents) { agent in
             Row {
                 VStack(alignment: .leading, spacing: 4) {
                     AgentBadge(name: agent.name, size: 18).foregroundStyle(Ink.ink)
                     // The folder setup wrote, as the agent finds it.
                     Path(
-                        text: agent.skill.map { Self.abbreviated($0.deletingLastPathComponent()) }
+                        text: agent.issue ?? agent.skill.map { Self.abbreviated($0.deletingLastPathComponent()) }
                             ?? "Couldn’t write its folder")
                 }
                 Spacer()
-                Text(agent.skill == nil ? "Not ready" : "Ready").font(Ink.small).foregroundStyle(Ink.muted)
+                Text(agent.connected ? "Connected" : "Check connection").font(Ink.small).foregroundStyle(Ink.muted)
             }
         }
         Row {

@@ -60,7 +60,9 @@ enum EngineRefusals {
             let matches = structured?["matches"]
             let count = matches?.numberValue.map(Int.init) ?? matches?.arrayValue?.count ?? 2
             return .textAmbiguous(count: count)
-        case "accessibility_not_granted", "screen_recording_not_granted", "permission_required":
+        case "screen_recording_not_granted", "direct_capture_consent_required":
+            return .screenAccessOff
+        case "accessibility_not_granted", "permission_required":
             return .permissionMissing
         case "screen_locked":
             return .screenLocked

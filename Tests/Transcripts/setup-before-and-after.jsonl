@@ -1,4 +1,4 @@
 {"id":1,"jsonrpc":"2.0","method":"hello","params":{"client":{"name":"computer","version":"0.1.0"},"protocol":1}}
 {"id":1,"jsonrpc":"2.0","result":{"host":{"name":"Front Desk","version":"0.1.0"},"protocol":1}}
 {"id":2,"jsonrpc":"2.0","method":"setup","params":{}}
-{"id":2,"jsonrpc":"2.0","result":{"output":"Setup is open on the user's screen. Tell them it's there; when they finish, run your command again."}}
+{"id":2,"jsonrpc":"2.0","result":{"output":"Open /Applications/Front Desk.app in Finder to finish setup."}}

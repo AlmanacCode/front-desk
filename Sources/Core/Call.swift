@@ -283,14 +283,20 @@ public struct Call: Sendable {
     func screenshot(
         _ focus: SessionState.Focus, _ run: inout Progress
     ) async throws -> ScreenshotFile {
+        if await mac.screenProblem() != nil { throw CallError.screenAccessOff }
         let window = try focus.openWindow()
         try await checkTarget(focus)
         try files.prepare()
         let tag = await label(&run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
-        let shot = try await engine.screenshot(
-            window, nameTag: tag, file: files.newFile("shot", extension: "jpg"),
-            longestSide: Self.longestSide(Self.frame(of: window, in: run.state)), deadline: engineDeadline)
+        let shot: ScreenshotFile
+        do {
+            shot = try await engine.screenshot(
+                window, nameTag: tag, file: files.newFile("shot", extension: "jpg"),
+                longestSide: Self.longestSide(Self.frame(of: window, in: run.state)), deadline: engineDeadline)
+        } catch .refused(.screenAccessOff) {
+            throw CallError.screenAccessOff
+        }
         run.screenshot = shot
         return shot
     }

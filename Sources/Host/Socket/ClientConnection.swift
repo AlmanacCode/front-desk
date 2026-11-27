@@ -62,6 +62,22 @@ struct ClientConnection: Sendable {
                 send(ReplyEnvelope<NoResult>(id: envelope.id, outcome: .failure(Self.versionMismatch)))
                 return false
             }
+            if let requested = hello.bundlePath, let running = doctor.bundle?.resolvingSymlinksInPath().path,
+                requested != running
+            {
+                let action =
+                    InstalledApp.isAllowed(URL(filePath: running))
+                    ? "Quit the running copy and open \(requested) in Finder." : InstalledApp.moveInstruction
+                send(
+                    ReplyEnvelope<NoResult>(
+                        id: envelope.id,
+                        outcome: .failure(
+                            Problem(
+                                .permissionMissing,
+                                detail: "This computer belongs to \(requested). The running copy is \(running). "
+                                    + action))))
+                return false
+            }
             greeted = true
             let host = Software(name: "Front Desk", version: ProductVersion.current)
             send(ReplyEnvelope(id: envelope.id, outcome: .success(HelloReply(host: host))))
@@ -70,7 +86,7 @@ struct ClientConnection: Sendable {
                 send(ReplyEnvelope<NoResult>(id: envelope.id, outcome: .failure(Self.notGreeted)))
                 return false
             }
-            let report = await doctor.report(deadline: request.deadline)
+            let report = await doctor.report(deadline: request.deadline, commandOnPath: request.commandOnPath)
             send(ReplyEnvelope(id: envelope.id, outcome: .success(report)))
         case .end(let request):
             guard greeted else {

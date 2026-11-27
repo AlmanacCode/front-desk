@@ -20,10 +20,6 @@ enum SetupLaunch: Equatable {
 
     /// Passed by setup when it reopens the app itself.
     static let resumeArgument = "--resume-setup"
-    /// Runs the host only to report whether this app may see the screen, then exits. A new process
-    /// reads the switch fresh; a running one may keep the old answer until it restarts.
-    static let screenCheckArgument = "--screen-recording-check"
-
     /// Read in `applicationWillFinishLaunching`, while the event that opened the app is current.
     static func current(arguments: [String] = CommandLine.arguments) -> SetupLaunch {
         if arguments.contains(resumeArgument) { return .resume }

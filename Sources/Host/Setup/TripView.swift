@@ -16,11 +16,13 @@ struct TripView: View {
         ]
     }
 
+    private var screenConsent: Bool { setup.current == .screenRecording && setup.canTryScreen }
+
     var body: some View {
         VStack(spacing: 0) {
             NameTag(spots: Self.spots(stamps: setup.stamps), width: 300)
                 .scaleEffect(0.86, anchor: .top)
-                .frame(height: 150, alignment: .top)
+                .frame(height: 126, alignment: .top)
             VStack(spacing: 8) {
                 TripWords.title(setup.current)
                     .font(Ink.display(26))
@@ -35,10 +37,32 @@ struct TripView: View {
                     .transition(.opacity)
             }
             .padding(.top, 6)
-            Storyboard(permission: setup.current, appName: setup.appName, now: storyboardStep)
-                .padding(.top, 20)
-            action
-                .padding(.top, 22)
+            if !screenConsent && (setup.stuck || !setup.copies.isEmpty) {
+                ScrollView {
+                    VStack(spacing: 5) {
+                        if setup.stuck {
+                            Text(
+                                "Select the old \(setup.appName) row and click −. Click +, choose the app below, and turn it on. Ask an administrator if the switch is locked."
+                            )
+                        }
+                        Text(setup.appPath).textSelection(.enabled)
+                        if !setup.copies.isEmpty {
+                            Text("Other copies found. If one is running, quit it and open this copy in Finder.")
+                            ForEach(setup.copies, id: \.path) { Text($0.label).textSelection(.enabled) }
+                        }
+                    }
+                    .font(Ink.small)
+                    .foregroundStyle(Ink.muted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxWidth: 510, maxHeight: 94)
+                .padding(.top, 10)
+            } else if !screenConsent {
+                Storyboard(permission: setup.current, appName: setup.appName, now: storyboardStep)
+                    .padding(.top, 12)
+            }
+            action.padding(.top, 16)
             Spacer(minLength: 0)
         }
         .padding(.top, 0)
@@ -53,18 +77,37 @@ struct TripView: View {
         }
     }
 
-    @ViewBuilder private var action: some View {
-        switch setup.phase {
-        case .announce(nil):
-            Button("Turn it on") { setup.turnOn() }
+    private var action: some View {
+        VStack(spacing: 8) {
+            if screenConsent {
+                Button(setup.captureFailed ? "Try screen access again" : "Try screen access") {
+                    Task { await setup.tryScreenAccess() }
+                }
+                .disabled(setup.checkingScreen)
                 .buttonStyle(InkButtonStyle())
-                .keyboardShortcut(.defaultAction)
-        case .away:
-            Button("Open System Settings") { setup.openPane() }
-                .buttonStyle(InkButtonStyle())
-                .keyboardShortcut(.defaultAction)
-        default:
-            Color.clear.frame(height: 34)
+            } else {
+                HStack(spacing: 12) {
+                    if case .announce = setup.phase, !setup.needsReopen {
+                        Button("Turn it on") { setup.turnOn() }
+                            .buttonStyle(QuietButtonStyle())
+                    }
+                    Button("Open System Settings") { setup.openPane() }
+                        .buttonStyle(InkButtonStyle())
+                    Button("I’ve turned it on") { setup.confirmedGrant() }
+                        .buttonStyle(QuietButtonStyle())
+                }
+            }
+            HStack(spacing: 12) {
+                if setup.needsReopen || (setup.current == .accessibility && setup.stuck) {
+                    Button("Reopen Front Desk") { setup.manualReopen() }.buttonStyle(QuietButtonStyle())
+                }
+                if setup.current == .screenRecording {
+                    Button("Continue without screen access") { setup.continueWithoutScreen() }
+                        .buttonStyle(QuietButtonStyle())
+                } else {
+                    Button("Not now") { setup.notNow() }.buttonStyle(QuietButtonStyle())
+                }
+            }
         }
     }
 }
@@ -97,12 +140,18 @@ enum TripWords {
 
     /// The line under the title in setup's window.
     static func line(_ setup: Setup) -> String {
-        switch setup.phase {
-        case .announce: macOSWords(setup.current)
-        case .asking, .prompt, .promptGone: "Click “Open System Settings”."
-        case .settings: "Turn on \(setup.appName) in the list. \(benefit(setup.current))"
-        case .away: "System Settings closed before the switch was on. It’s one click away."
-        case .stamped: stampedLine(setup)
+        if setup.needsReopen { return "Reopen Front Desk so macOS can apply the switch." }
+        let path = "Privacy & Security → \(SystemSettings.paneName(setup.current))"
+        switch setup.current {
+        case .accessibility:
+            return "In \(path), turn on \(setup.appName). macOS calls this “control this computer”."
+        case .screenRecording:
+            if setup.canTryScreen {
+                if setup.captureFailed { return "Screen access is unavailable. Try again or continue without it." }
+                return "macOS may ask for extra consent. Choose Allow if you want screenshots and live view."
+            }
+            return
+                "In \(path), turn on \(setup.appName). If macOS offers Quit & Reopen, choose it. macOS may ask again the first time you try to see a window."
         }
     }
 
@@ -113,8 +162,7 @@ enum TripWords {
         case .accessibility:
             return "That’s on. Agents can click and type for you now."
         case .screenRecording:
-            let line = "That’s on. Agents can see the apps they work in now."
-            return setup.relaunchNeeded ? line + " If macOS offers to quit and reopen, either button is fine." : line
+            return "Screen Recording is on."
         }
     }
 }
@@ -178,7 +226,7 @@ struct GuideCardView: View {
             if case .addButton = setup.target {
                 "Click +, then choose \(setup.appName)."
             } else {
-                setup.declined ? "No problem, macOS just needs the switch on." : "Turn on \(setup.appName)."
+                "Turn on \(setup.appName)."
             }
         case .stamped: setup.stamps.count < Permission.allCases.count ? "That’s one." : "That’s both. Heading back."
         }
@@ -196,7 +244,7 @@ struct GuideCardView: View {
             } else if setup.stuck {
                 "Look for the row with this icon. Other apps’ switches don’t count."
             } else {
-                "\(setup.declined ? "Turn on \(setup.appName). " : "")\(TripWords.benefit(setup.current)) macOS may ask for Touch ID or your password."
+                "\(TripWords.benefit(setup.current)) macOS may ask for Touch ID or your password."
             }
         case .stamped: TripWords.stampedLine(setup)
         }

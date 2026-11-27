@@ -30,7 +30,14 @@ final class GuideCard {
         }
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        let screen = NSScreen.screens.first { $0.frame.intersects(settings) } ?? NSScreen.main
+        let screen =
+            NSScreen.screens.max {
+                func overlap(_ screen: NSScreen) -> CGFloat {
+                    let area = screen.frame.intersection(settings)
+                    return area.width * area.height
+                }
+                return overlap($0) < overlap($1)
+            } ?? NSScreen.main
         let area = screen?.visibleFrame ?? settings
         let origin = Self.place(beside: settings, near: target, within: area)
         if panel.frame.origin != origin { panel.setFrameOrigin(origin) }

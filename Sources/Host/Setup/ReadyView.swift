@@ -30,7 +30,7 @@ struct ReadyView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !setup.connections.agents.isEmpty {
+            if !connected.isEmpty {
                 // Centred in the window; the cords run up to its top edge.
                 tags.frame(maxWidth: .infinity, minHeight: HangingTag.height, alignment: .top)
             }
@@ -38,7 +38,7 @@ struct ReadyView: View {
                 .font(Ink.display(30))
                 .foregroundStyle(Ink.ink)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, setup.connections.agents.isEmpty ? 46 : 18)
+                .padding(.top, connected.isEmpty ? 46 : 18)
             if setup.menuItemSeen != false {
                 HStack(spacing: 6) {
                     Text("Its menu, from anywhere:").font(Ink.small).foregroundStyle(Ink.muted)
@@ -46,20 +46,44 @@ struct ReadyView: View {
                 }
                 .padding(.top, 8)
             }
-            if setup.connections.agents.isEmpty {
+            if connected.isEmpty {
                 unknownAgent.padding(.top, 18)
             } else {
                 missionCard.padding(.top, 16)
             }
-            Spacer(minLength: 14)
+            if setup.limited {
+                Text(SetupDecision.limitedMessage).font(Ink.small).foregroundStyle(Ink.muted).padding(.top, 8)
+            }
+            if !issues.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(issues) { agent in
+                            Text("\(agent.name): \(agent.issue ?? "Check the skill files.")").font(Ink.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 55)
+                Button("Retry") { setup.connectAgents() }.buttonStyle(QuietButtonStyle())
+            }
+            Spacer(minLength: 8)
             HStack(alignment: .bottom) {
                 VStack(alignment: .leading, spacing: 6) {
                     if setup.menuItemSeen == false {
                         hiddenItem
                     } else {
-                        Text("macOS will mention that \(setup.appName) opens at login. That’s us.")
-                            .font(Ink.small)
-                            .foregroundStyle(Ink.muted)
+                        if setup.loginEnabled {
+                            Text("Open at login: on.").font(Ink.small).foregroundStyle(Ink.muted)
+                        } else {
+                            HStack {
+                                Text(
+                                    setup.loginAttempted
+                                        ? "macOS did not turn on Open at Login." : "Open at login: off."
+                                )
+                                .font(Ink.small).foregroundStyle(Ink.muted)
+                                Button("Open at login") { setup.openAtLogin() }.buttonStyle(QuietButtonStyle())
+                            }
+                        }
                     }
                     Button("What setup added") { showsChanges.toggle() }
                         .buttonStyle(QuietButtonStyle())
@@ -102,13 +126,16 @@ struct ReadyView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private var names: [String] { setup.connections.agents.map(\.name) }
+    private var connected: [AgentConnections.Agent] { setup.connections.agents.filter(\.connected) }
+    private var issues: [AgentConnections.Agent] { setup.connections.agents.filter { !$0.connected } }
+
+    private var names: [String] { connected.map(\.name) }
 
     private var headline: String {
         switch names.count {
-        case 0: "\(setup.appName) is ready."
-        case 1: "\(names[0]) is ready."
-        default: "\(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1]) are ready."
+        case 0: "\(setup.appName) is ready. No agent connected."
+        case 1: "\(names[0]) is connected."
+        default: "\(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1]) are connected."
         }
     }
 
@@ -117,7 +144,7 @@ struct ReadyView: View {
     /// when the next one drops in.
     private var tags: some View {
         HStack(alignment: .top, spacing: 22) {
-            ForEach(Array(setup.connections.agents.enumerated()), id: \.element.id) { index, agent in
+            ForEach(Array(connected.enumerated()), id: \.element.id) { index, agent in
                 ZStack(alignment: .top) {
                     Color.clear.frame(width: HangingTag.width, height: HangingTag.height)
                     if index < printed {
@@ -135,7 +162,7 @@ struct ReadyView: View {
 
     /// The tags drop in one by one; once they have settled, each is stamped "Ready" in turn.
     private func printTags() async {
-        let count = setup.connections.agents.count
+        let count = connected.count
         guard printed < count || stamped < count else { return }
         printed = 0
         stamped = 0
@@ -160,7 +187,7 @@ struct ReadyView: View {
     private func lookForMenuItem() async {
         do {
             try await Task.sleep(
-                for: Timing.firstTag + Timing.nextTag * setup.connections.agents.count + Timing.tagsSettle)
+                for: Timing.firstTag + Timing.nextTag * connected.count + Timing.tagsSettle)
             while !Task.isCancelled {
                 setup.lookForMenuItem()
                 try await Task.sleep(for: Timing.menuBarLook)

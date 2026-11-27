@@ -12,6 +12,15 @@ struct SetupView: View {
     var body: some View {
         ZStack {
             switch setup.screen {
+            case .move:
+                VStack(spacing: 18) {
+                    AppIcon(size: 64)
+                    Text("Move to Applications").font(Ink.display(30)).foregroundStyle(Ink.ink)
+                    Text(InstalledApp.moveInstruction)
+                        .font(Ink.body).foregroundStyle(Ink.muted)
+                    Text(setup.appPath).font(Ink.small).foregroundStyle(Ink.muted).textSelection(.enabled)
+                }
+                .padding(32)
             case .hello: HelloView(setup: setup)
             case .trip: TripView(setup: setup)
             case .watch: WatchView(setup: setup)

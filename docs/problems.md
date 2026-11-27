@@ -58,8 +58,9 @@ improve, the types are [public API](public-api.md).
 | <a id="action_not_found"></a>`action_not_found` | The element has no such action | `invalid` | 64 |
 | <a id="text_not_found"></a>`text_not_found` | The text is not in the element | `invalid` | 64 |
 | <a id="menu_not_found"></a>`menu_not_found` | No menu item has that path | `invalid` | 64 |
-| <a id="setup_in_progress"></a>`setup_in_progress` | Setup is open on the user's screen | `transient` | 75 |
+| <a id="setup_in_progress"></a>`setup_in_progress` | Front Desk setup is incomplete | `transient` | 75 |
 | <a id="setup_declined"></a>`setup_declined` | The user chose not to set up Front Desk | `needs_auth` | 77 |
+| <a id="screen_access_off"></a>`screen_access_off` | Screen access is off | `needs_auth` | 77 |
 | <a id="permission_missing"></a>`permission_missing` | A switch was turned off | `needs_auth` | 77 |
 | <a id="keyboard_returned"></a>`keyboard_returned` | The user's keyboard was given back | `outcome_unknown` | 82 |
 | <a id="deadline_reached"></a>`deadline_reached` | The shell's time limit came first | `transient` | 75 |

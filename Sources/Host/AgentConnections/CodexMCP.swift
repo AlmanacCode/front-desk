@@ -39,7 +39,12 @@ enum CodexMCP {
             ].joined(separator: "\n")
     }
 
+    static func validMarkers(in text: String) -> Bool {
+        CodexSandbox.validMarkers(in: text, start: begin, finish: end)
+    }
+
     static func removing(from text: String) -> String {
+        guard validMarkers(in: text) else { return text }
         guard
             let start = text.range(of: begin + "\n", options: .anchored)
                 ?? text.range(of: "\n" + begin + "\n").map({ text.index(after: $0.lowerBound)..<$0.upperBound }),

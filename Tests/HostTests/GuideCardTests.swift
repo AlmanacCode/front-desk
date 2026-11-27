@@ -36,6 +36,17 @@ struct GuideCardTests {
         #expect(abs(placed.midY - row.midY) < 1)
     }
 
+    @Test func onlyTheExpectedPaneAndUniqueVisibleRowCanBeRinged() {
+        let row = NSRect(x: 500, y: 500, width: 420, height: 40)
+        #expect(SettingsRowFinder.isExpectedPane("Accessibility", permission: .accessibility))
+        #expect(!SettingsRowFinder.isExpectedPane("Screen Recording", permission: .accessibility))
+        #expect(!SettingsRowFinder.isExpectedPane("Enregistrement de l’écran", permission: .screenRecording))
+        #expect(!SettingsRowFinder.isExpectedPane(nil, permission: .accessibility))
+        #expect(SettingsRowFinder.unambiguousRow(matches: 1, visible: [row]) == .row(row))
+        #expect(SettingsRowFinder.unambiguousRow(matches: 1, visible: []) == nil)
+        #expect(SettingsRowFinder.unambiguousRow(matches: 2, visible: [row]) == nil)
+    }
+
     @Test func noRoomOnTheRightMeansTheLeft() {
         let settings = NSRect(x: 700, y: 60, width: 715, height: 860)
         let placed = card(at: GuideCard.place(beside: settings, near: nil, within: screen))

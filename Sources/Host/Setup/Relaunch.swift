@@ -9,11 +9,11 @@ import Core
 /// asks LaunchServices to open the app, so the new process is the user's app and not our child.
 enum Relaunch {
     @MainActor
-    static func now(_ app: URL, arguments: [String]) {
+    static func now(_ app: URL, arguments: [String]) -> Bool {
         let script = """
             while /bin/kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done
             app="$2"; shift 2
-            exec /usr/bin/open -a "$app" --args "$@"
+            exec /usr/bin/open -g -n -a "$app" --args "$@"
             """
         let shell = Process()
         shell.executableURL = URL(filePath: "/bin/sh")
@@ -24,8 +24,9 @@ enum Relaunch {
             try shell.run()
         } catch {
             Log.setup.error("Could not reopen \(path, privacy: .public): \(error, privacy: .public)")
-            return
+            return false
         }
         NSApplication.shared.terminate(nil)
+        return true
     }
 }

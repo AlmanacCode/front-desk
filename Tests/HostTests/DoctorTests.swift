@@ -57,12 +57,39 @@ struct DoctorTests {
             engine: EngineStatus(state: .ready, version: "0.63.1", commit: "4d1444cc28b2"), safety: safe)
         #expect(text.contains("✗ Let agents use your apps (macOS Accessibility): off"))
         #expect(text.contains("✗ Let agents see the apps they work in (macOS Screen Recording): off"))
-        #expect(text.contains("! Live view: off until that switch is on"))
         #expect(text.contains("✓ Reading apps and sending input: ready (0.63.1, 4d1444c)"))
+        #expect(text.hasSuffix("Open Front Desk in Finder to finish Accessibility setup."))
+    }
+
+    @Test func limitedModeReportsItsCapabilityAndOneAction() throws {
+        let permissions = [on[0], off[1]]
+        let ready = EngineStatus(state: .ready)
+        let report = Doctor.text(
+            host: host, bundleID: "test", macOS: "14.6.0", permissions: permissions,
+            engine: ready, safety: safe)
+        #expect(DoctorReport.isReady(permissions: permissions, engine: ready, safety: safe))
+        #expect(report.contains(SetupDecision.limitedMessage))
+        #expect(report.hasSuffix("To turn on screen access, choose Turn On Screen Access in the Front Desk menu."))
+        let problem = Problem.screenAccessOff
+        #expect(problem.type == .screenAccessOff)
+        #expect(problem.effect == .none)
+        #expect(problem.exitStatus == 77)
+        #expect(try WireCoding.decode(Problem.self, from: JSONEncoder().encode(problem)) == problem)
+    }
+
+    @Test func wrongPathNamesTheActualAndExpectedCommands() async {
+        let engine = FakeEngine(
+            answer: .success(
+                EngineHealth(version: "0.63.2", commit: nil, attributedToHost: true)))
+        var doctor = doctor(engine)
+        doctor.bundle = URL(filePath: "/Applications/Fixture.app")
+        let report = await doctor.report(
+            deadline: Deadline(fromNow: .seconds(1)), commandOnPath: "/test-prefix/bin/computer")
+        #expect(!report.isReady)
+        #expect(report.output.contains("computer on PATH: /test-prefix/bin/computer"))
         #expect(
-            text.hasSuffix(
-                "Not ready. Ask the user to turn on the switches marked off: Front Desk's setup shows how. It opens from Front Desk's menu bar item, then Fix it."
-            ))
+            report.output.hasSuffix(
+                "Run “/Applications/Fixture.app/Contents/Helpers/computer” instead of the command on PATH."))
     }
 
     @Test func everythingOnIsReady() {

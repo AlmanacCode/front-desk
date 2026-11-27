@@ -2,84 +2,66 @@
 // Copyright (c) 2026 Front Desk contributors
 
 import AppKit
-import Core
-import Darwin
+import Security
 
-/// Keeps the app in Applications. macOS ties both switches, and macOS 15's screen question, to
-/// where the app lives: run from Downloads or a disk image, it looks like another app, and every
-/// grant would be asked again after the user tidies up. So before any switch is asked for, the
-/// app copies itself into Applications and reopens from there.
 enum AppLocation {
-    /// Whether the app sits directly in /Applications or ~/Applications.
-    static func isInstalled(_ bundle: URL) -> Bool {
-        let folder = bundle.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return [URL(filePath: "/Applications"), home.appending(path: "Applications")]
-            .map(\.standardizedFileURL.path)
-            .contains(folder.path)
-    }
+    struct Copy: Equatable {
+        let path: String
+        let identifier: String
+        let build: String
+        let requirement: String?
 
-    /// Whether the running app sits outside Applications and should move before anything else.
-    static func needsMove() -> Bool {
-        !isInstalled(original(Bundle.main.bundleURL))
-    }
-
-    /// Copies the running app into Applications, reopens the copy and quits. Returns false, and
-    /// changes nothing, when the copy fails; the app then carries on from where it is.
-    @MainActor
-    static func move() -> Bool {
-        let running = original(Bundle.main.bundleURL)
-        let destination = URL(filePath: "/Applications", directoryHint: .isDirectory)
-            .appending(path: running.lastPathComponent)
-        do {
-            if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
-                try FileManager.default.trashItem(at: destination, resultingItemURL: nil)
+        init?(_ url: URL) {
+            let url = url.resolvingSymlinksInPath().standardizedFileURL
+            guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier,
+                Self.isFamily(id)
+            else { return nil }
+            path = url.path
+            identifier = id
+            build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+            var code: SecStaticCode?
+            var requirement: SecRequirement?
+            var text: CFString?
+            if SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess,
+                let code, SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess,
+                let requirement, SecRequirementCopyString(requirement, [], &text) == errSecSuccess
+            {
+                self.requirement = text as String?
+            } else {
+                self.requirement = nil
             }
-            try FileManager.default.copyItem(at: running, to: destination)
-            try allowWhereItIs(destination)
-        } catch {
-            Log.setup.error("Could not copy the app into Applications: \(error, privacy: .public)")
-            return false
         }
-        Log.setup.notice("Moved into Applications from \(running.path(percentEncoded: false), privacy: .public)")
-        removeOriginal(running)
-        // No resume argument: the copy opens as the user's own open of the app, which it is.
-        Relaunch.now(destination, arguments: [])
-        return true
-    }
 
-    /// macOS already checked this app before it ran. Without the download mark, the copy opens
-    /// from Applications itself, not from another random read-only path.
-    private static func allowWhereItIs(_ bundle: URL) throws {
-        let xattr = Process()
-        xattr.executableURL = URL(filePath: "/usr/bin/xattr")
-        xattr.arguments = ["-dr", "com.apple.quarantine", bundle.path(percentEncoded: false)]
-        try xattr.run()
-        xattr.waitUntilExit()
-    }
-
-    /// Leaves a disk image alone; anywhere else, the old copy goes to the Bin so only one remains.
-    private static func removeOriginal(_ bundle: URL) {
-        do {
-            let volume = try bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey])
-            guard volume.volumeIsReadOnly != true else { return }
-            try FileManager.default.trashItem(at: bundle, resultingItemURL: nil)
-        } catch {
-            Log.setup.notice("Left the original copy in place: \(error, privacy: .public)")
+        static func isFamily(_ id: String) -> Bool {
+            let family = "com.usealmanac.computeruse"
+            return id == family || id.hasPrefix(family + ".")
         }
+
+        var label: String { "\(path) (build \(build))" }
     }
 
-    /// Where the user put the app. An app opened from Downloads straight after download runs from
-    /// a random read-only path (App Translocation); macOS says where the real copy is through a
-    /// function it exports but does not declare in a public header.
-    private static func original(_ bundle: URL) -> URL {
-        guard bundle.path(percentEncoded: false).contains("/AppTranslocation/"),
-            let security = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY),
-            let symbol = dlsym(security, "SecTranslocateCreateOriginalPathForURL")
-        else { return bundle }
-        typealias Original = @convention(c) (CFURL, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFURL>?
-        let function = unsafeBitCast(symbol, to: Original.self)
-        guard let url = function(bundle as CFURL, nil)?.takeRetainedValue() else { return bundle }
-        return url as URL
+    @MainActor
+    static func otherCopies(running: URL = Bundle.main.bundleURL) -> [Copy] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let roots = [URL(filePath: "/Applications"), home.appending(path: "Applications")]
+        var urls = roots.flatMap { root -> [URL] in
+            do {
+                return try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            } catch {
+                return []
+            }
+        }
+        urls += NSWorkspace.shared.runningApplications.compactMap(\.bundleURL)
+        for id in ["com.usealmanac.computeruse", "com.usealmanac.computeruse.dev", "com.usealmanac.computeruse.demo"] {
+            urls += NSWorkspace.shared.urlsForApplications(withBundleIdentifier: id)
+        }
+        urls += CommandLink().knownTargets.map {
+            $0.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        }
+        let actual = running.resolvingSymlinksInPath().standardizedFileURL.path
+        return Set(urls.filter { $0.pathExtension == "app" }.map { $0.resolvingSymlinksInPath().standardizedFileURL })
+            .compactMap(Copy.init)
+            .filter { $0.path != actual }
+            .sorted { $0.path < $1.path }
     }
 }

@@ -3,7 +3,6 @@
 
 import AppKit
 import ApplicationServices
-import Core
 import CoreGraphics
 import Wire
 
@@ -44,7 +43,8 @@ enum SystemSettings {
     static func paneName(_ permission: Permission) -> String {
         switch permission {
         case .accessibility: "Accessibility"
-        case .screenRecording: "Screen & System Audio Recording"
+        case .screenRecording:
+            if #available(macOS 15, *) { "Screen & System Audio Recording" } else { "Screen Recording" }
         }
     }
 
@@ -82,25 +82,5 @@ enum SystemSettings {
     static func appKitFrame(_ frame: CGRect) -> NSRect {
         let mainHeight = NSScreen.screens.first?.frame.height ?? frame.maxY
         return NSRect(x: frame.minX, y: mainHeight - frame.maxY, width: frame.width, height: frame.height)
-    }
-}
-
-/// Whether this app may see the screen, read by a new process. macOS may keep a running process's
-/// old answer until it restarts, so the host asks a fresh copy of itself.
-enum ScreenRecordingCheck {
-    static func fresh() async -> Bool {
-        guard let executable = Bundle.main.executableURL else { return false }
-        let check = Process()
-        check.executableURL = executable
-        check.arguments = [SetupLaunch.screenCheckArgument]
-        return await withCheckedContinuation { continuation in
-            check.terminationHandler = { process in continuation.resume(returning: process.terminationStatus == 0) }
-            do {
-                try check.run()
-            } catch {
-                Log.setup.error("Could not check the screen switch: \(error, privacy: .public)")
-                continuation.resume(returning: false)
-            }
-        }
     }
 }

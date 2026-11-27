@@ -38,6 +38,9 @@ enum CodexSandbox {
     /// The file with the profile added for `socket`, and what that means. The text comes back
     /// unchanged when it is already right.
     static func adding(to text: String, socket: String) -> (text: String, outcome: Outcome) {
+        guard validMarkers(in: text) else {
+            return (text, .skipped("config.toml has an incomplete Front Desk block"))
+        }
         let clean = removing(from: text)
         var lines = clean.isEmpty ? [] : clean.components(separatedBy: "\n")
         let firstTable = lines.firstIndex { isTableHeader($0) } ?? lines.endIndex
@@ -87,8 +90,15 @@ enum CodexSandbox {
         return (added == text ? text : added, on ? .on : .added)
     }
 
+    static func validMarkers(in text: String, start: String = begin, finish: String = end) -> Bool {
+        let lines = text.components(separatedBy: .newlines)
+        let markers = lines.filter { $0 == start || $0 == finish }
+        return markers.isEmpty || markers == [start, finish]
+    }
+
     /// The file without anything setup added.
     static func removing(from text: String) -> String {
+        guard validMarkers(in: text) else { return text }
         var kept: [String] = []
         var inBlock = false
         for line in text.components(separatedBy: "\n") {
@@ -149,11 +159,14 @@ enum CodexSandbox {
 
 /// Reads and writes Front Desk's marked sections in Codex's config, keeping the file's permissions.
 struct CodexConfig: Sendable {
-    let file: URL
+    private let requested: URL
+
+    // A config linked from a dotfiles folder is edited where it lives. Resolve it again
+    // when the user retries so a previously missing target can become readable.
+    var file: URL { requested.resolvingSymlinksInPath() }
 
     init(home: URL) {
-        // A config.toml linked from a dotfiles folder is edited where it lives, never replaced.
-        file = home.appending(path: ".codex/config.toml").resolvingSymlinksInPath()
+        requested = home.appending(path: ".codex/config.toml")
     }
 
     /// Configure both marked sections with one write.
@@ -161,14 +174,16 @@ struct CodexConfig: Sendable {
         guard FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path) else { return (nil, false) }
         do {
             let text = try read()
+            guard CodexSandbox.validMarkers(in: text), CodexMCP.validMarkers(in: text) else {
+                return (.skipped("config.toml has an incomplete Front Desk block"), false)
+            }
             let clean = CodexMCP.removing(from: text)
             let (profile, outcome) = CodexSandbox.adding(to: clean, socket: socket.path(percentEncoded: false))
-            if case .skipped(let reason) = outcome {
-                Log.setup.notice("Left Codex's sandbox alone: \(reason, privacy: .public)")
-            }
+            if case .skipped = outcome { return (outcome, false) }
             let mcp = mcpCommand.flatMap { CodexMCP.adding(to: profile, command: $0) }
             let updated = mcp ?? profile
             if updated != text { try write(updated) }
+            guard try read() == updated else { return (nil, false) }
             return (outcome, mcp != nil)
         } catch {
             Log.setup.error("Could not update Codex's config: \(error, privacy: .public)")
@@ -181,6 +196,7 @@ struct CodexConfig: Sendable {
         guard FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path) else { return nil }
         do {
             let text = try read()
+            guard CodexMCP.validMarkers(in: text) else { return nil }
             let clean = CodexMCP.removing(from: text)
             let updated: String
             if let command {
@@ -201,6 +217,7 @@ struct CodexConfig: Sendable {
     func remove() -> [String] {
         do {
             let text = try read()
+            guard CodexSandbox.validMarkers(in: text), CodexMCP.validMarkers(in: text) else { return [file.path] }
             let removed = CodexSandbox.removing(from: CodexMCP.removing(from: text))
             if removed != text { try write(removed) }
             return []
@@ -214,7 +231,11 @@ struct CodexConfig: Sendable {
     /// and an atomic write would otherwise leave it readable by everyone.
     private func write(_ text: String) throws {
         let path = file.path(percentEncoded: false)
-        let permissions = try? FileManager.default.attributesOfItem(atPath: path)[.posixPermissions]
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        guard attributes?[.type] as? FileAttributeType != .typeSymbolicLink else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let permissions = attributes?[.posixPermissions]
         try text.write(to: file, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: permissions ?? 0o600], ofItemAtPath: path)
     }

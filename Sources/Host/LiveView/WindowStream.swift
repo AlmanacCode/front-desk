@@ -77,7 +77,7 @@ final class WindowStream {
     }()
 
     private nonisolated static func picture(of number: Int) -> CGImage? {
-        guard let capturer, var window = UInt32(exactly: number),
+        guard Permissions.live(.screenRecording), let capturer, var window = UInt32(exactly: number),
             let size = WindowList.ownSize(number)
         else { return nil }
         // Use the backing-store pixels, without Space clipping or Stage Manager's transform.
