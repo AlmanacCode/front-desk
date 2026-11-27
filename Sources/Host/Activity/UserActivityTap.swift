@@ -44,6 +44,9 @@ final class UserActivityTap: Sendable {
         case failed(underSecureInput: Bool)
     }
 
+    /// Window number of the receiving NSEvent at the annotated session tap.
+    private static let receivingWindow = CGEventField(rawValue: 51)
+
     /// Stamped in `kCGEventSourceUserData` on the test press, so the callback knows its own.
     static let selfTestMarker: Int64 = 0x4355_5345_4C46_5445
 
@@ -206,20 +209,30 @@ final class UserActivityTap: Sendable {
             return
         }
         let now = ContinuousClock.Instant.now
+        let reported = Int32(truncatingIfNeeded: event.getIntegerValueField(.eventTargetUnixProcessID))
+        let target = Self.target(of: event, type: type, reported: reported)
         guard
             EventOrigin.isUser(
-                source: source, marker: marker, hostPID: hostPID, parentOf: Self.parent, nameOf: name(of:))
+                source: source, marker: marker, hostPID: hostPID, target: target,
+                parentOf: Self.parent, nameOf: name(of:))
         else {
             shared.withLock { $0.lastNotUser[type.rawValue] = now }
             return
         }
-        let target = Int32(truncatingIfNeeded: event.getIntegerValueField(.eventTargetUnixProcessID))
         let input = UserInput(at: now, typing: type == .keyDown)
         shared.withLock { shared in
             shared.lastInput[target] = input
             shared.lastAnywhere = input
         }
         onUserInput(input.typing, target)
+    }
+
+    private static func target(of event: CGEvent, type: CGEventType, reported: Int32) -> Int32 {
+        guard type != .keyDown, let field = receivingWindow,
+            let window = UInt32(exactly: event.getIntegerValueField(field)), window != 0,
+            let owner = WindowList.owner(of: window)
+        else { return reported }
+        return owner
     }
 
     /// Whether macOS kept key presses in the mask of a tap owned by `pid`: it strips them, without

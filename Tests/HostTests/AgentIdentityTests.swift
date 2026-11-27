@@ -179,6 +179,9 @@ struct EventOriginTests {
 
     @Test func anotherProgramsInputCountsAsTheUsers() {
         #expect(EventOrigin.isUser(source: 4_242, marker: 0, hostPID: host, parentOf: parent, nameOf: name))
+        #expect(
+            !EventOrigin.isUser(
+                source: 4_242, marker: 0, hostPID: host, target: 4_242, parentOf: parent, nameOf: name))
     }
 
     @Test func anotherAgentsComputerUseIsNotTheUser() {
