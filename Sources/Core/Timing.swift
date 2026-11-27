@@ -98,9 +98,6 @@ public enum Timing {
     /// half-hour timescale, so neither needs to wake the host every second.
     public static let maintenanceSweep: Duration = .seconds(60)
 
-    /// Stop painting a resting cursor after three seconds; the next movement shows it again.
-    public static let cursorQuiet: Duration = .seconds(3)
-
     /// 1 s: after the activity watcher starts, how long its own test key press may take to reach
     /// it. It arrives in milliseconds when macOS delivers key presses at all.
     public static let activitySelfTest: Duration = .seconds(1)

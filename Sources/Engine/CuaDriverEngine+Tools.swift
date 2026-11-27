@@ -167,7 +167,8 @@ extension CuaDriverEngine {
                 // follow, quick enough not to hold the agent up.
                 "cursor_motion": .object([
                     "style": .string("spring_settle"), "timing": .string("steady"),
-                    "idle_hide_ms": .number(Timing.cursorQuiet.timeInterval * 1_000),
+                    // Sessions ends the cursor when it releases the last app.
+                    "idle_hide_ms": .number(0),
                 ]),
                 "cursor_badge": .object(["show_session_label": .bool(true)]),
             ], deadline)
