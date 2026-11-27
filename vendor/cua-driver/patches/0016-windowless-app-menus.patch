@@ -1,0 +1,341 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 23:19:17 -0800
+Subject: [PATCH] fix(macos): an app with no window open still takes its menu
+ and menu shortcuts
+
+Why: invoke_menu required a window_id and bound every background press to
+that window as the app's focused and main window, and a background hotkey ran
+a menu shortcut through the menu only when a window was named. An app whose
+last window closed (TextEdit, Notes) therefore refused File > New and posted
+cmd+n as key events to a process with no window: nothing opened, and the
+agent could not open the window everything else needs.
+
+What: with only a pid, and only when AXWindows lists no window for it,
+invoke_menu presses the item through the app's menu bar in the background
+(no window binding, no priming), or resolves it as for any frontmost app when
+the caller brought the app forward. A background hotkey with no window for
+such an app runs the menu item its combo is the shortcut of; any other combo
+is refused as background_unavailable (advice foreground) instead of being
+posted to nothing. An app with a window open still needs its window_id.
+---
+ .../crates/platform-macos/src/tools/hotkey.rs |  60 +++++++-
+ .../platform-macos/src/tools/invoke_menu.rs   | 141 ++++++++++++++++--
+ 2 files changed, 190 insertions(+), 11 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
+index b919f3310..81d604c7f 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
+@@ -104,6 +104,21 @@ fn def() -> &'static ToolDef {
+     })
+ }
+ 
++/// A combo for an app in the background with no window open that is no
++/// menu item's shortcut: nothing in the app could receive it.
++fn windowless_unavailable(keys: &str) -> ToolResult {
++    let reason = format!(
++        "hotkey: {keys} is no menu item's shortcut and the app has no window open, so in the \
++         background nothing would receive it. Send it with delivery_mode:\"foreground\""
++    );
++    ToolResult::error(reason.clone()).with_structured(serde_json::json!({
++        "code": "background_unavailable",
++        "effect": "refused",
++        "reason": reason,
++        "escalation": { "recommended": "foreground", "reason": reason },
++    }))
++}
++
+ /// Cmd+V and its paste variants (Cmd+Shift+V, Cmd+Opt+Shift+V).
+ fn is_paste_combo(modifiers: &[String], key: &str) -> bool {
+     key.eq_ignore_ascii_case("v")
+@@ -433,7 +448,7 @@ impl Tool for HotkeyTool {
+                     }
+                     let menu_result = super::invoke_menu::run_in_background(
+                         pid,
+-                        wid,
++                        Some(wid),
+                         item.path,
+                         super::invoke_menu::MenuRequest::KeyEquivalent(key_display.clone()),
+                     )
+@@ -451,6 +466,41 @@ impl Tool for HotkeyTool {
+             }
+         }
+ 
++        // ── An app with no window open ──
++        // Its menu bar is all that takes input: a combo that is a menu item's
++        // key equivalent runs that item in the background (File > New opens
++        // the window everything else needs). Any other combo would be posted
++        // to a process with no window to receive it, a silent no-op, so it is
++        // refused as background_unavailable: in front it reaches the app.
++        if !fg && window_id.is_none() && element_index.is_none() && px.is_none() && py.is_none() {
++            let combo = super::menu_equivalent::Combo::parse(&modifiers, &key);
++            let windowless = tokio::task::spawn_blocking(move || {
++                let native = !super::type_text::is_browser_pid(pid)
++                    && !crate::browser::electron_js::ElectronJs::is_electron(pid);
++                let in_back = apps::frontmost_pid() != Some(pid);
++                let none_open = crate::ax::bindings::ax_window_ids_of_pid(pid)
++                    .is_some_and(|ids| ids.is_empty());
++                (native && in_back && none_open)
++                    .then(|| combo.and_then(|combo| super::menu_equivalent::find(pid, &combo)))
++            })
++            .await
++            .ok()
++            .flatten();
++            match windowless {
++                Some(Some(item)) => {
++                    return super::invoke_menu::run_in_background(
++                        pid,
++                        None,
++                        item.path,
++                        super::invoke_menu::MenuRequest::KeyEquivalent(key_display.clone()),
++                    )
++                    .await;
++                }
++                Some(None) => return windowless_unavailable(&key_display),
++                None => {}
++            }
++        }
++
+         // ── Paste must not land in browser chrome ──
+         // A background Cmd+V goes to the window's first responder. In a
+         // browser that can be the omnibox rather than the page field the
+@@ -737,6 +787,14 @@ fn delivered_structured(foreground: bool, chromium_embedder: bool) -> Value {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_combo_with_nowhere_to_go_is_refused_and_advises_the_front() {
++        let result = windowless_unavailable("cmd+k");
++        let structured = result.structured_content.clone().expect("structured");
++        assert_eq!(structured["code"], "background_unavailable");
++        assert_eq!(structured["escalation"]["recommended"], "foreground");
++    }
++
+     #[test]
+     fn hotkey_discloses_background_save_automation_consent() {
+         let description = &def().description;
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+index bc5ae0f83..fa1f1c175 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+@@ -658,6 +658,43 @@ unsafe fn require_live_menu_window(
+     require_menu_window(requested, read("AXFocusedWindow"), read("AXMainWindow"))
+ }
+ 
++/// The menu's context for a background press: the requested window must be
++/// the app's focused and main window. With no window requested the app must
++/// have none open at all (AXWindows lists none), so a menu command can only
++/// act on the app itself (File > New, Open), never on a document window the
++/// caller did not name.
++unsafe fn require_menu_context(
++    app: AXUIElementRef,
++    pid: i32,
++    window_id: Option<u32>,
++) -> Result<(), BackgroundPressError> {
++    match window_id {
++        Some(window_id) => require_live_menu_window(app, window_id),
++        None => require_windowless(pid),
++    }
++}
++
++/// Whether `pid` has no window open, as AXWindows says. An unreadable list
++/// proves nothing, so it refuses too.
++fn require_windowless(pid: i32) -> Result<(), BackgroundPressError> {
++    windowless_check(crate::ax::bindings::ax_window_ids_of_pid(pid).map(|ids| ids.len()))
++}
++
++fn windowless_check(open_windows: Option<usize>) -> Result<(), BackgroundPressError> {
++    match open_windows {
++        Some(0) => Ok(()),
++        Some(count) => Err(BackgroundPressError::Other(format!(
++            "invoke_menu: the app has {count} window(s) open; name the window_id whose menu \
++             to invoke"
++        ))),
++        None => Err(BackgroundPressError::Other(
++            "invoke_menu: the app's windows could not be read, so a menu without a window_id \
++             was not invoked"
++                .into(),
++        )),
++    }
++}
++
+ /// `off_space`: WindowServer places the requested window on another Space.
+ /// Foreground delivery takes the same route for that window (see
+ /// [`menu_route`]), so the refusal names the Space and `bring_to_front`
+@@ -697,7 +734,7 @@ fn unbound_menu_window(
+ /// front app.
+ unsafe fn invoke_path_in_background(
+     pid: i32,
+-    window_id: u32,
++    window_id: Option<u32>,
+     path: &[String],
+     admission: &PressAdmission,
+ ) -> Result<PressedItem, BackgroundPressError> {
+@@ -708,7 +745,7 @@ unsafe fn invoke_path_in_background(
+         ));
+     }
+     set_messaging_timeout(app);
+-    if let Err(error) = require_live_menu_window(app, window_id) {
++    if let Err(error) = require_menu_context(app, pid, window_id) {
+         CFRelease(app as CFTypeRef);
+         return Err(error);
+     }
+@@ -727,9 +764,12 @@ unsafe fn invoke_path_in_background(
+         // Preserve enablement priming for an already-bound document. The
+         // context check above prevents this from switching to a sibling after
+         // resolving that sibling's menu; the check below revalidates dispatch.
++        // Priming makes the bound window key; an app with no window has none to prime.
+         if copy_bool_attr(target, "AXEnabled") == Some(false)
+             && !admission.is_cancelled()
+-            && crate::input::skylight::activate_without_raise_with(pid, window_id, false)
++            && window_id.is_some_and(|window_id| {
++                crate::input::skylight::activate_without_raise_with(pid, window_id, false)
++            })
+         {
+             let mut waited = Duration::ZERO;
+             while waited < ENABLE_WAIT && copy_bool_attr(target, "AXEnabled") == Some(false) {
+@@ -761,7 +801,7 @@ unsafe fn invoke_path_in_background(
+             ));
+         }
+         set_messaging_timeout(app);
+-        let bound = require_live_menu_window(app, window_id);
++        let bound = require_menu_context(app, pid, window_id);
+         CFRelease(app as CFTypeRef);
+         bound?;
+         let error = admission.admit(|| perform_action(target, action))?;
+@@ -828,15 +868,20 @@ impl MenuRequest {
+ /// with `background_unavailable`.
+ pub(super) async fn run_in_background(
+     pid: i32,
+-    window_id: u32,
++    window_id: Option<u32>,
+     path: Vec<String>,
+     request: MenuRequest,
+ ) -> ToolResult {
+     let mutation = Arc::new(super::acquire_background_mutation(pid).await);
+-    let document = tokio::task::spawn_blocking(move || document_path_of_window(pid, window_id))
+-        .await
+-        .ok()
+-        .flatten();
++    let document = match window_id {
++        Some(window_id) => {
++            tokio::task::spawn_blocking(move || document_path_of_window(pid, window_id))
++                .await
++                .ok()
++                .flatten()
++        }
++        None => None,
++    };
+     let before = document
+         .as_deref()
+         .and_then(crate::apple_events::modified_time);
+@@ -992,6 +1037,62 @@ fn refusal(message: String) -> ToolResult {
+     }))
+ }
+ 
++/// A menu command for an app with no window open: its menu bar is all it has,
++/// and File > New is how its next window opens. Taken only when the caller
++/// names no window and the app lists none; `None` leaves every other call to
++/// the window-bound route, whose argument check refuses a missing window_id.
++/// In the background the item is pressed without activating the app; with
++/// the app already in front (the caller brought it forward) the menu is
++/// resolved as for any frontmost app.
++async fn invoke_without_window(args: &Value) -> Option<ToolResult> {
++    let pid = args
++        .get("pid")
++        .and_then(Value::as_i64)
++        .and_then(|pid| i32::try_from(pid).ok())?;
++    if pid <= 0 {
++        return None;
++    }
++    let windowless = tokio::task::spawn_blocking(move || require_windowless(pid).is_ok())
++        .await
++        .unwrap_or(false);
++    if !windowless {
++        return None;
++    }
++    let prompt = cua_driver_core::security_prompt::PromptInput::from_args(args);
++    if let Err(refusal) = crate::security_prompt::refuse_pid(prompt, pid) {
++        return Some(refusal);
++    }
++    let labels: Vec<String> = match args.get("path").and_then(Value::as_array) {
++        Some(labels) => labels
++            .iter()
++            .filter_map(|label| label.as_str().map(str::to_owned))
++            .collect(),
++        None => return Some(refusal("invoke_menu: path is required".into())),
++    };
++    let path = match normalized_path(labels) {
++        Ok(path) => path,
++        Err(error) => return Some(refusal(error)),
++    };
++    let in_front = tokio::task::spawn_blocking(move || {
++        live_frontmost_app().or_else(crate::apps::frontmost_pid) == Some(pid)
++    })
++    .await
++    .unwrap_or(false);
++    if !in_front {
++        return Some(run_in_background(pid, None, path, MenuRequest::Path).await);
++    }
++    let outcome = tokio::task::spawn_blocking(move || unsafe { invoke_path(pid, &path) }).await;
++    Some(match outcome {
++        Ok(Ok(())) => ToolResult::text(
++            "Resolved the live native menu path of the app, which has no window open, and \
++             dispatched its final accessibility action; verify the command's semantic effect \
++             from fresh state.",
++        ),
++        Ok(Err(error)) => refusal(error),
++        Err(error) => refusal(format!("invoke_menu: blocking task failed: {error}")),
++    })
++}
++
+ #[async_trait]
+ impl Tool for InvokeMenuTool {
+     fn def(&self) -> &ToolDef {
+@@ -1003,6 +1104,11 @@ impl Tool for InvokeMenuTool {
+         // window.
+         let mut args = args;
+         super::default_window_for_pid(&mut args);
++        if args.get("window_id").is_none_or(Value::is_null) {
++            if let Some(result) = invoke_without_window(&args).await {
++                return result;
++            }
++        }
+         let prompt = cua_driver_core::security_prompt::PromptInput::from_args(&args);
+         let input: InvokeMenuInput =
+             match cua_driver_core::tool_args::parse_typed_input("invoke_menu", args) {
+@@ -1043,7 +1149,7 @@ impl Tool for InvokeMenuTool {
+         .await
+         .unwrap_or(MenuRoute::Background);
+         if route == MenuRoute::Background {
+-            return run_in_background(pid, window_id, path, MenuRequest::Path).await;
++            return run_in_background(pid, Some(window_id), path, MenuRequest::Path).await;
+         }
+ 
+         let outcome = tokio::task::spawn_blocking(move || {
+@@ -1121,6 +1227,21 @@ mod tests {
+         }
+     }
+ 
++    /// An app's menu without a window is pressed only when the app has no
++    /// window open: a document window it did not name must never receive it.
++    #[test]
++    fn a_menu_without_a_window_needs_an_app_with_none_open() {
++        assert!(windowless_check(Some(0)).is_ok());
++        assert!(matches!(
++            windowless_check(Some(1)),
++            Err(BackgroundPressError::Other(message)) if message.contains("window_id")
++        ));
++        assert!(matches!(
++            windowless_check(None),
++            Err(BackgroundPressError::Other(_))
++        ));
++    }
++
+     #[test]
+     fn background_menu_requires_both_exact_document_contexts() {
+         assert!(require_menu_window(7, Some(7), Some(7)).is_ok());
+-- 
+2.39.5 (Apple Git-154)
+

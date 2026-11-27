@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+public import Wire
+
+/// What the Mac allows right now, read fresh by the host before a call acts. Both can change at
+/// any moment, so nothing caches them.
+public struct MacState: Sendable, Equatable {
+    public let screen: ScreenState
+    public let secureInput: SecureInput
+
+    public init(screen: ScreenState, secureInput: SecureInput) {
+        self.screen = screen
+        self.secureInput = secureInput
+    }
+
+    public enum SecureInput: Sendable, Equatable {
+        case off
+        /// `holder` is the app that turned it on, when macOS names one.
+        case on(holder: String?)
+    }
+
+    /// Off the screen, input goes nowhere and windows cannot be read, so every action and read
+    /// waits for the user to come back.
+    public func checkScreen() throws(SessionError) {
+        guard screen == .unlocked else { throw .screenUnavailable(screen) }
+    }
+
+    /// Typing only: clicks and reads still work under secure input.
+    public func checkTyping(line: Int? = nil) throws(InputError) {
+        if case .on(let holder) = secureInput { throw .blocked(holder: holder, line: line) }
+    }
+}

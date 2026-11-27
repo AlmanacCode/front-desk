@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Foundation
+import Wire
+import os
+
+@testable import Core
+
+/// An engine with Notes running, whose window shows a text area, and Keychain Access installed.
+/// Inputs are recorded; a set changes the text area's value, so outputs show what changed.
+actor ScriptedEngine: Engine {
+    let notes = App(pid: 7, name: "Notes", bundleID: "com.apple.Notes", path: "/System/Applications/Notes.app")
+    let keychain = App(
+        pid: App.notRunning, name: "Keychain Access", bundleID: "com.apple.keychainaccess",
+        path: "/System/Applications/Utilities/Keychain Access.app")
+    let window = Window(pid: 7, number: 70, title: "Notes", frame: Rect(x: 0, y: 0, width: 800, height: 600))
+    var value = "Milk"
+    private var pendingSheet: (index: Int, element: Element)?
+    private var sheet: Element?
+
+    func showingSheet(onInput index: Int, _ element: Element) { pendingSheet = (index, element) }
+    /// Every input that reached the app.
+    var inputs: [EngineInput] = []
+    /// The window server's titles; nil leaves the window's own.
+    var listedTitle: String?
+    var windowReads = 0
+    var lastReadBudget = Duration.zero
+    var launched: [App] = []
+    var cursors: [String] = []
+    /// The input that fails, by its position among the inputs, and how.
+    var failure: (index: Int, error: EngineError)?
+    /// How every background input is refused, with nothing done, while set.
+    var backgroundRefusal: EngineError.Refusal?
+    var refusesInserts = false
+    /// Name tags whose cursor was ended: like the real engine, calls carrying one are refused until
+    /// its cursor starts again.
+    var ended: Set<String> = []
+    /// Runs as the next input lands, then ends that input's cursor: the user pressing Stop while
+    /// the action is in flight.
+    var stopDuringNextInput: (@Sendable () -> Void)?
+
+    func failing(at index: Int, with error: EngineError) { failure = (index, error) }
+    func refusingBackground(_ refusal: EngineError.Refusal?) { backgroundRefusal = refusal }
+    /// Refuses every Accessibility insert, like an app whose fields take text only as keys.
+    func refusingInserts() { refusesInserts = true }
+
+    func health(deadline: Deadline) async throws(EngineError) -> EngineHealth {
+        EngineHealth(version: "test", commit: nil, attributedToHost: true)
+    }
+
+    /// More installed or running apps, after Notes and Keychain Access.
+    var moreApps: [App] = []
+    func adding(_ apps: [App]) { moreApps += apps }
+
+    func apps(deadline: Deadline) async throws(EngineError) -> [App] { [notes, keychain] + moreApps }
+
+    func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing] {
+        windowReads += 1
+        let listed = listedTitle.map { Window(pid: window.pid, number: window.number, title: $0, frame: window.frame) }
+        let main =
+            mainClosed || mainUnlisted
+            ? [] : [WindowListing(window: listed ?? window, zIndex: mainOffScreen ? nil : 1, onScreen: !mainOffScreen)]
+        return main + others
+    }
+
+    /// Whether Notes's own window was closed (the user closed it): it is no longer listed, and
+    /// reading it is refused as a closed window is.
+    var mainClosed = false
+    var mainUnlisted = false
+
+    func omitMainFromListing() { mainUnlisted = true }
+    /// Where each input went, in order.
+    var destinations: [Destination] = []
+
+    func closingMain() { mainClosed = true }
+
+    /// Whether Notes's window is listed off screen, with no place in the stacking order, as a
+    /// hidden app's windows are.
+    var mainOffScreen = false
+
+    func listingMainOffScreen() { mainOffScreen = true }
+
+    /// The app's other windows, behind Notes's own.
+    var others: [WindowListing] = []
+    /// A window the next input opens, in front of the others.
+    var opensOnNextInput: WindowListing?
+
+    func listingAlso(_ windows: [WindowListing]) { others = windows }
+    func opening(_ window: WindowListing) { opensOnNextInput = window }
+
+    func listing(title: String) { listedTitle = title }
+
+    func launch(_ app: App, deadline: Deadline) async throws(EngineError) -> App {
+        launched.append(app)
+        return notes
+    }
+
+    func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
+        lastReadBudget = deadline.remaining
+        if ended.contains(nameTag) { throw .refused(.sessionEnded) }
+        if mainClosed, window.number == self.window.number { throw .refused(.windowGone) }
+        let body = Element(
+            role: "AXTextArea", identity: ElementIdentity("body"), locator: ElementLocator("body"),
+            roleDescription: "text entry area", value: value, settable: true, focused: true)
+        let done = Element(
+            role: "AXButton", identity: ElementIdentity("done"), locator: ElementLocator("done"),
+            roleDescription: "button", title: "Done")
+        let label = Element(
+            role: "AXStaticText", identity: ElementIdentity("label"), roleDescription: "text", value: "Shopping")
+        let root = Element(
+            role: "AXWindow", identity: ElementIdentity("window"), locator: ElementLocator("window"),
+            roleDescription: "standard window", title: "Notes", actions: ["AXRaise"],
+            children: [body, done, label] + [sheet].compactMap { $0 })
+        // Another window of the app reads as a plain window of its own.
+        guard window.number == self.window.number else {
+            let other = Element(
+                role: "AXWindow", identity: ElementIdentity("window-\(window.number)"),
+                roleDescription: "standard window",
+                title: window.title)
+            return WindowRead(window: window, appName: "Notes", roots: [other], lineage: "one")
+        }
+        return WindowRead(window: self.window, appName: "Notes", roots: [root], lineage: "one")
+    }
+
+    func screenshot(
+        _ window: Window, nameTag: String, file: URL, longestSide: Int, deadline: Deadline
+    ) async throws(EngineError) -> ScreenshotFile {
+        ScreenshotFile(path: file.path(percentEncoded: false), width: longestSide, height: longestSide * 3 / 4)
+    }
+
+    func perform(
+        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+    ) async throws(EngineError) {
+        if ended.contains(nameTag) { throw .refused(.sessionEnded) }
+        if let backgroundRefusal { throw .refused(backgroundRefusal) }
+        if refusesInserts, case .insert = input { throw .refused(.needsForeground) }
+        defer {
+            inputs.append(input)
+            destinations.append(destination)
+        }
+        // What happens while the input is under way (the keyboard moving, a Stop) comes before
+        // the input's own failure, as it does in the engine.
+        if let during = duringNextInput {
+            duringNextInput = nil
+            during()
+        }
+        if let pendingSheet, pendingSheet.index == inputs.count {
+            sheet = pendingSheet.element
+            self.pendingSheet = nil
+        }
+        if let failure, failure.index == inputs.count { throw failure.error }
+        if let opened = opensOnNextInput {
+            opensOnNextInput = nil
+            others.append(opened)
+        }
+        if case .setValue(_, let text) = input { value = text }
+        if case .type(let text) = input { value += text }
+        if case .insert(let text) = input { value += text }
+        if let stop = stopDuringNextInput {
+            stopDuringNextInput = nil
+            stop()
+            ended.insert(nameTag)
+        }
+    }
+
+    func stoppingDuringNextInput(_ stop: @escaping @Sendable () -> Void) { stopDuringNextInput = stop }
+
+    /// The windows given the keyboard back, by app and window.
+    var keyboardReturns: [(pid: Int32, window: Int?)] = []
+    /// How many times the host ended the calls in flight.
+    var cancels = 0
+    /// Runs as the next input lands: the input takes the person's keyboard, the person presses a
+    /// key meanwhile, and so on.
+    var duringNextInput: (@Sendable () -> Void)?
+
+    func during(_ body: @escaping @Sendable () -> Void) { duringNextInput = body }
+
+    func giveKeyboardBack(to pid: Int32, window: Int?, deadline: Deadline) async throws(EngineError) {
+        keyboardReturns.append((pid, window))
+    }
+
+    func cancelInFlight() async -> Bool {
+        cancels += 1
+        return true
+    }
+
+    func startCursor(nameTag: String, deadline: Deadline) async throws(EngineError) {
+        cursors.append(nameTag)
+        ended.remove(nameTag)
+    }
+
+    func endCursor(nameTag: String) async { ended.insert(nameTag) }
+
+    func shutdown() async {}
+}
+
+/// A clock moved only by the call's own waits, so a wait of minutes runs in microseconds.
+final class ManualClock: Sendable {
+    let start = ContinuousClock.Instant.now
+    private let offset = OSAllocatedUnfairLock(initialState: Duration.zero)
+
+    var now: ContinuousClock.Instant { start + offset.withLock { $0 } }
+
+    func advance(_ duration: Duration) { offset.withLock { $0 += duration } }
+
+    var clock: CallClock {
+        CallClock(now: { [self] in now }, sleep: { [self] in advance($0) })
+    }
+}
+
+/// The user, as the activity tap sees them: the instants they pressed a key in an app.
+final class FakeUser: Sendable {
+    private struct State {
+        var presses: [Int32: [ContinuousClock.Instant]] = [:]
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    let clock: ManualClock
+
+    init(clock: ManualClock) {
+        self.clock = clock
+    }
+
+    /// Key presses in `pid` at these instants.
+    func types(in pid: Int32, at instants: [ContinuousClock.Instant]) {
+        state.withLock { $0.presses[pid, default: []] += instants }
+    }
+
+    /// The latest press at or before the clock's now: the tap knows nothing of the future.
+    func lastInput(_ pid: Int32) -> UserInput? {
+        let now = clock.now
+        return state.withLock { $0.presses[pid]?.filter { $0 <= now }.max() }.map { UserInput(at: $0, typing: true) }
+    }
+
+    /// The latest press in any app.
+    func lastInputAnywhere() -> UserInput? {
+        let now = clock.now
+        return state.withLock { $0.presses.values.flatMap { $0 }.filter { $0 <= now }.max() }
+            .map { UserInput(at: $0, typing: true) }
+    }
+
+    /// How long since the user's last press anywhere.
+    var quietFor: Duration? { lastInputAnywhere().map { clock.now - $0.at } }
+
+    var mac: MacAccess {
+        var mac = MacAccess.calm()
+        mac.lastUserInput = { [self] in lastInput($0) }
+        mac.lastUserInputAnywhere = { [self] in lastInputAnywhere() }
+        return mac
+    }
+}
+
+extension MacAccess {
+    /// A Mac with nothing focused, an unlocked screen and a user who does nothing.
+    static func calm() -> MacAccess {
+        MacAccess(
+            focus: { _ in .none }, focusedWindow: { _ in nil }, watchSettle: { _ in SettleWait { _ in } },
+            keyboard: FakeKeyboard().keyboard,
+            macState: { MacState(screen: .unlocked, secureInput: .off) }, lastUserInput: { _ in nil },
+            lastUserInputAnywhere: { nil },
+            windows: { _ in AccessibilityWindows() })
+    }
+}

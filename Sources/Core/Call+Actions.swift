@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Wire
+
+extension Call {
+    /// One action: find its target, then deliver it and wait for the app to settle. Returns what
+    /// Recently says it did.
+    func act(
+        _ command: Command, line: Int?, _ run: inout Progress, keyboardTarget: ElementID? = nil
+    ) async throws -> RecentStep? {
+        switch command {
+        case .click(.element(let id), let click):
+            let (focus, node) = try await target(id, line: line, &run)
+            if ["AXPopUpButton", "AXMenuButton"].contains(node.element.role), let window = focus.window,
+                await mac.keyboard.reachesRemotePanel(focus.app.pid, window.number)
+            {
+                throw CallError.needsFront(app: focus.app.name, line: line)
+            }
+            try await deliver(.clickElement(try locator(node, id), click), focus, &run)
+            return .clicked(label: Self.label(node.element), button: click.button, count: click.count)
+        case .click(.point(let point), let click):
+            try await deliver(.clickPoint(point, click), try await current(&run), &run)
+            return .clicked(label: nil, button: click.button, count: click.count)
+        case .set(let id, let text):
+            let (focus, node) = try await target(id, line: line, &run)
+            if node.element.settable == false { throw CallError.elementNotSettable(id: id, text: node.text) }
+            try await deliver(.setValue(try locator(node, id), text), focus, &run, settable: id)
+            return .set(label: Self.label(node.element), value: text)
+        case .type(let text):
+            try mac.macState().checkTyping(line: line)
+            if let id = keyboardTarget {
+                let (focus, node) = try await target(id, line: line, &run)
+                try await deliver(.typeAt(try locator(node, id), text), focus, &run)
+            } else {
+                try await deliver(.type(text), try await current(&run), &run)
+            }
+            return .typed(text)
+        case .paste(let text):
+            try mac.macState().checkTyping(line: line)
+            try await paste(text, try await current(&run), &run)
+            return .pasted(text)
+        case .key(let chords):
+            try mac.macState().checkTyping(line: line)
+            if let id = keyboardTarget {
+                for chord in chords {
+                    let (focus, node) = try await target(id, line: line, &run)
+                    try await deliver(.keyAt(try locator(node, id), chord), focus, &run)
+                }
+            } else {
+                let focus = try await current(&run)
+                for chord in chords {
+                    try await deliver(.key(chord), focus, &run)
+                }
+            }
+            return .pressed(chords.map(\.description).joined(separator: " "))
+        case .scroll(.element(let id), let direction, let pages):
+            let (focus, node) = try await target(id, line: line, &run)
+            try await deliver(
+                .scroll(.element(try locator(node, id)), direction, pages: pages), focus, &run)
+            return .scrolled(direction)
+        case .scroll(.point(let point), let direction, let pages):
+            try await deliver(
+                .scroll(.point(point), direction, pages: pages), try await current(&run), &run)
+            return .scrolled(direction)
+        case .drag(let from, let to):
+            try await deliver(.drag(from: from, to: to), try await current(&run), &run)
+            return .dragged
+        case .select(let id, let text, let selection):
+            let (focus, node) = try await target(id, line: line, &run)
+            do {
+                try await deliver(.select(try locator(node, id), text: text, selection), focus, &run)
+            } catch EngineError.refused(.textNotFound) {
+                throw CallError.textNotFound(id: id, text: text)
+            } catch EngineError.refused(.textAmbiguous(let count)) {
+                throw CallError.textAmbiguous(id: id, text: text, count: count)
+            }
+            return .selected(text)
+        case .action(let id, let name):
+            let (focus, node) = try await target(id, line: line, &run)
+            guard let action = ElementText.action(named: name, on: node.element) else {
+                throw CallError.actionNotFound(
+                    id: id, name: name, available: ElementText.secondaryActions(node.element))
+            }
+            try await deliver(.press(try locator(node, id), action: action), focus, &run)
+            return .chose(action: name, label: Self.label(node.element))
+        case .menu(let path):
+            let focus = try await current(&run)
+            do {
+                try await deliver(.menu(path), focus, &run)
+            } catch EngineError.refused(.menuUnavailable) {
+                throw CallError.menuNotFound(app: focus.app.name, path: path)
+            }
+            return .menu(path)
+        case .app, .apps, .window, .state, .find, .screenshot:
+            return nil
+        }
+    }
+
+    /// What the user knows an element by: its title, else its description, else its role.
+    private static func label(_ element: Element) -> String? {
+        [element.title, element.description, element.placeholder, element.roleDescription]
+            .compactMap { $0 }.first { !$0.isEmpty }
+    }
+
+    /// The element an ID names, in its window's newest revision. Using it makes its app the current
+    /// one, and takes the app for the session.
+    private func target(
+        _ id: ElementID, line: Int?, _ run: inout Progress
+    ) async throws -> (SessionState.Focus, Revision.Rendered) {
+        guard id.rawValue < run.state.ids.nextValue else { throw CallError.elementUnknown(id: id) }
+        guard let (window, node) = run.state.element(id) else {
+            let window = run.state.issuedIn[id]
+            let app = window.flatMap { run.state.revisions[$0]?.appName } ?? run.state.current?.app.name ?? "the app"
+            throw CallError.elementGone(id: id, app: app, line: line)
+        }
+        let app =
+            run.state.apps[window.pid]
+            ?? App(pid: window.pid, name: run.state.revisions[window]?.appName ?? "the app")
+        try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
+        let focus = SessionState.Focus(app: app, window: window)
+        run.state.current = focus
+        return (focus, node)
+    }
+
+    private func locator(_ node: Revision.Rendered, _ id: ElementID) throws -> ElementLocator {
+        guard let locator = node.element.locator else { throw CallError.elementInert(id: id, text: node.text) }
+        return locator
+    }
+
+    /// The app and window used last, held for the session.
+    private func current(_ run: inout Progress) async throws -> SessionState.Focus {
+        let focus = try currentFocus(run)
+        try await sessions.acquire(focus.app, for: session, agent: agent, at: clock.now())
+        return focus
+    }
+
+    /// Waits for the user if they are using the app, shows the agent cursor if it is not showing,
+    /// sends the input (the cursor glides to its target first), and waits for the app to settle so
+    /// the next read sees the effect. The input goes to the app where it is: Front Desk never
+    /// brings an app forward, so one the app takes only in front is refused with `needs_front`.
+    private func deliver(
+        _ input: EngineInput, _ focus: SessionState.Focus, _ run: inout Progress,
+        settable: ElementID? = nil, yielded: Bool = false
+    ) async throws {
+        // An app with no window open takes only what its menu bar takes.
+        var started = clock.now()
+        if focus.window == nil, !input.reachesAppWithoutWindow { throw CallError.windowNotOpen(app: focus.app.name) }
+        // A hidden app is never shown for an agent: only what Accessibility does in place runs.
+        if !input.reachesHiddenApp, await mac.isHidden(focus.app.pid) {
+            throw CallError.appHidden(app: focus.app.name, line: nil)
+        }
+        // A strip window is drawn as a thumbnail elsewhere than its frame, and a window on another
+        // desktop is not drawn at all: a point in its picture lands elsewhere (mouse down and up
+        // were measured at different places), so it is refused, never sent and hoped for.
+        if input.isPixel, let window = focus.window, let why = await mac.pointsMiss(window) {
+            throw CallError.pointsMiss(app: focus.app.name, why: why)
+        }
+        try await checkTarget(focus)
+        if !yielded { try await yieldToUser(focus, &run) }
+        await sessions.workingIn(session, focus: focus)
+        let tag = await label(&run)
+        run.trace.add("checks", since: started, now: clock.now())
+        started = clock.now()
+        if !run.state.cursorShown {
+            do {
+                try await engine.startCursor(nameTag: tag, deadline: engineDeadline)
+                run.state.cursorShown = true
+            } catch {
+                // The cursor is for the user to watch; the action does not depend on it.
+                Log.engine.error("The agent cursor did not start: \(String(describing: error), privacy: .private)")
+            }
+        }
+        run.trace.add("cursor", since: started, now: clock.now())
+        started = clock.now()
+        let pid = focus.app.pid
+        if run.windowsBefore[pid] == nil {
+            run.windowsBefore[pid] = try await AppFinder(engine: engine, mac: mac).windowNumbers(
+                of: pid, deadline: engineDeadline)
+        }
+        run.trace.add("windows-before", since: started, now: clock.now())
+        started = clock.now()
+        let settle = try await mac.watchSettle(focus.pid)
+        run.trace.add("settle-watch", since: started, now: clock.now())
+        try await keepingKeyboard(focus, &run) { run in
+            do {
+                let sending = clock.now()
+                defer { run.trace.add("input", since: sending, now: clock.now()) }
+                try await send(input, focus, nameTag: tag, run)
+            } catch EngineError.refused(.notSettable) where settable != nil {
+                let id = settable ?? ElementID(0)
+                throw CallError.elementNotSettable(
+                    id: id, text: run.state.element(id)?.element.text ?? "this element")
+            } catch EngineError.refused(.elementGone) {
+                let id = focus.window.flatMap { Self.elementID(of: input, in: run.state, window: $0) }
+                throw CallError.elementGone(id: id ?? ElementID(0), app: focus.app.name, line: nil)
+            } catch EngineError.refused(.elementCovered) {
+                let id = focus.window.flatMap { Self.elementID(of: input, in: run.state, window: $0) }
+                throw CallError.elementCovered(
+                    id: id ?? ElementID(0), app: focus.app.name,
+                    sheet: Self.sheetName(in: focus.window.flatMap { run.state.revisions[$0] }),
+                    line: nil)
+            }
+            let settling = clock.now()
+            await settle.wait(deadline)
+            run.trace.add("settle", since: settling, now: clock.now())
+        }
+    }
+
+    /// The input in the background. Never in front: the person's front app, its windows and their
+    /// keyboard stay theirs (D28), so an input only the front takes is refused before anything is
+    /// sent, and the agent asks the person or finds another way.
+    private func send(
+        _ input: EngineInput, _ focus: SessionState.Focus, nameTag: String, _ run: Progress
+    ) async throws {
+        try await checkTarget(focus)
+        guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
+        let keysTakeKeyboard = await keysNeedFront(input, focus, run)
+        if input.needsFront || keysTakeKeyboard { throw EngineError.refused(.needsForeground) }
+        guard deadline.remaining > .zero else { throw EngineError.appUnavailable }
+        do {
+            try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
+        } catch .refused(.needsForeground) {
+            // A hidden app would have to be shown first, which is the person's alone: say that.
+            if await mac.isHidden(focus.app.pid) { throw CallError.appHidden(app: focus.app.name, line: nil) }
+            throw EngineError.refused(.needsForeground)
+        }
+    }
+
+    /// Puts the text in exactly. In the background it is inserted at the caret by Accessibility,
+    /// so the person's clipboard is never touched: their copy and paste, and any tool that pastes
+    /// for them (dictation apps borrow the clipboard the same way), stay theirs.
+    ///
+    /// An app that takes no such insert gets one line of text typed as keys, in the background.
+    /// Text with line breaks or tabs is not typed: Return or Tab could send a message or leave the
+    /// field, so it is refused with `needs_front`.
+    private func paste(_ text: String, _ focus: SessionState.Focus, _ run: inout Progress) async throws {
+        try await checkTarget(focus)
+        try await yieldToUser(focus, &run)
+        do {
+            return try await deliver(.insert(text), focus, &run, yielded: true)
+        } catch EngineError.refused(.needsForeground) {
+            // Nothing was inserted: the app takes no Accessibility insert there.
+        }
+        guard !text.unicodeScalars.contains(where: { "\n\r\t".unicodeScalars.contains($0) }) else {
+            throw EngineError.refused(.needsForeground)
+        }
+        try await deliver(.type(text), focus, &run, yielded: true)
+    }
+
+    /// The name of the sheet a window shows, when it has one, for an `element_covered` detail. The
+    /// revision may predate the sheet: then it is just "a sheet".
+    private static func sheetName(in revision: Revision?) -> String? {
+        guard let revision else { return nil }
+        for line in revision.lines {
+            guard let sheet = revision.element(line.id)?.element, sheet.role == "AXSheet" else { continue }
+            return [sheet.title, sheet.description].compactMap { $0 }.first { !$0.isEmpty }
+        }
+        return nil
+    }
+
+    /// The element an input aimed at, for an `element_gone` detail.
+    private static func elementID(of input: EngineInput, in state: SessionState, window: Window) -> ElementID? {
+        let locator: ElementLocator? =
+            switch input {
+            case .press(let locator, _), .clickElement(let locator, _), .setValue(let locator, _),
+                .typeAt(let locator, _), .keyAt(let locator, _),
+                .select(let locator, _, _), .scroll(.element(let locator), _, _):
+                locator
+            default: nil
+            }
+        guard let locator, let revision = state.revisions[window] else { return nil }
+        return revision.lines.first { revision.element($0.id)?.element.locator == locator }?.id
+    }
+}

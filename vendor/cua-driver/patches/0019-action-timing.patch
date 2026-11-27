@@ -1,0 +1,171 @@
+From b9d80e9c7e2f816495da0164511474ea91e78e15 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 00:55:35 -0800
+Subject: [PATCH] Report embedded driver timing spans on demand
+
+
+---
+ .../cua-driver-core/src/front_desk_timing.rs  | 65 +++++++++++++++++++
+ .../rust/crates/cua-driver-core/src/lib.rs    |  2 +
+ .../rust/crates/cua-driver-core/src/tool.rs   |  4 +-
+ .../platform-macos/src/cursor/overlay.rs      |  1 +
+ .../crates/platform-macos/src/focus_guard.rs  |  5 +-
+ .../src/tools/get_window_state.rs             |  1 +
+ .../src/window_change_detector.rs             |  1 +
+ 7 files changed, 77 insertions(+), 2 deletions(-)
+ create mode 100644 libs/cua-driver/rust/crates/cua-driver-core/src/front_desk_timing.rs
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/front_desk_timing.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/front_desk_timing.rs
+new file mode 100644
+index 000000000..df1aa48a6
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/front_desk_timing.rs
+@@ -0,0 +1,65 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Front Desk contributors
++
++//! Opt-in, count-only timings for Front Desk's embedded driver.
++
++use std::{cell::RefCell, collections::BTreeMap, future::Future, sync::OnceLock, time::Instant};
++
++use crate::protocol::ToolResult;
++
++tokio::task_local! {
++    static SPANS: RefCell<BTreeMap<&'static str, u64>>;
++}
++
++pub async fn measure(call: impl Future<Output = ToolResult>) -> ToolResult {
++    static ENABLED: OnceLock<bool> = OnceLock::new();
++    if !*ENABLED.get_or_init(|| std::env::var("FRONT_DESK_TIMING").as_deref() == Ok("1")) {
++        return call.await;
++    }
++    SPANS
++        .scope(RefCell::default(), async {
++            let start = Instant::now();
++            let mut result = call.await;
++            if let Some(fields) = result
++                .structured_content
++                .get_or_insert_with(|| serde_json::json!({}))
++                .as_object_mut()
++            {
++                let timings = SPANS.with(|spans| {
++                    let mut spans = spans.borrow_mut();
++                    spans.insert("dispatch", elapsed_ms(start));
++                    serde_json::json!(*spans)
++                });
++                fields.insert("front_desk_timing_ms".into(), timings);
++            }
++            result
++        })
++        .await
++}
++
++#[must_use]
++pub struct Span {
++    name: &'static str,
++    started: Option<Instant>,
++}
++
++pub fn span(name: &'static str) -> Span {
++    Span {
++        name,
++        started: SPANS.try_with(|_| Instant::now()).ok(),
++    }
++}
++
++fn elapsed_ms(start: Instant) -> u64 {
++    start.elapsed().as_millis() as u64
++}
++
++impl Drop for Span {
++    fn drop(&mut self) {
++        if let Some(started) = self.started {
++            let _ = SPANS.try_with(|spans| {
++                *spans.borrow_mut().entry(self.name).or_default() += elapsed_ms(started);
++            });
++        }
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/lib.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/lib.rs
+index 6f24cf33d..de67aab28 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/lib.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/lib.rs
+@@ -106,6 +106,8 @@ pub mod perception_tools;
+ pub mod pointer_shape;
+ pub mod policy;
+ pub mod post_action_wait;
++#[doc(hidden)]
++pub mod front_desk_timing;
+ pub mod protocol;
+ pub mod recording;
+ pub mod recording_loader;
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs
+index 770d5c038..ba31c8857 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs
+@@ -2063,7 +2063,9 @@ impl ToolRegistry {
+             Ok(wait) => {
+                 crate::post_action_wait::scope(
+                     wait,
+-                    self.invoke_authorized_unannotated(name, args, context, evidence),
++                    crate::front_desk_timing::measure(
++                        self.invoke_authorized_unannotated(name, args, context, evidence),
++                    ),
+                 )
+                 .await
+             }
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+index 67048fc96..e44b15064 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+@@ -669,6 +669,7 @@ pub async fn animate_cursor_to_target(key: CursorKey, x: f64, y: f64, target: Op
+         return;
+     }
+ 
++    let _timing = cua_driver_core::front_desk_timing::span("cursor_glide");
+     // Create a one-shot channel; store the sender (keyed) so the render thread
+     // can fire it when this cursor's path finishes.
+     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs b/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs
+index 8933f2d37..d1eae89da 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs
+@@ -122,7 +122,10 @@ where
+         _ => None,
+     };
+ 
+-    let result = f().await;
++    let result = {
++        let _timing = cua_driver_core::front_desk_timing::span("input_delivery");
++        f().await
++    };
+ 
+     // Post-action settle — give the reactive observer time to fire on
+     // any side-effect activation before we drop the lease. Matches
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+index f7599f5a2..620571033 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -363,6 +363,7 @@ impl Tool for GetWindowStateTool {
+             crate::capture::screenshot_window_image(window_id)
+         });
+         let (tree_result, prepared_snapshot) = if want_tree {
++            let _timing = cua_driver_core::front_desk_timing::span("ax_walk");
+             let q = query.clone();
+             // `timeout_ms` bounds the walk itself: it returns the partial tree
+             // when the budget runs out. The outer deadline is only a backstop
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/window_change_detector.rs b/libs/cua-driver/rust/crates/platform-macos/src/window_change_detector.rs
+index 7080ca91c..e093b4eb2 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/window_change_detector.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/window_change_detector.rs
+@@ -518,6 +518,7 @@ impl Snapshot {
+         self,
+         settled: impl FnMut() -> bool + Send + 'static,
+     ) -> Changes {
++        let _timing = cua_driver_core::front_desk_timing::span("post_action_wait");
+         // A step of a batch returns after a shorter report window, because
+         // the next step follows at once. The pacing is read here: a blocking
+         // thread does not inherit the task's batch marker.
+-- 
+2.39.5 (Apple Git-154)
+

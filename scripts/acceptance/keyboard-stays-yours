@@ -1,0 +1,317 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# Acceptance for "your keyboard and your front stay yours" (PLAN D28: Front Desk never takes the
+# person's foreground). It posts hardware-level key presses as the person and opens stand-in apps,
+# one with a Save sheet another process draws, so it runs ONLY in a macOS account made for testing
+# (Fast User Switching, its own Accessibility and Screen Recording grants), a VM, or a session the
+# owner has explicitly lent (create the marker below, remove it after). It refuses to start
+# anywhere else, and the person's keys go only to its own stand-in apps.
+#
+# A watcher records every app activation and every change of the topmost window for the whole
+# run. Any activation or raise of an app Front Desk acted on, or of Front Desk itself, during a
+# case FAILS it: zero tolerance. Another app taking the front (a notification, another program) is
+# reported as a GAP, because the case could not be measured.
+#
+# Setup, once, inside the test account:
+#   1. Install Front Desk (dev or release build), open it, turn on both switches.
+#      The script drives only stand-in apps it builds; it uses no AppleScript.
+#   2. Allow Terminal (or the shell running this) Accessibility, for the helper that types.
+#   3. touch ~/.front-desk-acceptance-account     (the marker this script checks)
+# Run:  scripts/acceptance/keyboard-stays-yours            (about two minutes)
+# Each case prints PASS, FAIL, or GAP: a GAP is a measurement the run could not make (macOS did not
+# say who holds the keyboard, or another app took the front from the stand-ins), never a pass. The
+# exit status is the number of failures; a run with gaps exits 0 only if it also prints "complete".
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+
+marker="$HOME/.front-desk-acceptance-account"
+console=$(stat -f %Su /dev/console)
+if [[ ! -f $marker ]]; then
+  echo "keyboard-stays-yours: no $marker. Run this only in a macOS account made for testing." >&2
+  exit 77
+fi
+if [[ $console != "$(id -un)" ]]; then
+  echo "keyboard-stays-yours: $(id -un) is not the account on screen ($console). Switch to it first." >&2
+  exit 77
+fi
+command -v computer > /dev/null || { echo "keyboard-stays-yours: no computer command" >&2; exit 69; }
+
+work=$(mktemp -d)
+export FD_ACCEPTANCE_LOG="$work/log"
+mkdir -p "$FD_ACCEPTANCE_LOG"
+failures=0
+gaps=0
+pass() { echo "PASS $1"; }
+fail() { echo "FAIL $1: $2"; failures=$((failures + 1)); }
+gap() { echo "GAP  $1: $2"; gaps=$((gaps + 1)); }
+
+# The stand-ins: one binary, two app bundles (the person's app, and a sandboxed app with a Save
+# sheet, whose panel another process draws), and the helper commands.
+helpers="$work/helpers"
+xcrun swiftc -O -o "$helpers" scripts/acceptance/Helpers.swift || exit 70
+bundle() { # name id sandboxed
+  local app="$work/$1.app"
+  mkdir -p "$app/Contents/MacOS"
+  cp "$helpers" "$app/Contents/MacOS/$1"
+  cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$2</string><key>CFBundleName</key><string>$1</string>
+<key>CFBundleExecutable</key><string>$1</string><key>CFBundlePackageType</key><string>APPL</string>
+<key>LSEnvironment</key><dict><key>FD_ACCEPTANCE_LOG</key><string>$FD_ACCEPTANCE_LOG</string></dict>
+</dict></plist>
+PLIST
+  if [[ $3 == sandboxed ]]; then
+    cat > "$work/sandbox.entitlements" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>com.apple.security.app-sandbox</key><true/>
+<key>com.apple.security.files.user-selected.read-write</key><true/>
+</dict></plist>
+PLIST
+    codesign -s - -f --entitlements "$work/sandbox.entitlements" "$app" 2> /dev/null
+  else
+    codesign -s - -f "$app" 2> /dev/null
+  fi
+}
+bundle "Typing Target" local.acceptance.typingtarget plain
+# A sandboxed app's container belongs to its signature. An ad hoc build that differs from the one
+# that made the container (swiftc output differs on every build) gets a modal "differs from
+# previously opened versions" prompt and does not start. So each run's Save pad has an id, and a
+# container, of its own; the small empty containers are left in ~/Library/Containers (removing
+# another app's container would raise a prompt of its own).
+savepad_id="local.acceptance.savepad.$(date +%s)$RANDOM"
+bundle "Save Pad" "$savepad_id" sandboxed
+bundle "Note Pad" local.acceptance.notepad plain
+
+cleanup() {
+  kill "$watcher" 2> /dev/null
+  pkill -f "$work/Typing Target.app" 2> /dev/null
+  pkill -f "$work/Save Pad.app" 2> /dev/null
+  pkill -f "$work/Note Pad.app" 2> /dev/null
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+clip_before=$("$helpers" clip)
+open -g "$work/Save Pad.app"
+open -g "$work/Note Pad.app"
+sleep 3
+open "$work/Typing Target.app"
+sleep 3 # a new sandboxed build can raise a one-time container prompt; let the front settle first
+target_pid=$(pgrep -f "$work/Typing Target.app" | head -1)
+pad_pid=$(pgrep -f "$work/Save Pad.app" | head -1)
+note_pid=$(pgrep -f "$work/Note Pad.app" | head -1)
+
+# Every Front Desk command runs as one Codex session: Codex's shell gives a command at most 8 s to
+# wait for the person, which case C relies on. The environment of whoever runs this must not
+# choose another session or shell.
+fd() { env -u T3CODE_THREAD_ID -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=acceptance-keyboard computer "$@"; }
+
+field() { sed -n "s/.*$1=\([^ ]*\).*/\1/p"; }
+
+# The front, watched for the whole run.
+"$helpers" watch-front "$work/front.log" &
+watcher=$!
+mark=0
+case_start() { sleep 0.2; mark=$(wc -l < "$work/front.log"); }
+# Every activation and raise since case_start, judged. A stand-in Front Desk acted on, or Front Desk
+# itself, coming forward is a failure; the person's app coming back after another app took the
+# front is that other app's doing.
+front_unchanged() { # case
+  sleep 0.5
+  local line kind pid bundle
+  while read -r _ kind pid bundle; do
+    case $bundle in
+      local.acceptance.savepad.* | local.acceptance.notepad)
+        fail "$1 front" "$kind $bundle: an app Front Desk acted on came forward" ;;
+      com.usealmanac.computeruse*)
+        [[ $kind == activate ]] && fail "$1 front" "Front Desk itself took the front" ;;
+      local.acceptance.typingtarget | -) ;;
+      *)
+        [[ $kind == activate ]] && gap "$1 front" "$bundle took the front during the case" ;;
+    esac
+  done < <(tail -n +$((mark + 1)) "$work/front.log")
+}
+
+# The person's app in front before a case, as a person would have it. Another app that keeps taking
+# the front (a dev app, a notification) makes the case unmeasurable: a gap, not a result.
+person_in_front() { # case
+  local front
+  for _ in 1 2 3 4 5 6; do
+    front=$("$helpers" where | field front)
+    [[ $front == "$target_pid" ]] && return 0
+    open "$work/Typing Target.app"
+    sleep 0.5
+  done
+  gap "$1" "the person's app did not stay in front ($(ps -o comm= -p "$front" 2> /dev/null) is)"
+  return 1
+}
+
+# After every case: the keyboard is with the person's app, the clipboard is untouched, Front Desk
+# says "Keyboard: yours". Two witnesses for the keyboard: the window server's holder, and
+# Accessibility's focused element. An unread witness is a gap; a read one elsewhere is a failure.
+invariant() { # case
+  local where front holder ax doctor
+  where=$("$helpers" where)
+  front=$(field front <<< "$where") holder=$(field holder <<< "$where") ax=$(field ax <<< "$where")
+  if [[ $front != "$target_pid" ]]; then
+    local name
+    name=$(ps -o comm= -p "$front" 2> /dev/null)
+    if [[ $front == "$pad_pid" ]]; then
+      fail "$1 keyboard" "$where: the Save pad stayed in front (person's app is $target_pid)"
+    else
+      gap "$1 keyboard" "$where: $name took the front, so where the keyboard went is not measured"
+    fi
+  elif [[ $holder == unknown ]]; then
+    gap "$1 keyboard" "$where: the window server did not say who holds the keyboard"
+    [[ $ax == unknown || $ax == "$target_pid" ]] || fail "$1 keyboard" "$where: Accessibility's focus is elsewhere"
+  elif [[ $holder != "$target_pid" ]]; then
+    fail "$1 keyboard" "$where (person's app is $target_pid)"
+  fi
+  [[ $("$helpers" clip) == "$clip_before" ]] || fail "$1 clipboard" "was $clip_before, now $("$helpers" clip)"
+  doctor=$(fd doctor | grep "Keyboard")
+  case $doctor in
+    *"✓ Keyboard: yours"*) ;;
+    *"partly"*) gap "$1 doctor" "$doctor" ;;
+    *) fail "$1 doctor" "$doctor" ;;
+  esac
+}
+
+person_types() { # text case: types as the person, then checks it reached their app and not the Save sheet
+  : > "$FD_ACCEPTANCE_LOG/target.log"
+  local sheet_before
+  sheet_before=$("$helpers" savename "$pad_pid")
+  if ! "$helpers" hid-type "$1"; then
+    gap "$2 typing" "another app was in front, so the person did not type"
+    return
+  fi
+  # Keys arrive asynchronously: wait up to 3 s for all of them before calling one lost.
+  local got=0 _
+  for _ in $(seq 1 30); do
+    got=$(grep -c '^key ' "$FD_ACCEPTANCE_LOG/target.log")
+    [[ $got -ge ${#1} ]] && break
+    sleep 0.1
+  done
+  [[ $got -ge ${#1} ]] ||
+    fail "$2 typing" "the person's app got $got of ${#1} keys: $(tr '\n' ' ' < "$FD_ACCEPTANCE_LOG/target.log")(typed $(date +%s)000-ish)"
+  # The Save pad is sandboxed and cannot log; its sheet's name field shows any key that reached it.
+  [[ $("$helpers" savename "$pad_pid") == "$sheet_before" ]] || fail "$2 typing" "keys reached the Save sheet"
+}
+
+
+# A Stop from an earlier run (case E) lasts until this caller has been quiet for 15 s.
+for _ in 1 2 3; do
+  state=$(fd app "Save Pad" 2>&1) && break
+  [[ $state == *user_stopped* ]] || break
+  sleep 20
+done
+[[ $state == *"Save Pad"* && $state != *"error:"* ]] || fail setup "computer app Save Pad: $state"
+name_id=$(grep "ID: saveAsNameTextField" <<< "$state" | awk '{print $1}')
+save_id=$(grep "ID: OKButton" <<< "$state" | awk '{print $1}')
+[[ -n $name_id && -n $save_id ]] || fail setup "the Save sheet's name field and Save button are not in the state"
+
+# A. The incident: a key into an app whose Save sheet another process draws. Keys cannot reach that
+#    panel without moving the person's keyboard, and the app may not come forward: it is refused
+#    with a Problem the agent can act on, nothing comes forward, the keyboard stays.
+if person_in_front A; then
+  case_start
+  out=$(fd key End 2>&1); status=$?
+  echo "  A: $out" | head -3
+  [[ $status -eq 77 && $out == *needs_front* ]] || fail A "expected needs_front (exit 77): exit $status: $out"
+  front_unchanged A
+  person_types "abc" A
+  invariant A
+  pass "A a key into a remote Save panel is refused (needs_front), nothing comes forward"
+fi
+
+# B. The person types in their app all along while the agent fills the panel's name field by its
+#    ID. Every key of theirs lands in their app, nothing comes forward, and the agent does not
+#    wait for them (they are in another app).
+if person_in_front B; then
+  case_start
+  ( for _ in $(seq 1 10); do "$helpers" hid-type "x" || exit; sleep 0.3; done ) &
+  typer=$!
+  : > "$FD_ACCEPTANCE_LOG/target.log"
+  sleep 0.5
+  out=$(fd set "$name_id" "exact text" 2>&1); status=$?
+  wait $typer; typed=$?
+  echo "  B: $out" | head -2
+  [[ $status -eq 0 ]] || fail B "set: exit $status: $out"
+  [[ $("$helpers" savename "$pad_pid") == "exact text" ]] || fail B "the name field holds \"$("$helpers" savename "$pad_pid")\""
+  if [[ $typed -ne 0 ]]; then
+    gap B "another app took the front while the person typed"
+  else
+    for _ in $(seq 1 30); do
+      got=$(grep -c '^key ' "$FD_ACCEPTANCE_LOG/target.log")
+      [[ $got -ge 10 ]] && break
+      sleep 0.1
+    done
+    [[ $got -ge 10 ]] || fail B "the person's app got $got of 10 keys: $(tr '\n' ' ' < "$FD_ACCEPTANCE_LOG/target.log")"
+  fi
+  front_unchanged B
+  invariant B
+  pass "B the panel's field is set by ID while the person types"
+fi
+
+# C. Untargeted text into the panel: its caret cannot be seen from outside, so type and paste are
+#    refused with needs_front (no keys, no clipboard); then the panel's own Save button, pressed by
+#    ID, ends the sheet while the person's app stays in front.
+if person_in_front C; then
+  case_start
+  name_before_c=$("$helpers" savename "$pad_pid")
+  out=$(fd type hello 2>&1); status=$?; echo "  C: $out" | head -2
+  [[ $status -eq 77 && $out == *needs_front* ]] || fail C "type: expected needs_front: exit $status: $out"
+  out=$(fd paste "more text" 2>&1); status=$?; echo "  C: $out" | head -2
+  [[ $status -eq 77 && $out == *needs_front* ]] || fail C "paste: expected needs_front: exit $status: $out"
+  name_now=$("$helpers" savename "$pad_pid")
+  [[ $name_now == "$name_before_c" ]] || fail C "the name field changed: \"$name_before_c\" -> \"$name_now\""
+  out=$(fd click "$save_id" 2>&1); status=$?; echo "  C: $out" | head -2
+  sleep 1
+  [[ $status -eq 0 ]] || fail C "click Save: exit $status: $out"
+  [[ $("$helpers" savename "$pad_pid") == unknown ]] || fail C "Save was pressed but the sheet is still open"
+  front_unchanged C
+  person_types "def" C
+  invariant C
+  pass "C untargeted text is refused (needs_front); Save by ID never takes the front"
+fi
+
+# D. A paste into an ordinary text view behind (nothing drawn by another process): an exact
+#    insert in the background, nothing comes forward, the clipboard is never touched.
+if person_in_front D; then
+  case_start
+  fd app "Note Pad" > /dev/null || fail D "computer app Note Pad"
+  out=$(fd paste "Groceries: milk, eggs" 2>&1); status=$?; echo "  D: $out" | head -2
+  front_unchanged D
+  invariant D
+  [[ $status -eq 0 && $("$helpers" text "$note_pid") == *"Groceries: milk, eggs"* ]] &&
+    pass "D background paste without the clipboard" || fail D "exit $status; Note Pad holds \"$("$helpers" text "$note_pid")\""
+fi
+
+# E. Stop (⌃⌘⎋), last: it stops every agent on the Mac, and lasts until the calling agent has made
+#    no call for 15 s; agents that share this caller keep restarting that wait, so no case may
+#    follow it. The next command is user_stopped, nothing comes forward, keyboard yours.
+if person_in_front E; then
+  case_start
+  if "$helpers" hid-chord; then
+    sleep 0.5
+    out=$(fd key End 2>&1); status=$?
+    [[ $out == *user_stopped* ]] && pass "E Stop" || fail E "exit $status: $out"
+  else
+    gap E "another app was in front, so Stop was not pressed"
+  fi
+  front_unchanged E
+  invariant E
+fi
+
+echo "Front during the run (activations and topmost-window changes):"
+sed 's/^/  /' "$work/front.log" | tail -40
+echo "Front Desk's own record of every give-back (last 5 minutes):"
+log show --last 5m --predicate 'eventMessage CONTAINS "keyboard back" OR eventMessage CONTAINS "moment in front"' \
+  --style compact 2> /dev/null | tail -20 | sed 's/^/  /'
+fd end > /dev/null 2>&1
+echo "$failures failure(s), $gaps gap(s)"
+[[ $failures -eq 0 && $gaps -eq 0 ]] && echo "complete"
+exit "$failures"

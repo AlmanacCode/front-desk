@@ -1,0 +1,20 @@
+{"cli":{"id":2,"jsonrpc":"2.0","method":"evaluate","params":{"code":"const c = await computer.getApp(\"Contacts\")","deadline":4102444800000,"session":"debug:script","shell":"claude_code"}}}
+{"host":{"evaluate":{"code":"const c = await computer.getApp(\"Contacts\")"}}}
+{"runner":{"call":{"call":{"operation":{"command":{"command":{"app":{"name":"Contacts"}},"emit":true}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"app":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9}}}}}}}}
+{"runner":{"finished":{"ending":{}}}}
+{"reply":{"id":2,"jsonrpc":"2.0","result":{"output":"<front_desk_guide>\nContacts\n- Fill a field with set.\n</front_desk_guide>\nWindow \"New Contact\" in Contacts.\n0 standard window New Contact\n\t1 text field (settable) Placeholder: First\n\t2 text field (settable) Placeholder: Last\n\t3 text entry area Description: Note\n\t4 button Done","ran":[]}}}
+{"cli":{"id":3,"jsonrpc":"2.0","method":"evaluate","params":{"code":"await c.setValue(1, \"Ana\")\nawait c.getAXState({disableDiffing: true})","deadline":4102444800000,"session":"debug:script","shell":"claude_code"}}}
+{"host":{"evaluate":{"code":"await c.setValue(1, \"Ana\")\nawait c.getAXState({disableDiffing: true})"}}}
+{"runner":{"call":{"call":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9},"operation":{"command":{"command":{"set":{"id":1,"text":"Ana"}},"emit":true}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"none":{}}}}}}}
+{"runner":{"call":{"call":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9},"operation":{"command":{"command":{"state":{"full":true,"screenshot":false}},"emit":true}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":true,"value":{"text":{"text":"<front_desk_guide>\nContacts\n- Fill a field with set.\n</front_desk_guide>\nWindow \"New Contact\" in Contacts.\n0 standard window New Contact\n\t1 text field (settable) Value: Ana, Placeholder: First\n\t2 text field (settable) Placeholder: Last\n\t3 text entry area Description: Note\n\t4 button Done"}}}}}}}
+{"runner":{"finished":{"ending":{"value":"<front_desk_guide>\nContacts\n- Fill a field with set.\n</front_desk_guide>\nWindow \"New Contact\" in Contacts.\n0 standard window New Contact\n\t1 text field (settable) Value: Ana, Placeholder: First\n\t2 text field (settable) Placeholder: Last\n\t3 text entry area Description: Note\n\t4 button Done"}}}}
+{"reply":{"id":3,"jsonrpc":"2.0","result":{"output":"<front_desk_guide>\nContacts\n- Fill a field with set.\n</front_desk_guide>\nWindow \"New Contact\" in Contacts.\n0 standard window New Contact\n\t1 text field (settable) Value: Ana, Placeholder: First\n\t2 text field (settable) Placeholder: Last\n\t3 text entry area Description: Note\n\t4 button Done","ran":["set 1 Ana"],"value":"<front_desk_guide>\nContacts\n- Fill a field with set.\n</front_desk_guide>\nWindow \"New Contact\" in Contacts.\n0 standard window New Contact\n\t1 text field (settable) Value: Ana, Placeholder: First\n\t2 text field (settable) Placeholder: Last\n\t3 text entry area Description: Note\n\t4 button Done"}}}
+{"cli":{"id":4,"jsonrpc":"2.0","method":"evaluate","params":{"code":"computer.listApps().map((app) => `${app.name} ${app.running}`)","deadline":4102444800000,"session":"debug:script","shell":"claude_code"}}}
+{"host":{"evaluate":{"code":"computer.listApps().map((app) => `${app.name} ${app.running}`)"}}}
+{"runner":{"call":{"call":{"operation":{"apps":{}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"apps":{"apps":[{"bundleId":"com.apple.AddressBook","name":"Contacts","protected":false,"running":true,"windows":["New Contact"]},{"bundleId":"com.apple.Notes","name":"Notes","protected":false,"running":false,"windows":[]}]}}}}}}}
+{"runner":{"finished":{"ending":{"value":["Contacts true","Notes false"],"valueText":"Contacts true\nNotes false"}}}}
+{"reply":{"id":4,"jsonrpc":"2.0","result":{"output":"Contacts true\nNotes false","ran":[],"value":["Contacts true","Notes false"]}}}

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged into the app's Info.plist by scripts/build-app when the build has an appcast (release
+     builds, and update tests). Development builds have no appcast and never check.
+     SUPublicEDKey is the public half of the EdDSA key that signs every update; the private half
+     lives only in the release signer's keychain (Sparkle's generate_keys, account computer-use). -->
+<plist version="1.0">
+<dict>
+	<key>SUFeedURL</key>
+	<string>${FEED_URL}</string>
+	<key>SUPublicEDKey</key>
+	<string>uwOXw0ll57dR2cm/D2ulHilqYz2Jdn2kLB6ni9nu3uM=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUEnableSystemProfiling</key>
+	<false/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+</dict>
+</plist>

@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 17:51:55 -0800
+Subject: [PATCH] fix(macos): post full-size SLSEventRecords so focus records
+ cannot crash
+
+Why: every focus-without-raise and make-key post (element clicks, keys and
+set_value to a window that is not key) crashed the driver on macOS 14.6
+with SIGSEGV in objc_msgSend under SLPSPostEventRecordTo ->
+CGSEncodeEventRecord -> _SLEventRecordCreateData -> NSKeyedArchiver. The
+records were 248-byte stack buffers, but _SLEventRecordCreateData reads an
+object pointer at offset 0xf8 (`ldr x2, [x20, #0xf8]`, 23G80) and archives
+it when it is not null. Those eight bytes were whatever followed the buffer
+on the stack; the crash reports show a window id (0x4ca0) and string bytes
+("PXPress") as the fault address.
+
+What: one EventRecord type of 256 zeroed bytes (declared length still
+0xf8) for the focus/defocus and make-key records, and one post helper that
+accepts only that type, so no caller can hand SkyLight a short buffer.
+Nothing is version-gated: the extra bytes are zero on every release, so
+background focus keeps working where it did and stops crashing on 14.
+---
+ .../platform-macos/src/input/skylight.rs      | 125 ++++++++++++------
+ 1 file changed, 85 insertions(+), 40 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
+index 532c7722d..f67ea565f 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
+@@ -271,9 +271,7 @@ pub fn post_window_key_records(pid: pid_t, current: Option<u32>, target: u32) ->
+     if !get_process_psn_for_window(target, pid, &mut psn) {
+         return false;
+     }
+-    let send = |record: &[u8; 0xF8]| {
+-        note_post_status(unsafe { post(psn.as_ptr() as *const c_void, record.as_ptr()) })
+-    };
++    let send = |record: &EventRecord| post_event_record(post, &psn, record);
+     let mut ok = true;
+     if let Some(current) = current {
+         let mut defocus = focus_record(current);
+@@ -416,13 +414,40 @@ pub(crate) fn reset_windowserver_connection_invalid_for_test() {
+ 
+ // ── Focus-without-raise SPIs ──────────────────────────────────────────────────
+ 
+-/// `OSStatus SLPSPostEventRecordTo(const void *psn, const uint8_t *bytes)`
+-/// Posts a 248-byte synthetic event record into the target process's Carbon
+-/// event queue. Build the buffer with bytes[0x04]=0xf8, bytes[0x08]=0x0d,
+-/// target window id at bytes 0x3c–0x3f (little-endian), focus/defocus marker
+-/// at bytes[0x8a] (0x01 = focus, 0x02 = defocus), all other bytes zero.
++/// `OSStatus SLPSPostEventRecordTo(const void *psn, const SLSEventRecord *record)`
++/// Posts a synthetic event record into the target process's Carbon event
++/// queue. Callers go through [`post_event_record`], which only takes a
++/// full-size [`EventRecord`].
+ type PostEventRecordToFn = unsafe extern "C" fn(*const c_void, *const u8) -> i32;
+ 
++/// Bytes `SLPSPostEventRecordTo` reads from the record it is handed.
++///
++/// The record declares a length of 248 bytes (0xf8, at offset 0x04), but
++/// SkyLight reads past that: `_SLEventRecordCreateData`, which encodes the
++/// record for the post, loads an object pointer from offset 0xf8 and, when it
++/// is not null, archives it with `NSKeyedArchiver` (macOS 14.6, 23G80:
++/// `ldr x2, [x20, #0xf8]` just before
++/// `archivedDataWithRootObject:requiringSecureCoding:error:`). A 248-byte
++/// buffer leaves those eight bytes to whatever follows it on the caller's
++/// stack, so the post sends a garbage pointer to `objc_msgSend` and the
++/// process dies with SIGSEGV inside `SLPSPostEventRecordTo`. The crash
++/// reports show both a window id and string bytes as the fault address.
++/// Every record is therefore 256 bytes, with the trailing pointer zero.
++const EVENT_RECORD_SIZE: usize = 0x100;
++
++/// The length a focus or make-key record declares (offset 0x04).
++const EVENT_RECORD_DECLARED_LENGTH: u8 = 0xF8;
++
++/// A zero-filled synthetic `SLSEventRecord`, large enough for every field
++/// SkyLight reads (see [`EVENT_RECORD_SIZE`]).
++type EventRecord = [u8; EVENT_RECORD_SIZE];
++
++/// Post `record` to the process `psn` and record the status (see
++/// [`note_post_status`]). Returns whether the post succeeded.
++fn post_event_record(post: PostEventRecordToFn, psn: &[u8; 8], record: &EventRecord) -> bool {
++    note_post_status(unsafe { post(psn.as_ptr() as *const c_void, record.as_ptr()) })
++}
++
+ /// `OSStatus _SLPSGetFrontProcess(void *psn)`
+ /// Writes the current frontmost process's 8-byte PSN into `psn`.
+ type GetFrontProcessFn = unsafe extern "C" fn(*mut c_void) -> i32;
+@@ -1054,8 +1079,8 @@ pub fn release_key_focus(theft_id: i32) -> i32 {
+ /// 1. `_SLPSGetFrontProcess` → capture current front PSN.
+ /// 2. `SLSGetWindowOwner + SLSGetConnectionPSN` → target PSN, with
+ ///    `GetProcessForPID(target_pid)` as an older-system fallback.
+-/// 3. Post 248-byte defocus record to front PSN (`bytes[0x8a] = 0x02`).
+-/// 4. Post 248-byte focus record to target PSN (`bytes[0x8a] = 0x01`,
++/// 3. Post a defocus record ([`focus_record`]) to front PSN (`bytes[0x8a] = 0x02`).
++/// 4. Post a focus record to target PSN (`bytes[0x8a] = 0x01`,
+ ///    `bytes[0x3c..0x3f]` = `target_wid` little-endian).
+ ///
+ /// Deliberately skips `SLPSSetFrontProcessWithOptions` — see the Swift
+@@ -1096,25 +1121,15 @@ pub fn activate_without_raise_with(
+         return false;
+     }
+ 
+-    // Build the 248-byte event buffer.
+-    let mut buf = [0u8; 0xF8];
+-    buf[0x04] = 0xF8;
+-    buf[0x08] = 0x0D;
+-    // Stamp target window id in little-endian at bytes 0x3c–0x3f.
+-    buf[0x3C] = (target_wid & 0xFF) as u8;
+-    buf[0x3D] = ((target_wid >> 8) & 0xFF) as u8;
+-    buf[0x3E] = ((target_wid >> 16) & 0xFF) as u8;
+-    buf[0x3F] = ((target_wid >> 24) & 0xFF) as u8;
++    let mut buf = focus_record(target_wid);
+ 
+     // Step 3: defocus previous front.
+     buf[0x8A] = 0x02;
+-    let defocus_ok = !defocus_front
+-        || note_post_status(unsafe { post_fn(prev_psn.as_ptr() as *const c_void, buf.as_ptr()) });
++    let defocus_ok = !defocus_front || post_event_record(post_fn, &prev_psn, &buf);
+ 
+     // Step 4: focus target.
+     buf[0x8A] = 0x01;
+-    let focus_ok =
+-        note_post_status(unsafe { post_fn(target_psn.as_ptr() as *const c_void, buf.as_ptr()) });
++    let focus_ok = post_event_record(post_fn, &target_psn, &buf);
+ 
+     defocus_ok && focus_ok
+ }
+@@ -1149,22 +1164,21 @@ pub fn restore_focus_after_without_raise(
+ 
+     let mut buf = focus_record(target_wid);
+     buf[0x8A] = 0x02;
+-    let defocus_ok =
+-        note_post_status(unsafe { post_fn(target_psn.as_ptr() as *const c_void, buf.as_ptr()) });
++    let defocus_ok = post_event_record(post_fn, &target_psn, &buf);
+ 
+     let mut buf = focus_record(previous_wid);
+     buf[0x8A] = 0x01;
+-    let focus_ok =
+-        note_post_status(unsafe { post_fn(previous_psn.as_ptr() as *const c_void, buf.as_ptr()) });
++    let focus_ok = post_event_record(post_fn, &previous_psn, &buf);
+ 
+     defocus_ok && focus_ok
+ }
+ 
+-/// The 248-byte focus/defocus event record with `wid` stamped little-endian at
+-/// bytes 0x3c–0x3f. The caller sets the direction byte at 0x8a.
+-fn focus_record(wid: u32) -> [u8; 0xF8] {
+-    let mut buf = [0u8; 0xF8];
+-    buf[0x04] = 0xF8;
++/// The focus/defocus event record (type 0x0d) with `wid` stamped
++/// little-endian at bytes 0x3c–0x3f. The caller sets the direction byte at
++/// 0x8a (0x01 = focus, 0x02 = defocus).
++fn focus_record(wid: u32) -> EventRecord {
++    let mut buf = [0u8; EVENT_RECORD_SIZE];
++    buf[0x04] = EVENT_RECORD_DECLARED_LENGTH;
+     buf[0x08] = 0x0D;
+     buf[0x3C..0x40].copy_from_slice(&wid.to_le_bytes());
+     buf
+@@ -1265,9 +1279,9 @@ pub fn set_front_process_persistently(target_pid: libc::pid_t, target_wid: u32)
+     unsafe { set_front(target_psn.as_ptr() as *const c_void, target_wid, 0x400) == 0 }
+ }
+ 
+-fn make_key_window_record(window_id: u32, event_kind: u8) -> [u8; 0xF8] {
+-    let mut record = [0u8; 0xF8];
+-    record[0x04] = 0xF8;
++fn make_key_window_record(window_id: u32, event_kind: u8) -> EventRecord {
++    let mut record = [0u8; EVENT_RECORD_SIZE];
++    record[0x04] = EVENT_RECORD_DECLARED_LENGTH;
+     record[0x08] = event_kind;
+     record[0x3A] = 0x10;
+     record[0x3C..0x40].copy_from_slice(&window_id.to_le_bytes());
+@@ -1314,9 +1328,7 @@ fn exact_window_key(target_pid: libc::pid_t, target_wid: u32) -> bool {
+         return false;
+     }
+     for event_kind in [0x01, 0x02] {
+-        let record = make_key_window_record(target_wid, event_kind);
+-        if !note_post_status(unsafe { post(target_psn.as_ptr() as *const c_void, record.as_ptr()) })
+-        {
++        if !post_event_record(post, &target_psn, &make_key_window_record(target_wid, event_kind)) {
+             return false;
+         }
+     }
+@@ -1678,7 +1690,8 @@ fn preserves_exact_existing_focus(
+ #[cfg(test)]
+ mod tests {
+     use super::{
+-        focus_failure_hint_from, foreground_turn, make_key_window_record, note_post_status,
++        focus_failure_hint_from, focus_record, foreground_turn, make_key_window_record,
++        note_post_status,
+         preserves_exact_existing_focus, reset_windowserver_connection_invalid_for_test,
+         sibling_holds_focus, windowserver_connection_invalid, WINDOWSERVER_INVALID_CONNECTION,
+     };
+@@ -1751,11 +1764,43 @@ mod tests {
+         assert_eq!(max_inside.load(Ordering::SeqCst), 1);
+     }
+ 
++    /// SkyLight reads an object pointer at offset 0xf8 of every posted record
++    /// and archives it when it is not null; a 248-byte buffer left that
++    /// pointer to stack garbage and crashed on macOS 14 (see
++    /// `EVENT_RECORD_SIZE`).
++    #[test]
++    fn every_posted_record_carries_a_null_trailing_object_pointer() {
++        let mut focus = focus_record(0xFFFF_FFFF);
++        focus[0x8A] = 0x01;
++        let records = [
++            focus,
++            make_key_window_record(0xFFFF_FFFF, 0x01),
++            make_key_window_record(0xFFFF_FFFF, 0x02),
++        ];
++        for record in records {
++            assert_eq!(record.len(), 0x100);
++            assert_eq!(record[0x04], 0xF8, "declared length is unchanged");
++            assert!(record[0xF8..0x100].iter().all(|byte| *byte == 0));
++            // The other pointers SkyLight follows (appendix at 0xe0, IOHID
++            // event at 0xd0) stay null too.
++            assert!(record[0xD0..0xD8].iter().all(|byte| *byte == 0));
++            assert!(record[0xE0..0xE8].iter().all(|byte| *byte == 0));
++        }
++    }
++
++    #[test]
++    fn focus_records_stamp_the_window_and_type() {
++        let record = focus_record(0x7856_3412);
++        assert_eq!(record[0x08], 0x0D);
++        assert_eq!(&record[0x3C..0x40], &[0x12, 0x34, 0x56, 0x78]);
++        assert_eq!(record[0x8A], 0, "the caller sets the direction");
++    }
++
+     #[test]
+     fn make_key_records_address_only_the_exact_window() {
+         let press = make_key_window_record(0x7856_3412, 0x01);
+         let release = make_key_window_record(0x7856_3412, 0x02);
+-        assert_eq!(press.len(), 0xF8);
++        assert_eq!(press.len(), 0x100);
+         assert_eq!(press[0x04], 0xF8);
+         assert_eq!(press[0x08], 0x01);
+         assert_eq!(release[0x08], 0x02);

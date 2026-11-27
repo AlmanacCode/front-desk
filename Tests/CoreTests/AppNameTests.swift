@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Testing
+import Wire
+
+@testable import Core
+
+/// An agent names an app the way it reads it in `apps`, in any case, with or without `.app`, and
+/// by the bundle's own name when the display name is localised.
+struct AppNameTests {
+    private let whatsApp = App(
+        pid: 9, name: "\u{200E}WhatsApp", bundleID: "net.whatsapp.WhatsApp", path: "/Applications/WhatsApp.app")
+    private let calculator = App(
+        pid: 11, name: "Rechner", bundleID: "com.apple.calculator", path: "/System/Applications/Calculator.app")
+
+    private func find(_ name: String) async throws -> App {
+        let engine = ScriptedEngine()
+        await engine.adding([whatsApp, calculator])
+        return try await AppFinder(engine: engine, mac: .calm()).app(
+            named: name, deadline: Deadline(fromNow: .seconds(5)), vet: { _ in })
+    }
+
+    @Test func anInvisibleMarkLeavesTheName() {
+        #expect(whatsApp.name == "WhatsApp")
+        #expect(DisplayName.visible("\u{2068}Founders\u{2069} ") == "Founders")
+    }
+
+    @Test(arguments: ["WhatsApp", "whatsapp", "\u{200E}WhatsApp", "WhatsApp.app", "net.whatsapp.WhatsApp"])
+    func whatsAppIsFoundByEveryNameItShows(_ name: String) async throws {
+        #expect(try await find(name).bundleID == "net.whatsapp.WhatsApp")
+    }
+
+    @Test func aLocalisedAppIsFoundByItsBundleName() async throws {
+        #expect(try await find("Calculator").bundleID == "com.apple.calculator")
+        #expect(try await find("rechner").bundleID == "com.apple.calculator")
+    }
+
+    @Test func accentsAndWidthDoNotMatter() {
+        #expect(DisplayName.key("Café") == DisplayName.key("cafe"))
+        #expect(DisplayName.key("ＷｈａｔｓＡｐｐ") == DisplayName.key("whatsapp"))
+    }
+
+    @Test func anUnknownNameIsStillNotFound() async {
+        await #expect(throws: CallError.self) { try await find("WhatsApp Business") }
+    }
+}

@@ -1,0 +1,138 @@
+From 32094682897bc131f6993db4ebc8d1c2c5cf4ddb Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 02:25:38 -0800
+Subject: [PATCH] Refuse background commands that can activate their app
+
+
+---
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
+index 81d604c..5ad1d5c 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
+@@ -358,6 +358,16 @@ impl Tool for HotkeyTool {
+             return error;
+         }
+ 
++        if !fg
++            && super::menu_equivalent::Combo::parse(&modifiers, &key)
++                .is_some_and(|combo| combo.opens_chrome_window())
++            && super::menu_equivalent::chrome_window_needs_front(pid)
++        {
++            return super::invoke_menu::background_unavailable(
++                "Chrome can activate itself when opening a window; no keys were sent.".into(),
++            );
++        }
++
+         // ── Menu key equivalents in a background app ──
+         // Background key events reach a window's views but never its app's
+         // menu key equivalents, so a background cmd+s to TextEdit saved
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+index 020e9d0..ace9362 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+@@ -521,7 +521,7 @@ fn restores_prior_window(
+ 
+ /// The item could not be invoked with its app in the background. Activating
+ /// the app would take the user's front window, so refuse and name the route.
+-fn background_unavailable(reason: String) -> ToolResult {
++pub(super) fn background_unavailable(reason: String) -> ToolResult {
+     let message = format!(
+         "{reason}. invoke_menu does not activate a background app: macOS keeps this menu item \
+          unavailable while the app is behind the user's window. If the user allows it, call \
+@@ -787,6 +787,28 @@ unsafe fn invoke_path_in_background(
+     set_messaging_timeout(target);
+     let is_save = item_is_save(target);
+     let result = (|| {
++        if crate::apps::frontmost_pid() != Some(pid)
++            && crate::apps::bundle_id_for_pid(pid).as_deref() == Some("com.apple.Notes")
++            && path.last().is_some_and(|title| title.eq_ignore_ascii_case("New Note"))
++        {
++            return Err(BackgroundPressError::Disabled {
++                message: "Notes can activate itself when creating a note; no menu action was sent.".into(),
++                is_save: false,
++            });
++        }
++        if super::menu_equivalent::chrome_window_needs_front(pid)
++            && (super::menu_equivalent::Combo::from_menu_item(target)
++                .is_some_and(|combo| combo.opens_chrome_window())
++                || path.last().is_some_and(|title| {
++                    title.eq_ignore_ascii_case("New Window")
++                        || title.eq_ignore_ascii_case("New Incognito Window")
++                }))
++        {
++            return Err(BackgroundPressError::Disabled {
++                message: "Chrome can activate itself when opening a window; no menu action was sent.".into(),
++                is_save: false,
++            });
++        }
+         // Preserve enablement priming for an already-bound document. The
+         // context check above prevents this from switching to a sibling after
+         // resolving that sibling's menu; the check below revalidates dispatch.
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/menu_equivalent.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/menu_equivalent.rs
+index fb3538a..ed9d217 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/menu_equivalent.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/menu_equivalent.rs
+@@ -69,6 +69,22 @@ impl Combo {
+         Some(combo)
+     }
+ 
++    /// Chrome's New Window or New Incognito Window can activate the browser.
++    pub(super) fn opens_chrome_window(&self) -> bool {
++        self.character == "N" && !self.option && !self.control
++    }
++
++    pub(super) unsafe fn from_menu_item(item: AXUIElementRef) -> Option<Self> {
++        let character = copy_string_attr(item, "AXMenuItemCmdChar")?.to_uppercase();
++        let modifiers = copy_number_attr(item, "AXMenuItemCmdModifiers").unwrap_or(0.0) as i64;
++        (modifiers & MOD_NO_COMMAND == 0).then_some(Self {
++            shift: modifiers & MOD_SHIFT != 0,
++            option: modifiers & MOD_OPTION != 0,
++            control: modifiers & MOD_CONTROL != 0,
++            character,
++        })
++    }
++
+     /// Whether a menu item with this `AXMenuItemCmdChar` and
+     /// `AXMenuItemCmdModifiers` fires on this combo.
+     fn matches(&self, cmd_char: &str, modifiers: i64) -> bool {
+@@ -80,6 +96,13 @@ impl Combo {
+     }
+ }
+ 
++/// These commands share the browser's native window creation action, even
++/// when dispatched as AX menu items instead of keys.
++pub(super) fn chrome_window_needs_front(pid: i32) -> bool {
++    crate::apps::frontmost_pid() != Some(pid)
++        && crate::apps::bundle_id_for_pid(pid).as_deref() == Some("com.google.Chrome")
++}
++
+ /// A menu item found for a combo.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub(super) struct MenuMatch {
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/panel_ax.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/panel_ax.rs
+index f0a521d..bbacbab 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/panel_ax.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/panel_ax.rs
+@@ -102,6 +102,18 @@ pub(super) async fn dispatch(
+             {
+                 return unsupported();
+             }
++            // Dismissing this remote document sheet can make TextEdit take
++            // the foreground even though the panel accepted a direct AXPress.
++            if action == "AXPress"
++                && crate::apps::frontmost_pid() != Some(pid)
++                && crate::apps::bundle_id_for_pid(pid).as_deref() == Some("com.apple.TextEdit")
++                && copy_string_attr(target, "AXIdentifier").as_deref() == Some("DontSaveButton")
++            {
++                return super::invoke_menu::background_unavailable(
++                    "TextEdit can activate itself when discarding this document; no action was sent."
++                        .into(),
++                );
++            }
+             let status = perform_action(target, action);
+             if status == kAXErrorSuccess {
+                 ToolResult::text("Sent the panel action through Accessibility.")
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 20:08:51 -0800
+Subject: [PATCH] fix(macos): a click on an element without a press focuses it
+
+Why: click with an element_token runs the element's AXPress. A text field
+or text area has none, so a click on TextEdit's text or a chat's message
+box failed with "AXUIElementPerformAction(AXPress) returned -25206",
+although what the caller meant (put the caret there, as a pointer click
+does) is available through AXFocused.
+
+What: when a plain click's AXPress is refused as unsupported and the element
+does not advertise AXPress, the element is focused instead, confirmed by
+reading AXFocused back, and the result says so.
+---
+ .../crates/platform-macos/src/tools/click.rs  | 52 +++++++++++++++++++
+ 1 file changed, 52 insertions(+)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+index 43f24a414..600e10a67 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -315,6 +315,20 @@ fn press_error_may_have_acted(err: crate::ax::bindings::AXError) -> bool {
+         || err == kAXErrorActionUnsupported
+ }
+ 
++/// Whether a plain click whose press the element refused as unsupported, and
++/// does not advertise, means focusing it instead (text fields and areas).
++fn focus_stands_for_press(
++    ax_action: &str,
++    modifiers: &[String],
++    err: crate::ax::bindings::AXError,
++    advertised: &[String],
++) -> bool {
++    ax_action == "AXPress"
++        && modifiers.is_empty()
++        && err == crate::ax::bindings::kAXErrorActionUnsupported
++        && !advertised.iter().any(|action| action == "AXPress")
++}
++
+ /// Whether a toggle's value moving from `before` to `now` is what pressing it
+ /// does: a checkbox changes state; a radio button becomes selected (a radio
+ /// turning off was another radio's press).
+@@ -2400,6 +2414,21 @@ fn perform_ax_click(
+                 ));
+             }
+         }
++        // A text field or text area has no AXPress: clicking it puts the
++        // keyboard focus in it. Focus it, confirmed, instead of failing a
++        // click on TextEdit's text or a chat's message box.
++        if focus_stands_for_press(ax_action, modifiers, err, &advertised)
++            && crate::input::ax_actions::focus_element(element_ptr).is_ok()
++            && unsafe { copy_bool_attr(element, "AXFocused") } == Some(true)
++        {
++            return Ok(AxClickOutcome::verified(
++                format!(
++                    "✅ Focused [{idx}] {role} \"{title}\": it has no AXPress, so the click \
++                     put the keyboard focus in it; AXFocused is now true."
++                ),
++                false,
++            ));
++        }
+         anyhow::bail!("AXUIElementPerformAction({ax_action}) returned {err}");
+     }
+ 
+@@ -3074,6 +3103,29 @@ mod tests {
+     /// click with an exact window may intentionally activate the target
+     /// without raising it. Other background buttons retain strict suppression,
+     /// and the explicit foreground rung owns its separate activation.
++    /// `click` on TextEdit's text area and on a text field failed with
++    /// "AXPress returned -25206": neither has a press. Such a click focuses.
++    #[test]
++    fn a_click_on_an_element_without_a_press_focuses_it() {
++        let unsupported = crate::ax::bindings::kAXErrorActionUnsupported;
++        let none: Vec<String> = vec![];
++        assert!(focus_stands_for_press("AXPress", &[], unsupported, &none));
++        assert!(!focus_stands_for_press("AXPress", &["cmd".to_owned()], unsupported, &none));
++        assert!(!focus_stands_for_press("AXShowMenu", &[], unsupported, &none));
++        assert!(!focus_stands_for_press(
++            "AXPress",
++            &[],
++            unsupported,
++            &["AXPress".to_owned()]
++        ));
++        assert!(!focus_stands_for_press(
++            "AXPress",
++            &[],
++            crate::ax::bindings::kAXErrorFailure,
++            &none
++        ));
++    }
++
+     #[test]
+     fn raw_background_left_click_restores_focus_without_raise_policy() {
+         assert_eq!(

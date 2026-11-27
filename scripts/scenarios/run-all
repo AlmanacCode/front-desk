@@ -1,0 +1,28 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+set -eu
+cd "$(dirname "$0")"
+if [[ ${1:-} == --list ]]; then
+  for script in cases/*.sh; do
+    case_name=${script#cases/}
+    printf '%s\n' "${case_name%.sh}"
+  done
+  exit
+fi
+if (( $# )); then echo "usage: scripts/scenarios/run-all [--list]" >&2; exit 64; fi
+passed=0 skipped=0 failed=0
+for name in $(./run-all --list); do
+  [[ $name != smoke ]] || continue
+  status=0
+  ./scenario "$name" || status=$?
+  case $status in
+    0) ((passed+=1));;
+    77) ((skipped+=1));;
+    74) echo "Stopped: scenario runner resource limit"; exit 74;;
+    *) ((failed+=1));;
+  esac
+done
+printf 'SUMMARY %s PASS, %s FAIL, %s SKIP\n' "$passed" "$failed" "$skipped"
+(( failed == 0 )) || exit 1
+(( skipped == 0 )) || exit 77

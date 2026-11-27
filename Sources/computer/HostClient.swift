@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Darwin
+import Foundation
+import Wire
+
+/// The CLI's side of the socket: finds the host this CLI was installed with, starts it through
+/// LaunchServices when it is not running, says `hello`, and sends requests. Stateless: every run
+/// of `computer` opens one connection and closes it.
+struct HostClient {
+    let app: AppInstall
+    let deadline: Deadline
+    let shell: AgentShell
+
+    /// Connects and says `hello`. Starts Front Desk if needed, unless the user quit it.
+    func connect() async -> Result<HostConnection, Problem> {
+        let paths = HostPaths(bundleID: app.bundleID)
+        guard !FileManager.default.fileExists(atPath: paths.quitMarker.path(percentEncoded: false)) else {
+            return .failure(Self.userQuit)
+        }
+        guard let address = UnixSocketAddress(paths.socket) else { return .failure(Self.notRunning) }
+
+        var launched = false
+        var attempt = 0
+        while true {
+            switch HostConnection.open(address, deadline: deadline) {
+            case .connected(let connection):
+                return greet(connection)
+            case .refusedBySandbox:
+                return .failure(sandboxBlocked)
+            case .notListening:
+                if !launched {
+                    launched = true
+                    guard launchHost() else { return .failure(Self.notRunning) }
+                }
+            }
+            let delay = Timing.connectRetryDelay(afterAttempt: attempt)
+            attempt += 1
+            guard delay < deadline.remaining else { return .failure(Self.notRunning) }
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return .failure(Self.notRunning)
+            }
+        }
+    }
+
+    private func greet(_ connection: HostConnection) -> Result<HostConnection, Problem> {
+        let hello = Hello(client: Software(name: "computer", version: ProductVersion.current))
+        return connection.call(.hello(hello), expecting: HelloReply.self).map { _ in connection }
+    }
+
+    /// Opens the app this CLI belongs to, in the background, through LaunchServices. Never as a
+    /// child of this process: macOS would then hold the agent's app responsible for the host's
+    /// permissions, and the host would die with the agent's shell.
+    private func launchHost() -> Bool {
+        let open = Process()
+        open.executableURL = URL(filePath: "/usr/bin/open")
+        // The flag tells setup an agent is waiting, so it shows without taking the keyboard.
+        open.arguments = ["-g", "-a", app.bundle.path(percentEncoded: false), "--args", LaunchArgument.forAgent]
+        do {
+            try open.run()
+        } catch {
+            return false
+        }
+        open.waitUntilExit()
+        return open.terminationStatus == 0
+    }
+
+    private var sandboxBlocked: Problem {
+        let detail =
+            switch shell {
+            case .codex:
+                "Codex's sandbox blocked the connection to `computer`, so nothing ran. Run the same command "
+                    + "with `sandbox_permissions: \"require_escalated\"`, and do the same for later `computer` commands."
+            case .claudeCode, .other:
+                "This shell's sandbox blocked the connection to `computer`, so nothing ran. Run the same command "
+                    + "outside the sandbox, or tell the user it is blocked."
+            }
+        return Problem(.sandboxBlocked, detail: detail)
+    }
+
+    /// A `computer` copied out of the app (or built with `swift build`) has no app to talk to.
+    static var notInsideApp: Problem {
+        Problem(
+            .computerNotRunning,
+            detail: "This `computer` is not inside Front Desk.app, so it cannot find Front Desk. "
+                + "Run the `computer` that Front Desk installed.")
+    }
+
+    static var notRunning: Problem {
+        Problem(
+            .computerNotRunning,
+            detail: "Front Desk is not running and did not start, so nothing ran. "
+                + "Run `computer doctor` and tell the user what it says.")
+    }
+
+    private static var userQuit: Problem {
+        Problem(
+            .userStopped,
+            detail: "The user turned Front Desk off, so nothing ran. Tell them what you finished; "
+                + "they can open Front Desk again if they want you to continue.")
+    }
+}

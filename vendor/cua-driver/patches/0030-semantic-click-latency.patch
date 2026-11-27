@@ -1,0 +1,198 @@
+From cd2bef21af53d19d2f9c15f2c1d45f8d6b089611 Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 02:27:44 -0800
+Subject: [PATCH] Let ordinary semantic presses glide and report windows
+ asynchronously
+
+
+---
+ .../cua-driver-core/src/post_action_wait.rs   | 18 +++++++--
+ .../platform-macos/src/cursor/overlay.rs      | 31 ++++++++++-----
+ .../crates/platform-macos/src/tools/click.rs  | 38 ++++++++++++++-----
+ .../src/window_change_detector.rs             |  3 +-
+ 4 files changed, 68 insertions(+), 22 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/post_action_wait.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/post_action_wait.rs
+index 1f9b40d..c7bf078 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/post_action_wait.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/post_action_wait.rs
+@@ -55,6 +55,8 @@ pub enum PostActionWait {
+     Default,
+     /// Return without waiting; the result says nothing was observed.
+     None,
++    /// Keep click effect checks. Defer the window report when they do not need it.
++    Verify,
+ }
+ 
+ tokio::task_local! {
+@@ -83,10 +85,11 @@ pub fn accepts(tool: &str) -> bool {
+ pub fn schema() -> Value {
+     json!({
+         "type": "string",
+-        "enum": ["default", "none"],
++        "enum": ["default", "none", "verify"],
+         "description": "\"none\" returns without waiting up to 300 ms for a new window, menu, \
+                         dialog or foreground change; a change seen later is reported on the next \
+-                        action's result."
++                        action's result. \"verify\" keeps click effect checks and defers the report \
++                        when they do not need it."
+     })
+ }
+ 
+@@ -97,8 +100,9 @@ pub fn from_args(tool: &str, args: &Value) -> Result<PostActionWait, (String, Va
+         None => Ok(PostActionWait::Default),
+         Some(Value::String(s)) if s == "default" => Ok(PostActionWait::Default),
+         Some(Value::String(s)) if s == "none" => Ok(PostActionWait::None),
++        Some(Value::String(s)) if s == "verify" => Ok(PostActionWait::Verify),
+         Some(other) => {
+-            let detail = format!("post_action_wait must be \"default\" or \"none\", got {other}");
++            let detail = format!("post_action_wait must be \"default\", \"none\", or \"verify\", got {other}");
+             Err((
+                 format!("{tool}: {detail}"),
+                 json!({ "code": "invalid_arguments", "tool": tool, "detail": detail }),
+@@ -126,6 +130,14 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn verify_keeps_effect_checks() {
++        assert_eq!(
++            from_args("click", &json!({"post_action_wait": "verify"})).unwrap(),
++            PostActionWait::Verify
++        );
++    }
++
+     #[test]
+     fn other_values_are_invalid() {
+         for value in [json!(null), json!("off"), json!(0), json!(true)] {
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+index de47ceb..22a9597 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+@@ -678,24 +678,37 @@ pub async fn animate_cursor_to_target(key: CursorKey, x: f64, y: f64, target: Op
+     arrival_register(key.clone(), tx);
+ 
+     // Send the MoveTo command (click offset applied inside apply_command).
++    queue_glide(key, x, y, target);
++
++    // Await arrival signal (fired from render thread when Dubins path ends).
++    // Without a render loop nothing ever fires it (a daemon whose main
++    // thread never entered `run_on_main_thread`): the command stays queued
++    // for a loop that starts later, and the action proceeds now. Bounded
++    // either way.
++    await_arrival(rx, RENDER_LOOP_RUNNING.load(Ordering::Acquire)).await;
++}
++
++/// Queue the same visual glide without registering an arrival waiter. AX
++/// delivery targets a live element and does not use the cursor's position.
++pub(crate) fn glide_for_ax_press(key: CursorKey, x: f64, y: f64, target: Option<[f64; 4]>) {
++    if !draws_cursor(&key) {
++        return;
++    }
++    seed_start_if_unplaced(&key, x, y);
++    queue_glide(key, x, y, target);
++}
++
++fn queue_glide(key: CursorKey, x: f64, y: f64, target: Option<[f64; 4]>) {
+     send_command(
+         key,
+         OverlayCommand::MoveTo {
+             x,
+             y,
+-            // Arrive pointing upper-left (45°), matching the macOS system-cursor
+-            // convention and Swift reference (`endAngleDegrees: 45`).
++            // Arrive pointing upper-left, matching the macOS system cursor.
+             end_heading_radians: std::f64::consts::FRAC_PI_4,
+             target,
+         },
+     );
+-
+-    // Await arrival signal (fired from render thread when Dubins path ends).
+-    // Without a render loop nothing ever fires it (a daemon whose main
+-    // thread never entered `run_on_main_thread`): the command stays queued
+-    // for a loop that starts later, and the action proceeds now. Bounded
+-    // either way.
+-    await_arrival(rx, RENDER_LOOP_RUNNING.load(Ordering::Acquire)).await;
+ }
+ 
+ /// Waits for the cursor's arrival signal for as long as the current step's
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+index bfd3581..6680b9e 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -1136,19 +1136,28 @@ impl ClickTool {
+                 };
+             }
+ 
++            let host_observes = !delivery_mode.is_foreground()
++                && button_str == "left"
++                && effective_action == "press"
++                && modifiers.is_empty()
++                && cua_driver_core::post_action_wait::current()
++                    == cua_driver_core::post_action_wait::PostActionWait::Verify;
+             if let Some((cx, cy)) = center {
+                 // Pin overlay above target window first.
+                 crate::cursor::overlay::send_command(
+                     cursor_key.clone(),
+                     cursor_overlay::OverlayCommand::PinAbove(wid as u64),
+                 );
+-                crate::cursor::overlay::animate_cursor_to_target(
+-                    cursor_key.clone(),
+-                    cx,
+-                    cy,
+-                    target_rect,
+-                )
+-                .await;
++                if host_observes {
++                    crate::cursor::overlay::glide_for_ax_press(
++                        cursor_key.clone(), cx, cy, target_rect,
++                    );
++                } else {
++                    crate::cursor::overlay::animate_cursor_to_target(
++                        cursor_key.clone(), cx, cy, target_rect,
++                    )
++                    .await;
++                }
+                 // Keep the registry in sync with the overlay so
+                 // get_agent_cursor_state reports a truthful position even when
+                 // the click was dispatched via the AX path (no pixel coords).
+@@ -1310,9 +1319,20 @@ impl ClickTool {
+             )
+             .await;
+ 
+-            // Drop the wildcard lease + detect window/foreground side-effects.
+             let acted_at = std::time::Instant::now();
+-            let changes = super::finish_window_observation(snapshot).await;
++            let changes = if host_observes && matches!(&result, Ok(Ok((_, None, _)))) {
++                // The host observes settled state. A suspected no-op still
++                // needs the synchronous window report: an opened window can
++                // supply the missing evidence. The detached watch retains
++                // focus protection for ordinary successful presses.
++                cua_driver_core::post_action_wait::scope(
++                    cua_driver_core::post_action_wait::PostActionWait::None,
++                    super::finish_window_observation(snapshot),
++                )
++                .await
++            } else {
++                super::finish_window_observation(snapshot).await
++            };
+ 
+             match result {
+                 Ok(Ok((
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/window_change_detector.rs b/libs/cua-driver/rust/crates/platform-macos/src/window_change_detector.rs
+index e093b4e..1e2030a 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/window_change_detector.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/window_change_detector.rs
+@@ -525,7 +525,8 @@ impl Snapshot {
+         // `post_action_wait: "none"` skips the wait altogether.
+         let report_window = match cua_driver_core::post_action_wait::current() {
+             cua_driver_core::post_action_wait::PostActionWait::None => Duration::ZERO,
+-            cua_driver_core::post_action_wait::PostActionWait::Default => {
++            cua_driver_core::post_action_wait::PostActionWait::Default
++            | cua_driver_core::post_action_wait::PostActionWait::Verify => {
+                 cua_driver_core::step_pacing::report_window(REPORT_WINDOW)
+             }
+         };
+-- 
+2.39.5 (Apple Git-154)
+

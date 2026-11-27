@@ -1,0 +1,26 @@
+From 02a84e4d3f15ac41195f3bd3fae5d39a34aa9a3b Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 08:23:09 -0800
+Subject: [PATCH] Keep opt-in timing on multiplexed tool replies
+
+
+---
+ libs/cua-driver/rust/crates/cua-driver/src/sdk_adapter.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/sdk_adapter.rs b/libs/cua-driver/rust/crates/cua-driver/src/sdk_adapter.rs
+index 10336c1..74ffaed 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/src/sdk_adapter.rs
++++ b/libs/cua-driver/rust/crates/cua-driver/src/sdk_adapter.rs
+@@ -507,7 +507,7 @@ impl ToolProvider for SdkAdapter {
+     }
+ 
+     async fn invoke_tool(&self, name: &str, arguments: Value) -> Result<Value, String> {
+-        self.invoke_raw(name, arguments).await
++        cua_driver_core::front_desk_timing::measure(self.invoke_raw(name, arguments)).await
+     }
+ }
+ 
+-- 
+2.39.5 (Apple Git-154)
+

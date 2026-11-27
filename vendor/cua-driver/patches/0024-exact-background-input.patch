@@ -1,0 +1,301 @@
+From 08068aad93c9a4319127debe28f77069331727fd Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 02:30:53 -0800
+Subject: [PATCH] Verify background Chrome text and focus text areas without AXPress
+
+
+---
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/action_record.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/action_record.rs
+index a320c64..3886780 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/action_record.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/action_record.rs
+@@ -836,7 +836,7 @@ fn transport_from_legacy(
+         }
+         "dom_event" => ActionTransport::BrowserCdpRuntimeFunction,
+         "trusted" => ActionTransport::BrowserCdpInputMouse,
+-        "key_events" | "key_events_fg" => {
++        "key_events" | "key_events_fg" | "chrome_web_keys" => {
+             let foreground = path.ends_with("_fg")
+                 || args
+                     .get("delivery_mode")
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+index 9e68c0e..c7b60ed 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
+ 
+ /// `NSEventTypeAppKitDefined`.
+ const APPKIT_DEFINED: u64 = 13;
++const PROCESS_NOTIFICATION: u64 = 21;
++const KEY_FOCUS_RETURNED: i16 = 0x8000_u16 as i16;
+ /// `NSEventSubtypeApplicationActivated`.
+ const SUBTYPE_ACTIVATED: i16 = 1;
+ /// `NSEventSubtypeApplicationDeactivated`.
+@@ -145,7 +147,12 @@ impl ActivationLease {
+                 Decision::Join => {
+                     t.holders += 1;
+                     t.generation += 1;
+-                    return Ok(Self { pid });
++                    let lease = Self { pid };
++                    drop(t);
++                    if ax_frontmost(pid) != Some(true) {
++                        return Err("AppKit no longer reports the target active".into());
++                    }
++                    return Ok(lease);
+                 }
+                 Decision::Wait => {
+                     drop(t);
+@@ -246,17 +253,30 @@ fn finish_deactivation() {
+ }
+ 
+ /// Post the AppKit activation or deactivation event to `pid` only.
+-#[cfg(target_os = "macos")]
+ fn post_appkit_event(pid: i32, window_id: u32, subtype: i16) {
++    if super::skylight::front_process_pid() == Some(pid) {
++        return;
++    }
++    post_notification(pid, window_id, APPKIT_DEFINED, subtype);
++}
++
++/// Tell the background app's responder chain that key focus has returned.
++/// This event is posted only to the target; it does not acquire system key focus.
++pub fn notify_key_focus_returned(pid: i32) {
++    post_notification(pid, 0, PROCESS_NOTIFICATION, KEY_FOCUS_RETURNED);
++}
++
++#[cfg(target_os = "macos")]
++fn post_notification(pid: i32, window_id: u32, kind: u64, subtype: i16) {
+     use objc2::{class, msg_send, runtime::AnyObject};
+     use objc2_foundation::NSPoint;
+     unsafe {
+         objc2::rc::autoreleasepool(|_| {
+             let event: *mut AnyObject = msg_send![class!(NSEvent),
+-                otherEventWithType: APPKIT_DEFINED
++                otherEventWithType: kind
+                 location: NSPoint { x: 0.0, y: 0.0 }
+                 modifierFlags: 0u64
+                 timestamp: 0.0_f64
+                 windowNumber: window_id as isize
+                 context: std::ptr::null::<AnyObject>()
+                 subtype: subtype
+@@ -276,7 +296,7 @@ fn post_appkit_event(pid: i32, window_id: u32, subtype: i16) {
+ }
+ 
+ #[cfg(not(target_os = "macos"))]
+-fn post_appkit_event(_pid: i32, _window_id: u32, _subtype: i16) {}
++fn post_notification(_pid: i32, _window_id: u32, _kind: u64, _subtype: i16) {}
+ 
+ /// Wait until `pid`'s `AXFrontmost` reads `want`.
+ fn wait_frontmost(pid: i32, want: bool, timeout: Duration) -> bool {
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+index bfd3581..7243731 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -1373,6 +1373,7 @@ impl ClickTool {
+                         super::element_disabled_result(pid, wid, disabled, foreground)
+                     }
+                     None => crate::security_prompt::tool_result(&e)
++                        .or_else(|| super::key_focus_unconfirmed_error(&e))
+                         .unwrap_or_else(|| ToolResult::error(format!("AX action failed: {e}"))),
+                 },
+                 Err(e) => ToolResult::error(format!("Task error: {e}")),
+@@ -2266,6 +2267,25 @@ fn perform_ax_click(
+     let role = unsafe { copy_string_attr(element, "AXRole") }.unwrap_or_default();
+     let title = unsafe { copy_string_attr(element, "AXTitle") }.unwrap_or_default();
+ 
++    // A text area may return success, unsupported or cannot-complete for a
++    // press that it never advertised. Focus is the click's semantic action.
++    if ax_action == "AXPress" && modifiers.is_empty()
++        && !advertised.iter().any(|action| action == ax_action)
++        && super::type_text::is_text_input_role(&role)
++    {
++        unsafe { ensure_sheet_clear(element) }?;
++        crate::input::ax_actions::with_confirmed_key_focus(
++            Some(element_ptr),
++            crate::input::ax_actions::focus_element,
++            |ptr| crate::input::ax_actions::element_has_keyboard_focus(pid, ptr),
++            || Ok(()),
++        )?;
++        return Ok(AxClickOutcome::verified(
++            format!("Focused [{idx}] {role} through Accessibility and read back its focus."),
++            false,
++        ));
++    }
++
+     // A click on an AppKit collection item is frequently represented by a
+     // label child or row that does not advertise AXPress. Prefer a bounded,
+     // read-back-verified AXSelected write over dispatching a known hollow press
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+index cc61085..08a819b 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+@@ -647,15 +647,21 @@ pub(crate) fn key_scope(
+             }
+             let front = crate::input::skylight::front_process_pid();
+             let holder_before = crate::input::skylight::key_focus_pid();
+-            let activation = (crate::input::pointer_toolkit::detect(pid)
+-                == Some(crate::input::pointer_toolkit::PointerReadingToolkit::GdkQuartz))
+-            .then(|| crate::input::appkit_activation::ActivationLease::acquire(pid, wid))
+-            .transpose()?;
++            let background_chrome = front.is_some_and(|front| front != pid)
++                && type_text::is_google_chrome(pid);
++            let gdk = crate::input::pointer_toolkit::detect(pid)
++                == Some(crate::input::pointer_toolkit::PointerReadingToolkit::GdkQuartz);
++            let activation = (background_chrome || gdk)
++                .then(|| crate::input::appkit_activation::ActivationLease::acquire(pid, wid))
++                .transpose()?;
+             let mut scope =
+                 crate::input::skylight::enter_exact_window_key(pid as libc::pid_t, wid)?;
+             if let Some(lease) = activation {
+                 scope.hold_activation(lease);
+             }
++            if background_chrome {
++                crate::input::appkit_activation::notify_key_focus_returned(pid);
++            }
+             // The person's key focus must still be where it was. If priming moved
+             // it, no key goes out: the scope hands the target's key back, and the
+             // person's window gets the keyboard back at once.
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
+index 9aaef75..525e97c 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
+@@ -666,6 +666,7 @@ impl Tool for TypeTextTool {
+ /// on success.
+ const PATH_AX: &str = "ax";
+ const PATH_KEY_EVENTS: &str = "key_events";
++const PATH_CHROME_WEB_KEYS: &str = "chrome_web_keys";
+ const PATH_KEY_EVENTS_FG: &str = "key_events_fg";
+ 
+ // The daemon transport has a 150-second reply deadline. Character synthesis
+@@ -1293,6 +1294,10 @@ pub(super) fn is_browser_pid(pid: i32) -> bool {
+     crate::browser::browser_js::BrowserJs::supports(&bundle_id) || is_chromium_identity(&bundle_id)
+ }
+ 
++pub(super) fn is_google_chrome(pid: i32) -> bool {
++    apps::bundle_id_for_pid(pid).as_deref() == Some("com.google.Chrome")
++}
++
+ /// Whether `pid` runs a Chromium renderer: a Chrome-family browser or an
+ /// Electron app.
+ pub(super) fn is_chromium_embedder(pid: i32) -> bool {
+@@ -1898,6 +1903,25 @@ fn type_text_in_key_window(
+         }));
+     }
+ 
++    if let Some(wid) = window_id.filter(|_| {
++        matches!(keyboard_policy, BackgroundKeyboardPolicy::Allowed)
++            && is_google_chrome(pid)
++            && target_in_web_area(pid, element_ptr_and_idx, window_id)
++    }) {
++        if let Some(refusal) = synthesis_preflight(
++            TextDeliveryRoute::UnicodeSynthesis,
++            text.chars().count(),
++            delay_ms.max(1),
++        ) {
++            return Ok(TypeTextDelivery::SynthesisRefused {
++                path: PATH_CHROME_WEB_KEYS,
++                refusal,
++                ax_attempt: AxAttempt::NotAttempted,
++            });
++        }
++        return type_chrome_web_field(pid, wid, element_ptr_and_idx, text, delay_ms.max(1));
++    }
++
+     // --- Background rung 1: AX SelectedText write (element or focused). ---
+     // Without an explicit element, a window-addressed request may only write
+     // to the focused element when it provably belongs to the exact target
+@@ -2160,6 +2184,90 @@ fn type_text_in_key_window(
+     }))
+ }
+ 
++/// Verify the exact edit on the same renderer-backed field after PID-routed
++/// keys. There is no AX text write on this route that could echo the expected
++/// value, and a pre-existing substring cannot confirm delivery.
++fn type_chrome_web_field(
++    pid: i32,
++    wid: u32,
++    target: Option<(usize, Option<usize>)>,
++    text: &str,
++    delay_ms: u64,
++) -> anyhow::Result<TypeTextDelivery> {
++    use core_foundation::base::CFEqual;
++    let focused = || unsafe { crate::ax::exact_target::focused_element_in_window(pid, wid) };
++    let same_field = |ptr: usize| {
++        let Some(field) = focused() else { return false };
++        unsafe {
++            let same = CFEqual(field as _, ptr as _) != 0;
++            CFRelease(field as _);
++            same
++        }
++    };
++    if let Some((ptr, _)) = target {
++        crate::input::ax_actions::with_confirmed_key_focus(
++            Some(ptr),
++            crate::input::ax_actions::focus_element,
++            same_field,
++            || Ok(()),
++        )?;
++    }
++    let outcome = |verified: bool| {
++        TypeTextDelivery::Typed(TypeTextOutcome {
++            detail: " into the focused Chrome field".into(),
++            path: PATH_CHROME_WEB_KEYS,
++            verified,
++            delivered_chars: verified.then(|| text.chars().count()),
++        })
++    };
++    let Some(field) = focused() else {
++        return Err(crate::input::ax_actions::KeyFocusUnconfirmed.into());
++    };
++    let result = (|| {
++        let ptr = field as usize;
++        if !unsafe { focused_accepts_text(field) }
++            || !target_in_web_area(pid, Some((ptr, None)), Some(wid))
++        {
++            return Err(crate::input::ax_actions::KeyFocusUnconfirmed.into());
++        }
++        if text.is_empty() {
++            return Ok(outcome(true));
++        }
++        let before = unsafe { copy_string_attr(field, "AXValue") };
++        let expected = before.as_deref().and_then(|before| {
++            let (start, length) = unsafe { selected_range(field) }
++                .unwrap_or_else(|| (before.encode_utf16().count(), 0));
++            replace_utf16_range(before, start, length, text)
++                .filter(|expected| expected != before && !text.contains(['\n', '\r', '\t']))
++        });
++        // Confirm the exact responder before the first key, then stop if its
++        // window is displaced. A response after partial dispatch is uncertain.
++        if !same_field(ptr) { return Err(crate::input::ax_actions::KeyFocusUnconfirmed.into()); }
++        let sent = crate::input::keyboard::type_text_while(pid, text, delay_ms, || {
++            !crate::input::skylight::sibling_window_focused(pid, wid)
++        })?;
++        if sent != text.chars().count() {
++            return Ok(outcome(false));
++        }
++        let Some(expected) = expected else { return Ok(outcome(false)); };
++        let deadline = std::time::Instant::now() + DELIVERY_DRAIN_TIMEOUT;
++        loop {
++            if !same_field(ptr) {
++                return Ok(outcome(false));
++            }
++            if unsafe { copy_string_attr(field, "AXValue") }.as_deref() == Some(expected.as_str()) {
++                return Ok(outcome(true));
++            }
++            if std::time::Instant::now() >= deadline {
++                return Ok(outcome(false));
++            }
++            std::thread::sleep(DELIVERY_DRAIN_POLL_INTERVAL);
++        }
++    })();
++    unsafe { CFRelease(field as _) };
++    result
++}
++
+ /// Whether a focused element takes typed text: a text role, or any element
+ /// that exposes a text selection (custom text views do).
+ ///
+-- 
+2.39.5 (Apple Git-154)
+

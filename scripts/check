@@ -1,0 +1,112 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# The repository's own rules, run locally and in CI. Each failure says which rule and where.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+failures=0
+fail() { echo "check: $*" >&2; failures=$((failures + 1)); }
+
+sources=$(find Sources -name '*.swift' | sort)
+tests=$(find Tests -name '*.swift' | sort)
+
+# Formatting and lint.
+if ! xcrun swift-format lint --strict --recursive Sources Tests Package.swift; then
+  fail "swift-format lint (fix with: xcrun swift-format format -i --recursive Sources Tests Package.swift)"
+fi
+
+# Licence header on every Swift file.
+for file in $sources $tests Package.swift; do
+  grep -q '^// SPDX-License-Identifier: MIT$' "$file" || fail "$file: missing the SPDX licence header"
+done
+
+# Size: 400 lines is a sign to split, 600 the limit in Sources/, 800 in Tests/.
+for file in $sources $tests; do
+  lines=$(wc -l < "$file" | tr -d ' ')
+  if [[ $file == Sources/* ]]; then limit=600; else limit=800; fi
+  if ((lines > limit)) && ! grep -q "^$file |" scripts/size-exceptions.txt; then
+    fail "$file: $lines lines, over the $limit-line limit"
+  fi
+done
+
+# Names that hide what a type is.
+while read -r line; do fail "banned type name: $line"; done < <(
+  grep -nE '\b(class|struct|enum|actor|protocol|typealias)\s+\w*(Manager|Helper|Utils?|Broker|Service|Coordinator|Impl|Base|Protocol)\b' $sources)
+
+# Your keyboard stays yours: every input reaches the engine from the two places `Call.deliver`
+# wraps in `keepingKeyboard`, so no input goes unmeasured.
+perform_sites=$(grep -ln 'engine\.perform(' $sources | sort | tr '\n' ' ')
+[[ $perform_sites == "Sources/Core/Call+Actions.swift " ]] ||
+  fail "engine.perform( outside Call+Actions.swift: $perform_sites"
+grep -q 'try await keepingKeyboard(focus, &run)' Sources/Core/Call+Actions.swift ||
+  fail "Call.deliver no longer runs its input inside keepingKeyboard"
+
+# Core and Wire hold no main-thread code.
+grep -n '@MainActor' $(find Sources/Core Sources/Wire -name '*.swift') && fail "@MainActor in Core or Wire"
+
+# Patterns with a better form, and diagnostics that belong in os.Logger.
+banned='DispatchSemaphore|Thread\.sleep|usleep\(|Task\.detached|\[String: Any\]|JSONSerialization|\.localizedDescription|\?\? ""|\?\? 0\b|try!|// MARK:'
+grep -nE "$banned" $sources && fail "banned pattern above (see CONTRIBUTING's style rules)"
+grep -n 'print(' $(echo "$sources" | grep -v '^Sources/computer/') && fail "print( outside the computer CLI; use os.Logger"
+
+# Comments never cite private plans, research or recovered binaries.
+grep -nE 'research/|runtime/|observation/|§|binary constant|decompil' $sources && fail "private citation above"
+
+# The repository is public: no file points at private plans, research, other private repositories
+# or anyone's home folder, and nothing says it was taken from another product's binaries.
+public_tree=$(git ls-files --cached --others --exclude-standard | grep -vE '^scripts/(check|publish-check)$')
+private_refs='almanac-worktrees|Desktop/Projects|docs/computer-use|PLAN\.md|BUILD-LOG|reviews/R[0-9]|plan/[0-9][0-9]-|research/|decompil|disassembl|reverse[- ]engineer|recovered from|binary constant|app\.asar|Codex\.app/Contents|(AlmanacCode|usealmanac)/almanac\b|almanac repo'
+while read -r line; do fail "private reference: $line"; done < <(
+  echo "$public_tree" | tr '\n' '\0' | xargs -0 grep -nIE "$private_refs" -- 2>/dev/null)
+while read -r line; do fail "a home folder path: $line"; done < <(
+  echo "$public_tree" | tr '\n' '\0' | xargs -0 grep -nIE '/Users/[A-Za-z][A-Za-z0-9._-]+/' -- 2>/dev/null | grep -vE '/Users/(you|Shared)/')
+
+# The escape-hatch ratchet: counts must match scripts/allowances.txt exactly.
+actual=$(mktemp)
+allowed=$(mktemp)
+trap 'rm -f "$actual" "$allowed"' EXIT
+tokens=('try?' 'Task {' '@unchecked Sendable' 'Task.sleep' 'nonisolated(unsafe)' '@preconcurrency' 'assumeIsolated' 'OSAllocatedUnfairLock' 'CuaDriver')
+for file in $sources; do
+  for token in "${tokens[@]}"; do
+    [[ $token == CuaDriver && $file == Sources/Engine/* ]] && continue
+    count=$(grep -oF -- "$token" "$file" | wc -l | tr -d ' ')
+    ((count > 0)) && echo "$file | $token | $count" >> "$actual"
+  done
+  # Swift allows one file of a name per module, so a feature's own durations live in <Feature>Timing.swift.
+  if [[ $(basename "$file") != *Timing.swift ]]; then
+    count=$(grep -oE '\.(seconds|milliseconds|microseconds|nanoseconds)\([0-9]' "$file" | wc -l | tr -d ' ')
+    ((count > 0)) && echo "$file | duration literal | $count" >> "$actual"
+  fi
+done
+grep -v '^#' scripts/allowances.txt | awk -F' [|] ' 'NF >= 4 { print $1 " | " $2 " | " $3 }' > "$allowed"
+sort -o "$actual" "$actual"
+sort -o "$allowed" "$allowed"
+if ! diff -u "$allowed" "$actual" > /dev/null; then
+  diff -u "$allowed" "$actual" | grep -E '^[-+][^-+]' >&2
+  fail "escape hatches differ from scripts/allowances.txt (- listed, + in the code)"
+fi
+
+# Words people and agents never see. String literals outside the engine adapter are what they
+# read. Log lines are for developers and are skipped; one-word literals (paths, log categories,
+# keys) are checked only for the engine's name.
+facing=$(echo "$sources" | grep -v '^Sources/Engine/')
+while read -r line; do fail "person- or agent-facing word: $line"; done < <(perl -0777 -ne '
+  s/^.*\bLog\.\w+\..*$//mg;
+  while (/"""(.*?)"""|"((?:[^"\\\n]|\\.)*)"/sg) {
+    my $text = defined $1 ? $1 : $2;
+    $text =~ s/\bcua\.(?:getApp|listApps)\b//g if $ARGV eq "Sources/computer/MCPTools.swift";
+    $text =~ s/\bcua\b//g if $ARGV eq "Sources/Script/Prelude.swift";
+    my $words = $text =~ / / ? qr/cua|cua-driver|cuadriver|trycua|engine|daemon|driver|onboarding|wizard|ghost cursor|mini player|denylist|blocklist|skyshot|observation/i : qr/cua|cua-driver|cuadriver|trycua/i;
+    print "$ARGV: $text\n" if $text =~ /\b(?:$words)\b/;
+  }' $facing)
+
+# Licences the app must never ship.
+grep -niE 'AGPL|Affero' THIRD_PARTY_NOTICES.md && fail "AGPL text in THIRD_PARTY_NOTICES.md"
+
+if ((failures > 0)); then
+  echo "check: $failures problem(s)" >&2
+  exit 1
+fi
+echo "check: all rules pass"

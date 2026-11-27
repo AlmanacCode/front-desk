@@ -1,0 +1,7 @@
+Updates in window "Untitled 2" (~ changed, + added).
+Removed IDs: 41
+~	1 text entry area (settable) Value: Groceries\nMilk, eggs
+~	40 menu button (disabled) Edited, Description: document actions
++	42 text Value: —
++	43 text Value: Untitled 2
+Focus: 1 text entry area (settable) Value: Groceries\nMilk, eggs

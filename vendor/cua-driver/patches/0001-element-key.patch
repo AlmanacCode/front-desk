@@ -1,0 +1,1060 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 16:21:12 -0800
+Subject: [PATCH] feat(macos): stable element_key on every get_window_state row
+
+Why: element_index and element_token are renumbered on every read, so a
+harness that diffs two reads cannot tell "the same button, retitled" from
+"a new button". AX identity is the AXUIElement itself (CFEqual/CFHash);
+the pointer AX hands back differs between reads, and only the driver holds
+the elements, so only the driver can key them.
+
+What:
+- ax/element_keys.rs: a per-process table from retained AXUIElement to a
+  u64 key, hashed with CFHash and compared with CFEqual. Keys come from one
+  counter that never repeats in the driver process. An entry lives while a
+  walk of its process saw it within the last 16 walks, under a cap of
+  50,000 per process (least recently seen first); a process's table is
+  released when the process exits.
+- Every row the walker emits gets `element_key` and the `parent_key` of the
+  nearest ancestor row; `elements` and `observations` also carry
+  `tree_order` (one depth-first sequence for both arrays) so a caller can
+  rebuild the tree. get_window_state returns `engine_instance`: keys only
+  compare between reads of one driver process.
+- `elements` gain `role_description`, `help`, `identifier`, `settable`
+  (value controls) and `focused`; `observations` gain `title`,
+  `description`, `role_description`, `help` and `identifier` beside
+  `label`. AXRoleDescription and AXFocused ride in the existing batched
+  read, so they cost no extra round trip.
+
+The generated contract manifest and clients need regenerating
+(`cua-contract-gen all`) for the new optional fields.
+---
+ .../crates/cua-driver-contract/src/windows.rs |  66 +++-
+ .../cua-driver-core/src/element_query.rs      |   1 +
+ .../crates/platform-linux/src/atspi/native.rs |   1 +
+ .../crates/platform-macos/src/ax/batch.rs     |  14 +-
+ .../platform-macos/src/ax/element_keys.rs     | 329 ++++++++++++++++++
+ .../rust/crates/platform-macos/src/ax/mod.rs  |   1 +
+ .../rust/crates/platform-macos/src/ax/tree.rs |  64 ++++
+ .../platform-macos/src/browser/consent_ui.rs  |   5 +
+ .../platform-macos/src/browser/setup_ui.rs    |   5 +
+ .../src/tools/get_window_state.rs             | 193 +++++++++-
+ .../src/tools/get_window_state.rs             |   1 +
+ 11 files changed, 660 insertions(+), 20 deletions(-)
+ create mode 100644 libs/cua-driver/rust/crates/platform-macos/src/ax/element_keys.rs
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs b/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs
+index 5e92de5e4..8fbff36a6 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs
+@@ -301,13 +301,45 @@ pub struct WindowElement {
+     /// Linux omit this.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub url: Option<String>,
++    /// macOS: this element's identity across reads, a decimal u64 string.
++    /// Two reads that report the same `engine_instance` give one element the
++    /// same key while it lives, whatever its text, frame or position; a new
++    /// element gets a key never used before. Display-only `observations`
++    /// carry keys from the same sequence.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub element_key: Option<String>,
++    /// macOS: `element_key` of the nearest ancestor row, actionable or not.
++    /// With a `query` or a capped `observations` list it may name a row this
++    /// response does not carry.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub parent_key: Option<String>,
++    /// macOS: position of the row in the walk's depth-first order, one
++    /// sequence shared by `elements` and `observations`.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub tree_order: Option<u64>,
++    /// macOS: AXRoleDescription, the localized role name.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub role_description: Option<String>,
++    /// macOS: AXHelp, the element's tooltip text.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub help: Option<String>,
++    /// macOS: AXIdentifier, the developer-assigned identifier.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub identifier: Option<String>,
++    /// macOS: whether AXValue is settable, on value controls (text fields,
++    /// sliders, steppers, combo boxes, checkboxes, radio buttons).
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub settable: Option<bool>,
++    /// macOS: `true` on the element with keyboard focus; absent otherwise.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub focused: Option<bool>,
+ }
+ 
+ /// A readable native row with no action handle: static text, a label, a
+ /// read-only value. It comes from the same walk as `elements`, carries no
+ /// `element_index` or `element_token`, and no action tool accepts it.
+ /// `parent_index` names the nearest addressable ancestor in `elements`.
+-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, uniffi::Record)]
++#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, uniffi::Record)]
+ pub struct WindowObservation {
+     pub role: String,
+     pub depth: u32,
+@@ -321,6 +353,34 @@ pub struct WindowObservation {
+     pub parent_index: Option<u64>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub in_web_content: Option<bool>,
++    /// macOS: this element's identity across reads, a decimal u64 string.
++    /// Two reads that report the same `engine_instance` give one element the
++    /// same key while it lives, whatever its text, frame or position; a new
++    /// element gets a key never used before. `elements` carry keys from the
++    /// same sequence.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub element_key: Option<String>,
++    /// macOS: `element_key` of the nearest ancestor row, actionable or not.
++    /// With a `query` or a capped `observations` list it may name a row this
++    /// response does not carry.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub parent_key: Option<String>,
++    /// macOS: position of the row in the walk's depth-first order, one
++    /// sequence shared by `elements` and `observations`.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub tree_order: Option<u64>,
++    /// macOS: AXTitle, AXDescription, AXRoleDescription, AXHelp and
++    /// AXIdentifier, which `label` folds into one string.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub title: Option<String>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub description: Option<String>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub role_description: Option<String>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub help: Option<String>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub identifier: Option<String>,
+ }
+ 
+ #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, uniffi::Record)]
+@@ -341,6 +401,10 @@ pub struct WindowStateOutput {
+     pub window_id: u64,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub snapshot_id: Option<String>,
++    /// macOS: the driver process that minted the `element_key`s of this read.
++    /// Keys compare only between reads with the same instance.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub engine_instance: Option<String>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub app_name: Option<String>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/element_query.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/element_query.rs
+index 4cdc03575..6b38fcdb2 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/element_query.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/element_query.rs
+@@ -227,6 +227,7 @@ mod tests {
+             frame: None,
+             parent_index: Some(0),
+             in_web_content: None,
++            ..WindowObservation::default()
+         }
+     }
+ 
+diff --git a/libs/cua-driver/rust/crates/platform-linux/src/atspi/native.rs b/libs/cua-driver/rust/crates/platform-linux/src/atspi/native.rs
+index d4dddac6c..8fa46b48a 100644
+--- a/libs/cua-driver/rust/crates/platform-linux/src/atspi/native.rs
++++ b/libs/cua-driver/rust/crates/platform-linux/src/atspi/native.rs
+@@ -2476,6 +2476,7 @@ fn render(visited: &[Visited<'_>], only_frame: Option<usize>) -> Rendered {
+                 frame: None,
+                 parent_index: parent_element_index.map(|index| index as u64),
+                 in_web_content: v.in_web_doc.then_some(true),
++                ..cua_driver_contract::WindowObservation::default()
+             });
+         }
+     }
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs
+index 3ace93039..edef76592 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs
+@@ -55,11 +55,13 @@ pub(crate) enum NodeAttr {
+     MinValue,
+     MaxValue,
+     Url,
++    RoleDescription,
++    Focused,
+     Children,
+ }
+ 
+ impl NodeAttr {
+-    const ALL: [NodeAttr; 17] = [
++    const ALL: [NodeAttr; 19] = [
+         NodeAttr::Role,
+         NodeAttr::Title,
+         NodeAttr::Value,
+@@ -76,6 +78,8 @@ impl NodeAttr {
+         NodeAttr::MinValue,
+         NodeAttr::MaxValue,
+         NodeAttr::Url,
++        NodeAttr::RoleDescription,
++        NodeAttr::Focused,
+         NodeAttr::Children,
+     ];
+ 
+@@ -97,6 +101,8 @@ impl NodeAttr {
+             NodeAttr::MinValue => "AXMinValue",
+             NodeAttr::MaxValue => "AXMaxValue",
+             NodeAttr::Url => "AXURL",
++            NodeAttr::RoleDescription => "AXRoleDescription",
++            NodeAttr::Focused => "AXFocused",
+             NodeAttr::Children => "AXChildren",
+         }
+     }
+@@ -146,6 +152,12 @@ impl NodeAttributes {
+         }
+     }
+ 
++    /// Whether the attributes came back in one batched reply, so reading one
++    /// more of them costs no further round trip to the application.
++    pub(crate) fn is_batch(&self) -> bool {
++        matches!(self, NodeAttributes::Batch(_))
++    }
++
+     /// The batched value of `attr`, borrowed from the reply. Unsupported
+     /// attributes come back as an AXError value or kCFNull; the typed readers
+     /// below reject both.
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/element_keys.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/element_keys.rs
+new file mode 100644
+index 000000000..0fb433da1
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/element_keys.rs
+@@ -0,0 +1,329 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Cua AI, Inc.
++
++//! Element keys: one stable identity per accessibility element across reads.
++//!
++//! `element_index` and `element_token` are renumbered on every read, so a
++//! caller that diffs two reads cannot tell "the same button, retitled" from
++//! "a new button". AX identity is the AXUIElement itself: `CFEqual` and
++//! `CFHash` compare the element's process and token, while the pointer an app
++//! hands back differs between reads of the same element (see
++//! `tree::copy_top_level`). Only the driver holds those elements, so it keys
++//! them here.
++//!
++//! Per process, a table maps each element a walk emitted a row for to a key.
++//! The element is retained, so `CFEqual` against it stays valid after the walk
++//! releases its own reference. A key is minted from one counter that never
++//! repeats within the driver process; [`engine_instance`] names that process,
++//! because keys from one driver process mean nothing to another.
++//!
++//! An entry lives while some walk of its process saw it within the last
++//! [`KEEP_READS`] walks of that process, under a cap of [`MAX_KEYS_PER_APP`]
++//! entries (least recently seen go first). A table is released when its
++//! process exits. A pruned element seen again gets a new key, which a caller
++//! treats as a new element.
++//!
++//! Text, frame, role and tree position play no part in the key: they change
++//! while identity holds, which is exactly the "changed" case a diff reports.
++
++use core_foundation::base::{CFEqual, CFHash, CFRelease, CFRetain, CFTypeRef};
++use std::collections::HashMap;
++use std::sync::{Mutex, OnceLock};
++
++/// Walks of one process an unseen element survives. Generous: a caller that
++/// reads two windows of one app in turn, or runs internal walks between its
++/// own reads, must not lose the keys of the window it comes back to.
++pub(crate) const KEEP_READS: u64 = 16;
++
++/// Most keys kept for one process. Protects driver memory against huge web
++/// pages; far above `max_elements` for any single read.
++pub(crate) const MAX_KEYS_PER_APP: usize = 50_000;
++
++/// The identity of this driver process, returned with every keyed read.
++/// Keys are only comparable between reads that report the same instance.
++pub fn engine_instance() -> &'static str {
++    static INSTANCE: OnceLock<String> = OnceLock::new();
++    INSTANCE.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
++}
++
++/// The walk a key lookup belongs to: the process and its read generation.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) struct ReadKeys {
++    pid: i32,
++    generation: u64,
++}
++
++impl ReadKeys {
++    /// Start a walk of `pid`: advances its generation and drops the tables of
++    /// processes that have exited.
++    pub(crate) fn begin(pid: i32) -> Self {
++        let mut table = table().lock().unwrap_or_else(|e| e.into_inner());
++        table.forget_exited(|pid| !process_exists(pid));
++        Self {
++            pid,
++            generation: table.begin(pid),
++        }
++    }
++
++    /// The key of `element` for this walk, minting one on first sight.
++    ///
++    /// # Safety
++    ///
++    /// `element` must be a valid CF object for the duration of the call.
++    pub(crate) unsafe fn key_for(self, element: CFTypeRef) -> u64 {
++        let mut table = table().lock().unwrap_or_else(|e| e.into_inner());
++        table.key_for(self.pid, element, self.generation)
++    }
++
++    /// End the walk: prune entries this process's recent walks did not see.
++    pub(crate) fn finish(self) {
++        let mut table = table().lock().unwrap_or_else(|e| e.into_inner());
++        table.prune(self.pid, KEEP_READS, MAX_KEYS_PER_APP);
++    }
++}
++
++fn table() -> &'static Mutex<KeyTable> {
++    static TABLE: OnceLock<Mutex<KeyTable>> = OnceLock::new();
++    TABLE.get_or_init(|| Mutex::new(KeyTable::default()))
++}
++
++fn process_exists(pid: i32) -> bool {
++    // Signal 0 checks existence only. EPERM means it exists but is not ours.
++    let signalled = unsafe { libc::kill(pid, 0) } == 0;
++    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
++}
++
++struct Entry {
++    /// Retained; released by [`AppKeys::remove_where`] or on drop.
++    element: usize,
++    key: u64,
++    seen: u64,
++}
++
++#[derive(Default)]
++struct AppKeys {
++    by_hash: HashMap<usize, Vec<Entry>>,
++    generation: u64,
++    len: usize,
++}
++
++impl AppKeys {
++    fn remove_where(&mut self, mut drop_entry: impl FnMut(&Entry) -> bool) {
++        let mut removed = 0;
++        self.by_hash.retain(|_, bucket| {
++            bucket.retain(|entry| {
++                let gone = drop_entry(entry);
++                if gone {
++                    unsafe { CFRelease(entry.element as CFTypeRef) };
++                    removed += 1;
++                }
++                !gone
++            });
++            !bucket.is_empty()
++        });
++        self.len -= removed;
++    }
++}
++
++impl Drop for AppKeys {
++    fn drop(&mut self) {
++        self.remove_where(|_| true);
++    }
++}
++
++/// Element keys of every process the driver has walked.
++#[derive(Default)]
++pub(crate) struct KeyTable {
++    apps: HashMap<i32, AppKeys>,
++    last_key: u64,
++}
++
++impl KeyTable {
++    fn begin(&mut self, pid: i32) -> u64 {
++        let app = self.apps.entry(pid).or_default();
++        app.generation += 1;
++        app.generation
++    }
++
++    /// # Safety
++    ///
++    /// `element` must be a valid CF object for the duration of the call.
++    unsafe fn key_for(&mut self, pid: i32, element: CFTypeRef, generation: u64) -> u64 {
++        let app = self.apps.entry(pid).or_default();
++        let bucket = app.by_hash.entry(CFHash(element)).or_default();
++        if let Some(entry) = bucket
++            .iter_mut()
++            .find(|entry| CFEqual(entry.element as CFTypeRef, element) != 0)
++        {
++            entry.seen = entry.seen.max(generation);
++            return entry.key;
++        }
++        self.last_key += 1;
++        CFRetain(element);
++        bucket.push(Entry {
++            element: element as usize,
++            key: self.last_key,
++            seen: generation,
++        });
++        app.len += 1;
++        self.last_key
++    }
++
++    fn prune(&mut self, pid: i32, keep_reads: u64, max_keys: usize) {
++        let Some(app) = self.apps.get_mut(&pid) else {
++            return;
++        };
++        let oldest_kept = app.generation.saturating_sub(keep_reads - 1);
++        app.remove_where(|entry| entry.seen < oldest_kept);
++        if app.len > max_keys {
++            let mut seen: Vec<u64> = app
++                .by_hash
++                .values()
++                .flatten()
++                .map(|entry| entry.seen)
++                .collect();
++            seen.sort_unstable();
++            // Keep the `max_keys` most recently seen; ties at the cut go too.
++            let cut = seen[app.len - max_keys - 1];
++            app.remove_where(|entry| entry.seen <= cut);
++        }
++    }
++
++    fn forget_exited(&mut self, exited: impl Fn(i32) -> bool) {
++        self.apps.retain(|&pid, _| !exited(pid));
++    }
++
++    #[cfg(test)]
++    fn len(&self, pid: i32) -> usize {
++        self.apps.get(&pid).map_or(0, |app| app.len)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use core_foundation::base::TCFType;
++    use core_foundation::string::CFString;
++
++    /// A CF object that is never a tagged pointer, so two of them with one
++    /// text are distinct objects that `CFEqual` calls equal, as AX hands back
++    /// for one element on two reads.
++    fn object(text: &str) -> CFString {
++        CFString::new(&format!(
++            "{text} \u{2014} an element name long enough to be heap allocated"
++        ))
++    }
++
++    fn key(table: &mut KeyTable, pid: i32, element: &CFString, generation: u64) -> u64 {
++        unsafe { table.key_for(pid, element.as_CFTypeRef(), generation) }
++    }
++
++    #[test]
++    fn equal_elements_share_a_key_and_others_get_new_ones() {
++        let mut table = KeyTable::default();
++        let (first, again) = (object("Save"), object("Save"));
++        assert_ne!(first.as_CFTypeRef(), again.as_CFTypeRef());
++        let other = object("Cancel");
++        let generation = table.begin(7);
++        let save = key(&mut table, 7, &first, generation);
++        let generation = table.begin(7);
++        assert_eq!(key(&mut table, 7, &again, generation), save);
++        let cancel = key(&mut table, 7, &other, generation);
++        assert_ne!(cancel, save);
++        assert_eq!(table.len(7), 2);
++    }
++
++    #[test]
++    fn keys_never_repeat_across_processes_or_after_pruning() {
++        let mut table = KeyTable::default();
++        let element = object("row");
++        let g = table.begin(1);
++        let in_one = key(&mut table, 1, &element, g);
++        let g2 = table.begin(2);
++        let in_two = key(&mut table, 2, &element, g2);
++        assert_ne!(in_one, in_two, "a key belongs to one process");
++        for _ in 0..KEEP_READS {
++            table.begin(1);
++            table.prune(1, KEEP_READS, MAX_KEYS_PER_APP);
++        }
++        assert_eq!(table.len(1), 0, "unseen for KEEP_READS walks");
++        let g = table.begin(1);
++        let again = key(&mut table, 1, &element, g);
++        assert!(again > in_two, "a pruned element gets a fresh key");
++    }
++
++    #[test]
++    fn an_element_seen_within_the_window_survives() {
++        let mut table = KeyTable::default();
++        let element = object("kept");
++        let g = table.begin(3);
++        let k = key(&mut table, 3, &element, g);
++        for _ in 0..KEEP_READS - 1 {
++            table.begin(3);
++            table.prune(3, KEEP_READS, MAX_KEYS_PER_APP);
++        }
++        assert_eq!(table.len(3), 1);
++        let g = table.begin(3);
++        assert_eq!(key(&mut table, 3, &element, g), k);
++    }
++
++    #[test]
++    fn the_cap_drops_the_least_recently_seen() {
++        let mut table = KeyTable::default();
++        let old = object("old");
++        let recent: Vec<CFString> = (0..3).map(|i| object(&format!("n{i}"))).collect();
++        let g = table.begin(4);
++        let old_key = key(&mut table, 4, &old, g);
++        let g = table.begin(4);
++        let recent_keys: Vec<u64> = recent.iter().map(|e| key(&mut table, 4, e, g)).collect();
++        table.prune(4, KEEP_READS, 3);
++        assert_eq!(table.len(4), 3);
++        let g = table.begin(4);
++        for (element, k) in recent.iter().zip(&recent_keys) {
++            assert_eq!(key(&mut table, 4, element, g), *k);
++        }
++        assert_ne!(key(&mut table, 4, &old, g), old_key);
++    }
++
++    #[test]
++    fn exited_processes_release_their_table() {
++        let mut table = KeyTable::default();
++        let element = object("x");
++        let g = table.begin(5);
++        key(&mut table, 5, &element, g);
++        let retained = element.retain_count();
++        table.forget_exited(|pid| pid == 5);
++        assert_eq!(table.len(5), 0);
++        assert_eq!(
++            element.retain_count(),
++            retained - 1,
++            "the entry's retain is released"
++        );
++    }
++
++    /// Two AXUIElements created separately for one process have one AX
++    /// identity. Creating them needs no permission and
++    /// sends nothing to the process.
++    #[test]
++    fn separately_created_ax_elements_share_a_key() {
++        use super::super::bindings::AXUIElementCreateApplication;
++        let pid = std::process::id() as i32;
++        let mut table = KeyTable::default();
++        unsafe {
++            let a = AXUIElementCreateApplication(pid) as CFTypeRef;
++            let b = AXUIElementCreateApplication(pid) as CFTypeRef;
++            let g = table.begin(pid);
++            let ka = table.key_for(pid, a, g);
++            let g = table.begin(pid);
++            assert_eq!(table.key_for(pid, b, g), ka);
++            CFRelease(a);
++            CFRelease(b);
++        }
++    }
++
++    #[test]
++    fn the_engine_instance_is_fixed_for_the_process() {
++        assert_eq!(engine_instance(), engine_instance());
++        assert_eq!(engine_instance().len(), 32);
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/mod.rs
+index 9e21e8a9f..405bc5b6c 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/mod.rs
+@@ -22,6 +22,7 @@
+ pub mod actions;
+ pub(crate) mod batch;
+ pub mod bindings;
++pub mod element_keys;
+ pub mod enablement;
+ pub mod exact_target;
+ pub mod launch;
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+index a4866e54a..6ba2bcd28 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+@@ -16,6 +16,7 @@
+ 
+ use super::batch::{copy_string_attrs, NodeAttr, NodeAttributes};
+ use super::bindings::*;
++use super::element_keys::ReadKeys;
+ use super::launch::{is_still_launching, LaunchStep, LaunchWait};
+ use super::window_scope::{decide_window_scope, ScopeDecision, TopLevelCandidate, WindowScope};
+ use core_foundation::base::{CFEqual, CFRelease, CFRetain, CFTypeRef};
+@@ -111,6 +112,18 @@ pub struct AXNode {
+     /// This trust marker is independent of actionable ancestry because
+     /// AXWebArea is commonly non-actionable and therefore has no element index.
+     pub in_web_content: bool,
++    /// Stable identity of the element across reads (see
++    /// [`super::element_keys`]). Every row has one, display-only rows too.
++    pub element_key: u64,
++    /// `element_key` of the nearest ancestor with a row of its own (collapsed
++    /// layout containers have none), whether or not that row is actionable.
++    pub parent_key: Option<u64>,
++    /// AXRoleDescription, the localized role name ("button", "text field").
++    pub role_description: Option<String>,
++    /// Whether AXValue is settable. Read only for actionable value controls.
++    pub settable: Option<bool>,
++    /// AXFocused. `None` when the app doesn't report it or it was not read.
++    pub focused: Option<bool>,
+ }
+ 
+ #[derive(Default)]
+@@ -385,6 +398,7 @@ fn walk_tree_with_web_content(
+             };
+         }
+         set_messaging_timeout(app_elem);
++        let keys = ReadKeys::begin(pid);
+ 
+         // A window-scoped walk of an app that is still launching waits, within
+         // the caller's budget, for the app to answer AX (see `super::launch`).
+@@ -463,6 +477,8 @@ fn walk_tree_with_web_content(
+                 0,
+                 0,
+                 None,
++                None,
++                keys,
+                 false,
+                 &mut nodes,
+                 &mut lines,
+@@ -476,6 +492,7 @@ fn walk_tree_with_web_content(
+ 
+         // Release all top-level elements (copy_children / copy_ax_windows both retain).
+         release_all(top_level);
++        keys.finish();
+ 
+         CFRelease(app_elem as CFTypeRef);
+     }
+@@ -698,6 +715,8 @@ unsafe fn walk_element(
+     depth: usize,
+     walk_depth: usize,
+     parent_index: Option<usize>,
++    parent_key: Option<u64>,
++    keys: ReadKeys,
+     in_web_content: bool,
+     nodes: &mut Vec<AXNode>,
+     lines: &mut Vec<(usize, String)>,
+@@ -770,6 +789,8 @@ unsafe fn walk_element(
+                 depth,
+                 walk_depth,
+                 parent_index,
++                parent_key,
++                keys,
+                 in_web_content,
+                 nodes,
+                 lines,
+@@ -845,6 +866,8 @@ unsafe fn walk_element(
+                 child_depth,
+                 child_walk_depth,
+                 parent_index,
++                parent_key,
++                keys,
+                 in_web_content,
+                 nodes,
+                 lines,
+@@ -860,7 +883,21 @@ unsafe fn walk_element(
+     }
+ 
+     let element_ptr = element as usize;
++    // The row prints this element's own attributes (a collapsed container
++    // emits no row), so the row is keyed by this element.
++    let element_key = keys.key_for(element as CFTypeRef);
+     let frame = attrs.screen_rect();
++    // AXRoleDescription and AXFocused ride in the batched reply, so they cost
++    // nothing there; without a batch, only actionable rows pay a round trip.
++    let read_extra = is_actionable || attrs.is_batch();
++    let role_description = read_extra
++        .then(|| attrs.string(NodeAttr::RoleDescription))
++        .flatten()
++        .map(|text| text.trim().to_owned())
++        .filter(|text| !text.is_empty());
++    let focused = read_extra.then(|| attrs.bool(NodeAttr::Focused)).flatten();
++    let settable = (is_actionable && role_supports_value_addressing(&role))
++        .then(|| value_settable || is_attribute_settable(element, "AXValue"));
+     // Structured `elements` only contains actionable nodes. Keep all new AX
+     // round-trips behind that same gate so display-only rows pay no cost.
+     let control_state = read_control_state_if_actionable(is_actionable, || ControlState {
+@@ -929,6 +966,11 @@ unsafe fn walk_element(
+             selected: control_state.selected,
+             url: control_state.url.clone(),
+             in_web_content,
++            element_key,
++            parent_key,
++            role_description,
++            settable,
++            focused,
+         }
+     } else {
+         AXNode {
+@@ -967,6 +1009,11 @@ unsafe fn walk_element(
+             selected: control_state.selected,
+             url: control_state.url.clone(),
+             in_web_content,
++            element_key,
++            parent_key,
++            role_description,
++            settable,
++            focused,
+         }
+     };
+ 
+@@ -1003,6 +1050,8 @@ unsafe fn walk_element(
+             depth + 1,
+             child_walk_depth(&role, walk_depth),
+             next_parent,
++            Some(element_key),
++            keys,
+             in_web_content,
+             nodes,
+             lines,
+@@ -1437,6 +1486,11 @@ mod tests {
+             selected: None,
+             url: None,
+             in_web_content: false,
++            element_key: 0,
++            parent_key: None,
++            role_description: None,
++            settable: None,
++            focused: None,
+         };
+         assert_eq!(
+             format_node_line(&node),
+@@ -1480,6 +1534,11 @@ mod tests {
+             selected: None,
+             url: None,
+             in_web_content: false,
++            element_key: 0,
++            parent_key: None,
++            role_description: None,
++            settable: None,
++            focused: None,
+         };
+         assert_eq!(
+             format_node_line(&node),
+@@ -1517,6 +1576,11 @@ mod tests {
+             selected: None,
+             url: None,
+             in_web_content: false,
++            element_key: 0,
++            parent_key: None,
++            role_description: None,
++            settable: None,
++            focused: None,
+         };
+         let rendered = format_node_line(&node);
+         assert_eq!(rendered.lines().count(), 1, "{rendered}");
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/browser/consent_ui.rs b/libs/cua-driver/rust/crates/platform-macos/src/browser/consent_ui.rs
+index 5c3732c05..7353e9983 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/browser/consent_ui.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/browser/consent_ui.rs
+@@ -457,6 +457,11 @@ mod tests {
+             selected: None,
+             url: None,
+             in_web_content: false,
++            element_key: 0,
++            parent_key: None,
++            role_description: None,
++            settable: None,
++            focused: None,
+         }
+     }
+ 
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/browser/setup_ui.rs b/libs/cua-driver/rust/crates/platform-macos/src/browser/setup_ui.rs
+index 124d2d5bb..b3e612081 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/browser/setup_ui.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/browser/setup_ui.rs
+@@ -2061,6 +2061,11 @@ mod tests {
+             selected: None,
+             url: None,
+             in_web_content: false,
++            element_key: 0,
++            parent_key: None,
++            role_description: None,
++            settable: None,
++            focused: None,
+         }
+     }
+ 
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+index f7599f5a2..b72eb09ff 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -30,7 +30,7 @@ const AX_WALK_BACKSTOP_GRACE: std::time::Duration = std::time::Duration::from_se
+ fn def() -> &'static ToolDef {
+     DEF.get_or_init(|| ToolDef {
+         name: "get_window_state".into(),
+-        description: "Snapshot a window: the accessibility tree plus a screenshot. By default the tree is ONE compact Markdown rendering (`tree_format:\"markdown\"`): a row `[N]` is addressed with `element_token` `<snapshot_id>:N`, where `snapshot_id` is in the response header and in structuredContent. `tree_format:\"elements\"` returns the structured `elements` array instead (`element_index`, `element_token`, `role`, `label`, `value`, `actions`, `url` on links, `frame`, `parent_index`, `depth`); `\"both\"` returns both (about twice the size). Pass the token to click, type_text, press_key, etc.\n\
++        description: "Snapshot a window: the accessibility tree plus a screenshot. By default the tree is ONE compact Markdown rendering (`tree_format:\"markdown\"`): a row `[N]` is addressed with `element_token` `<snapshot_id>:N`, where `snapshot_id` is in the response header and in structuredContent. `tree_format:\"elements\"` returns the structured `elements` array instead (`element_index`, `element_token`, `role`, `label`, `value`, `actions`, `url` on links, `frame`, `parent_index`, `depth`) plus display-only `observations`; `\"both\"` returns both (about twice the size). Every element and observation carries `element_key`: the same element keeps its key across reads while `engine_instance` is unchanged, with `parent_key` and `tree_order` placing it in the tree. Pass the token to click, type_text, press_key, etc.\n\
+             \n\
+             START NARROW: a read walks at most 250 nodes by default and says `Tree truncated at max_elements=…` (`truncated:true`) when it stops; raise `max_elements`, or use `query` (case-insensitive substring, `a|b` for either; matching rows plus ancestors, or a `0 of N elements match` line) and `max_depth`. Indices and tokens stay valid for the whole snapshot. `verbose:true` adds `_note` and the full `background_input` report; `full_output:true` restores the previous full response (both representations, all metadata, ≤2 000 nodes).\n\
+             \n\
+@@ -756,6 +756,10 @@ impl Tool for GetWindowStateTool {
+             structured["snapshot_id"] =
+                 serde_json::json!(cua_driver_core::element_token::format_snapshot_id(sid));
+         }
++        if tree_result.is_some() {
++            structured["engine_instance"] =
++                serde_json::json!(crate::ax::element_keys::engine_instance());
++        }
+         let invalidated: Vec<String> = removed
+             .into_iter()
+             .chain(replaced.into_iter().flatten())
+@@ -1205,11 +1209,68 @@ pub(crate) fn build_elements_array_with_token(
+     nodes: &[crate::ax::tree::AXNode],
+     snapshot_id: Option<u32>,
+ ) -> Vec<serde_json::Value> {
++    let parents = published_parent_keys(nodes);
+     nodes
+         .iter()
+-        .filter_map(|node| {
++        .zip(parents)
++        .enumerate()
++        .filter_map(|(order, (node, parent_key))| {
+             node.element_index?;
+-            Some(element_entry(node, snapshot_id))
++            let mut entry = element_entry(node, snapshot_id);
++            place_row(&mut entry, order, parent_key);
++            Some(entry)
++        })
++        .collect()
++}
++
++/// Add a row's place in the walk: its `tree_order` and `parent_key`.
++fn place_row(entry: &mut serde_json::Value, order: usize, parent_key: Option<u64>) {
++    entry["tree_order"] = serde_json::json!(order);
++    if let Some(parent) = parent_key {
++        entry["parent_key"] = serde_json::Value::String(parent.to_string());
++    }
++}
++
++/// The `label` and `value` a display-only row is observed by; `None` when it
++/// has neither and is published nowhere.
++fn observed_text(node: &crate::ax::tree::AXNode) -> Option<(Option<String>, Option<String>)> {
++    let value = node
++        .value_state
++        .clone()
++        .or_else(|| node.value.clone())
++        .filter(|value| !value.is_empty());
++    let label = node
++        .title
++        .clone()
++        .or_else(|| node.description.clone())
++        .or_else(|| node.value.clone())
++        .or_else(|| node.identifier.clone());
++    (label.is_some() || value.is_some()).then_some((label, value))
++}
++
++/// Each row's `parent_key`, skipping ancestors published nowhere: a text-less
++/// unindexed window or sheet row is neither an element nor an observation, so
++/// its children name its own parent instead. Parents precede their children
++/// in `nodes`, so the walk up always ends.
++fn published_parent_keys(nodes: &[crate::ax::tree::AXNode]) -> Vec<Option<u64>> {
++    let mut first_row = std::collections::HashMap::with_capacity(nodes.len());
++    for (position, node) in nodes.iter().enumerate() {
++        first_row.entry(node.element_key).or_insert(position);
++    }
++    let published = |node: &crate::ax::tree::AXNode| {
++        node.element_index.is_some() || observed_text(node).is_some()
++    };
++    nodes
++        .iter()
++        .map(|node| {
++            let mut parent = node.parent_key;
++            while let Some(&position) = parent.and_then(|key| first_row.get(&key)) {
++                if published(&nodes[position]) {
++                    break;
++                }
++                parent = nodes[position].parent_key;
++            }
++            parent
+         })
+         .collect()
+ }
+@@ -1223,24 +1284,24 @@ pub(crate) fn build_elements_array_with_token(
+ pub(crate) fn build_observations(
+     nodes: &[crate::ax::tree::AXNode],
+ ) -> Vec<cua_driver_contract::WindowObservation> {
++    let parents = published_parent_keys(nodes);
+     nodes
+         .iter()
+-        .filter(|node| node.element_index.is_none())
+-        .filter_map(|node| {
+-            let value = node
+-                .value_state
+-                .clone()
+-                .or_else(|| node.value.clone())
+-                .filter(|value| !value.is_empty());
+-            let label = node
+-                .title
+-                .clone()
+-                .or_else(|| node.description.clone())
+-                .or_else(|| node.value.clone())
+-                .or_else(|| node.identifier.clone());
++        .zip(parents)
++        .enumerate()
++        .filter(|(_, (node, _))| node.element_index.is_none())
++        .filter_map(|(order, (node, parent_key))| {
+             // An unindexed window or sheet row is kept in the tree for
+             // structure; with no text it has nothing to observe.
+-            (label.is_some() || value.is_some()).then(|| cua_driver_contract::WindowObservation {
++            let (label, value) = observed_text(node)?;
++            let text = |field: &Option<String>| {
++                field
++                    .as_deref()
++                    .map(str::trim)
++                    .filter(|text| !text.is_empty())
++                    .map(str::to_owned)
++            };
++            Some(cua_driver_contract::WindowObservation {
+                 role: node.role.clone(),
+                 depth: node.depth as u32,
+                 label,
+@@ -1250,6 +1311,14 @@ pub(crate) fn build_observations(
+                     .map(|[x, y, w, h]| cua_driver_contract::ElementFrame { x, y, w, h }),
+                 parent_index: node.parent_element_index.map(|index| index as u64),
+                 in_web_content: node.in_web_content.then_some(true),
++                element_key: Some(node.element_key.to_string()),
++                parent_key: parent_key.map(|key| key.to_string()),
++                tree_order: Some(order as u64),
++                title: text(&node.title),
++                description: text(&node.description),
++                role_description: text(&node.role_description),
++                help: text(&node.help),
++                identifier: text(&node.identifier),
+             })
+         })
+         .collect()
+@@ -1271,6 +1340,7 @@ fn element_entry(node: &crate::ax::tree::AXNode, snapshot_id: Option<u32>) -> se
+     let mut entry = serde_json::json!({
+         "role": node.role,
+         "depth": node.depth,
++        "element_key": node.element_key.to_string(),
+     });
+     if let Some(idx) = node.element_index {
+         entry["element_index"] = serde_json::json!(idx);
+@@ -1292,6 +1362,9 @@ fn element_entry(node: &crate::ax::tree::AXNode, snapshot_id: Option<u32>) -> se
+         ("description", node.description.as_deref()),
+         ("placeholder", node.placeholder.as_deref()),
+         ("subrole", node.subrole.as_deref()),
++        ("role_description", node.role_description.as_deref()),
++        ("help", node.help.as_deref()),
++        ("identifier", node.identifier.as_deref()),
+     ] {
+         if let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) {
+             entry[key] = serde_json::Value::String(value.to_owned());
+@@ -1333,6 +1406,12 @@ fn element_entry(node: &crate::ax::tree::AXNode, snapshot_id: Option<u32>) -> se
+     if let Some(enabled) = node.enabled {
+         entry["enabled"] = serde_json::Value::Bool(enabled);
+     }
++    if let Some(settable) = node.settable {
++        entry["settable"] = serde_json::Value::Bool(settable);
++    }
++    if node.focused == Some(true) {
++        entry["focused"] = serde_json::Value::Bool(true);
++    }
+     let selected = node.selected.or_else(|| {
+         let role = node.role.to_ascii_lowercase();
+         if role.contains("checkbox") || role.contains("radiobutton") {
+@@ -1873,6 +1952,11 @@ mod tests {
+             selected: None,
+             url: None,
+             in_web_content: false,
++            element_key: 0,
++            parent_key: None,
++            role_description: None,
++            settable: None,
++            focused: None,
+         }
+     }
+ 
+@@ -1962,11 +2046,84 @@ mod tests {
+                 "label": "\u{200e}6",
+                 "value": "\u{200e}6",
+                 "frame": {"x": 10.0, "y": 20.0, "w": 30.0, "h": 40.0},
+-                "parent_index": 0
++                "parent_index": 0,
++                "element_key": "0",
++                "tree_order": 1
+             })
+         );
+     }
+ 
++    /// Every published row carries its key, its place in the walk and the
++    /// key of the nearest published ancestor; a text-less sheet row, which
++    /// is published nowhere, is skipped as a parent.
++    #[test]
++    fn rows_carry_element_keys_parent_keys_and_tree_order() {
++        let keyed = |mut node: AXNode, key: u64, parent: Option<u64>| {
++            node.element_key = key;
++            node.parent_key = parent;
++            node
++        };
++        let mut text = node(None, "AXStaticText", None, 1, Some(0), None, vec![]);
++        text.value = Some("Ready".into());
++        let nodes = vec![
++            keyed(
++                node(Some(0), "AXWindow", Some("Doc"), 0, None, None, vec![]),
++                10,
++                None,
++            ),
++            keyed(text, 11, Some(10)),
++            keyed(
++                node(None, "AXSheet", None, 1, Some(0), None, vec![]),
++                12,
++                Some(10),
++            ),
++            keyed(
++                node(Some(1), "AXButton", Some("OK"), 2, Some(0), None, vec![]),
++                13,
++                Some(12),
++            ),
++        ];
++        let elements = build_elements_array_with_token(&nodes, Some(3));
++        assert_eq!(elements[0]["element_key"], "10");
++        assert_eq!(elements[0]["tree_order"], 0);
++        assert!(elements[0].get("parent_key").is_none());
++        assert_eq!(elements[1]["element_key"], "13");
++        assert_eq!(elements[1]["tree_order"], 3);
++        assert_eq!(
++            elements[1]["parent_key"], "10",
++            "the unpublished sheet is skipped"
++        );
++
++        let observations = build_observations(&nodes);
++        assert_eq!(observations.len(), 1);
++        assert_eq!(observations[0].element_key.as_deref(), Some("11"));
++        assert_eq!(observations[0].parent_key.as_deref(), Some("10"));
++        assert_eq!(observations[0].tree_order, Some(1));
++    }
++
++    #[test]
++    fn elements_surface_role_description_help_identifier_settable_and_focus() {
++        let mut field = node(Some(0), "AXTextField", Some("To"), 1, None, None, vec![]);
++        field.role_description = Some("text field".into());
++        field.help = Some("Recipients".into());
++        field.identifier = Some("to-field".into());
++        field.settable = Some(true);
++        field.focused = Some(true);
++        let mut button = node(Some(1), "AXButton", Some("Send"), 1, None, None, vec![]);
++        button.focused = Some(false);
++        let elements = build_elements_array_with_token(&[field, button], None);
++        assert_eq!(elements[0]["role_description"], "text field");
++        assert_eq!(elements[0]["help"], "Recipients");
++        assert_eq!(elements[0]["identifier"], "to-field");
++        assert_eq!(elements[0]["settable"], true);
++        assert_eq!(elements[0]["focused"], true);
++        assert!(
++            elements[1].get("focused").is_none(),
++            "only the focused row says so"
++        );
++        assert!(elements[1].get("settable").is_none());
++    }
++
+     #[test]
+     fn elements_shape_carries_role_label_frame_parent_depth() {
+         let nodes = vec![node(
+diff --git a/libs/cua-driver/rust/crates/platform-windows/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-windows/src/tools/get_window_state.rs
+index 4574e2b83..2b7f1453a 100644
+--- a/libs/cua-driver/rust/crates/platform-windows/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-windows/src/tools/get_window_state.rs
+@@ -234,6 +234,7 @@ fn build_observations(
+                     }),
+                 parent_index: n.parent_element_index.map(|i| i as u64),
+                 in_web_content: n.in_web_content.then_some(true),
++                ..cua_driver_contract::WindowObservation::default()
+             })
+         })
+         .collect()

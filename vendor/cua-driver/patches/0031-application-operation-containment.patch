@@ -1,0 +1,186 @@
+From d2ecc5227b0a5c5abffa4bdcccc80e6b26b51247 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 08:09:54 -0800
+Subject: [PATCH] Isolate embedded application calls and preserve exact AX
+ targets
+
+
+---
+ .../crates/cua-driver-contract/src/windows.rs |  3 +++
+ .../crates/cua-driver/src/mcp_envelope.rs     | 16 ++++++++++++----
+ .../rust/crates/cua-driver/src/serve.rs       |  8 ++++++--
+ .../crates/platform-macos/src/ax/bindings.rs  | 19 +++++++++++++++++--
+ .../src/tools/get_window_state.rs             |  9 +++++++++
+ 5 files changed, 47 insertions(+), 8 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs b/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs
+index 8fbff36..9f78e8c 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs
+@@ -434,6 +434,9 @@ pub struct WindowStateOutput {
+     pub degraded: Option<bool>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub degraded_reason: Option<String>,
++    /// Stable reason for an unavailable AX observation, independent of the explanatory text.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub observation_code: Option<String>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub truncated: Option<bool>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/mcp_envelope.rs b/libs/cua-driver/rust/crates/cua-driver/src/mcp_envelope.rs
+index 10c1d8d..c4c0b6b 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/src/mcp_envelope.rs
++++ b/libs/cua-driver/rust/crates/cua-driver/src/mcp_envelope.rs
+@@ -140,7 +140,7 @@ where
+     W: AsyncWrite + Unpin + Send + 'static,
+ {
+     let service = Service::for_sdk(sdk.clone())?;
+-    run_with_service(sdk, service, &mut reader, writer).await
++    run_with_service(sdk, service, &mut reader, writer, false).await
+ }
+ 
+ async fn run_with_service<R, W>(
+@@ -148,6 +148,7 @@ async fn run_with_service<R, W>(
+     service: Arc<Service>,
+     reader: &mut R,
+     writer: W,
++    parallel_tools: bool,
+ ) -> anyhow::Result<()>
+ where
+     R: AsyncBufRead + Unpin,
+@@ -263,7 +264,13 @@ where
+             let response = if request.method.starts_with(PREFIX) {
+                 typed_request(service, request).await
+             } else {
+-                let _guard = serial.lock().await;
++                // The embedded host already gates and leases mutations by app. Serializing
++                // this stream would make a stalled AX call queue every other app behind it.
++                let _guard = if parallel_tools {
++                    None
++                } else {
++                    Some(serial.lock().await)
++                };
+                 let mut request = request;
+                 crate::proxy::apply_direct_session_identity(&mut request, &session);
+                 let context = request.tool_call().ok().and_then(|call| {
+@@ -327,6 +334,7 @@ pub(crate) async fn accept<R, W>(
+     sdk: Arc<crate::sdk_adapter::SdkAdapter>,
+     reader: R,
+     mut writer: W,
++    parallel_tools: bool,
+ ) -> anyhow::Result<()>
+ where
+     R: AsyncBufRead + Unpin,
+@@ -344,7 +352,7 @@ where
+         .await?;
+     writer.flush().await?;
+     anyhow::ensure!(enabled, "MCP envelope stream is disabled");
+-    run_with_service(sdk, service?, &mut { reader }, writer).await
++    run_with_service(sdk, service?, &mut { reader }, writer, parallel_tools).await
+ }
+ 
+ pub(crate) async fn proxy(socket_path: &str) -> anyhow::Result<()> {
+@@ -667,7 +675,7 @@ mod tests {
+         let (read, write) = tokio::io::split(client);
+         let task = tokio::spawn(async move {
+             let (read, write) = tokio::io::split(server);
+-            run_with_service(sdk, service, &mut BufReader::new(read), write).await
++            run_with_service(sdk, service, &mut BufReader::new(read), write, false).await
+         });
+         (
+             Client {
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs b/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
+index c93a446..8fd1b36 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
++++ b/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
+@@ -1266,7 +1266,9 @@ async fn serve_claimed_socket(
+                             "mcp_envelope_stream" if control_session_id.is_none() && trusted_session.is_none() => {
+                                 // Existing local-peer authentication already passed.
+                                 // Registry and session lifetime belong to this stream.
+-                                let _ = crate::mcp_envelope::accept(reg.clone(), lines.into_inner(), writer).await;
++                                let _ = crate::mcp_envelope::accept(
++                                    reg.clone(), lines.into_inner(), writer, host_peers.is_some(),
++                                ).await;
+                                 return;
+                             }
+                             "metadata" => {
+@@ -2086,7 +2088,9 @@ async fn serve_claimed_socket(
+                         match req.method.as_str() {
+                             "mcp_envelope_stream" if control_session_id.is_none() && trusted_session.is_none() => {
+                                 // Same transport-owned receiver as the Unix branch.
+-                                let _ = crate::mcp_envelope::accept(reg.clone(), lines.into_inner(), writer).await;
++                                let _ = crate::mcp_envelope::accept(
++                                    reg.clone(), lines.into_inner(), writer, false,
++                                ).await;
+                                 return;
+                             }
+                             "metadata" => {
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
+index 3d20d48..38f2286 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
+@@ -1260,10 +1260,25 @@ pub unsafe fn copy_ax_windows_including_or_error(
+         Ok(windows) => (windows, None),
+         Err(error) => (Vec::new(), Some(error)),
+     };
+-    let listed = windows
++    let mut listed = windows
+         .iter()
+         .any(|&window| ax_get_window_id(window) == Some(window_id));
+-    if should_probe_off_space_window(listed, || {
++    // During a tab or full-screen transition the app's focused/main window can
++    // be published before AXWindows catches up. Accept only the requested ID.
++    if !listed && error.is_none() {
++        for attribute in ["AXFocusedWindow", "AXMainWindow"] {
++            if let Some(window) = copy_element_attr(app, attribute) {
++                AXUIElementSetMessagingTimeout(window, AX_WINDOW_IDS_TIMEOUT_SECONDS);
++                if ax_get_window_id(window) == Some(window_id) {
++                    windows.push(window);
++                    listed = true;
++                    break;
++                }
++                CFRelease(window as CFTypeRef);
++            }
++        }
++    }
++    if error != Some(kAXErrorCannotComplete) && should_probe_off_space_window(listed, || {
+         crate::windows::window_space_view_by_id(window_id)
+     }) {
+         windows.extend(copy_ax_window_by_remote_token(pid, window_id));
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+index 3e45a96..7e506c7 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -819,6 +819,7 @@ impl Tool for GetWindowStateTool {
+         match degradation {
+             Degradation::None => {}
+             Degradation::ScreenLocked => {
++                structured["observation_code"] = serde_json::json!("screen_locked");
+                 structured["degraded"] = serde_json::json!(true);
+                 structured["degraded_reason"] = serde_json::json!(format!(
+                     "screen_locked: window_id {window_id} has no accessibility tree because {}.",
+@@ -849,6 +850,7 @@ impl Tool for GetWindowStateTool {
+                 });
+             }
+             Degradation::AxAppLaunching => {
++                structured["observation_code"] = serde_json::json!("app_not_responding");
+                 structured["degraded"] = serde_json::json!(true);
+                 structured["degraded_reason"] = serde_json::json!(format!(
+                     "ax_app_launching: window_id {window_id} exists and is owned by pid \
+@@ -871,6 +873,13 @@ impl Tool for GetWindowStateTool {
+                 ax_windows_error,
+             } => {
+                 structured["degraded"] = serde_json::json!(true);
++                structured["observation_code"] = serde_json::json!(
++                    if ax_windows_error == Some(crate::ax::bindings::kAXErrorCannotComplete) {
++                        "app_not_responding"
++                    } else {
++                        "ax_window_unresolved"
++                    }
++                );
+                 structured["degraded_reason"] = serde_json::json!(ax_window_unresolved_reason(
+                     window_id,
+                     pid,
+-- 
+2.39.5 (Apple Git-154)
+

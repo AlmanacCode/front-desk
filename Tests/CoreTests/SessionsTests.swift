@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Core
+import Testing
+import Wire
+
+struct SessionsTests {
+    private let start = ContinuousClock.Instant.now
+    private let claude = Agent(name: "Claude Code", process: ProcessIdentity(pid: 100, startMicroseconds: 1))
+    private let codex = Agent(name: "Codex", process: ProcessIdentity(pid: 200, startMicroseconds: 2))
+    private let mail = App(pid: 501, name: "Mail")
+    private let notes = App(pid: 502, name: "Notes")
+    private let claudeThread = SessionKey("claude:a")
+    private let codexThread = SessionKey("codex:b")
+
+    @Test func oneSessionAtATimeHoldsAnApp() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
+        await #expect(throws: SessionError.appInUse(app: "Mail", holder: "Claude Code")) {
+            try await sessions.acquire(mail, for: codexThread, agent: codex, at: start + .seconds(1))
+        }
+        try await sessions.acquire(notes, for: codexThread, agent: codex, at: start + .seconds(1))
+        #expect(
+            await sessions.working == [
+                WorkingSession(session: claudeThread, agent: "Claude Code", apps: ["Mail"]),
+                WorkingSession(session: codexThread, agent: "Codex", apps: ["Notes"]),
+            ])
+    }
+
+    @Test func takingAnAppTwiceKeepsOneLease() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start + .seconds(1))
+        #expect(await sessions.working.first?.apps == ["Mail"])
+    }
+
+    @Test func endReleasesTheSessionsAppsForOthers() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
+        try await sessions.acquire(notes, for: claudeThread, agent: claude, at: start)
+        #expect(try await sessions.end(claudeThread, agent: claude, at: start + .seconds(1)) == [mail, notes])
+        #expect(try await sessions.end(claudeThread, agent: claude, at: start + .seconds(2)).isEmpty)
+        try await sessions.acquire(mail, for: codexThread, agent: codex, at: start + .seconds(3))
+    }
+
+    @Test func aSessionQuietForAMinuteLetsGoOfItsApps() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
+        await sessions.sweep(at: start + .seconds(59))
+        #expect(await sessions.working.count == 1)
+        await sessions.sweep(at: start + .seconds(60))
+        #expect(await sessions.working.isEmpty)
+        try await sessions.acquire(mail, for: codexThread, agent: codex, at: start + .seconds(61))
+    }
+
+    @Test func aCallKeepsTheAppsHeld() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start + .seconds(50))
+        await sessions.sweep(at: start + .seconds(100))
+        #expect(await sessions.working.count == 1)
+    }
+
+    @Test func aStoppedAgentIsRefusedEverywhereAndLetsGoAtOnce() async throws {
+        let stops = StopSwitch(file: nil, now: start)
+        let sessions = Sessions(stops: stops, protection: ProtectedApps(ownBundleIDs: []))
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
+        let mark = stops.stop(claudeThread, at: start + .seconds(1))
+        await sessions.stopped([mark], at: start + .seconds(1))
+        #expect(await sessions.working.isEmpty)
+        await #expect(throws: SessionError.stopped) {
+            try await sessions.end(claudeThread, agent: claude, at: start + .seconds(2))
+        }
+        await #expect(throws: SessionError.stopped) {
+            try await sessions.acquire(mail, for: SessionKey("claude:fresh"), agent: claude, at: start + .seconds(3))
+        }
+        try await sessions.acquire(mail, for: codexThread, agent: codex, at: start + .seconds(3))
+    }
+
+    @Test func stopReleasesEverySessionOfTheStoppedAgentProcess() async throws {
+        let stops = StopSwitch(file: nil, now: start)
+        let sessions = Sessions(stops: stops, protection: ProtectedApps(ownBundleIDs: []))
+        let other = SessionKey("claude:second")
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
+        try await sessions.acquire(notes, for: other, agent: claude, at: start)
+        await sessions.stopped([stops.stop(claudeThread, at: start)], at: start)
+        #expect(await sessions.working.isEmpty)
+    }
+
+    @Test func aStopIsListedInRecentlyAndTheMenuHearsTheRelease() async throws {
+        let stops = StopSwitch(file: nil, now: start)
+        let sessions = Sessions(stops: stops, protection: ProtectedApps(ownBundleIDs: []))
+        try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
+        await sessions.stopped(stops.stopAll(at: start + .seconds(1)), at: start + .seconds(1))
+        var events: [SessionEvent] = []
+        for await event in sessions.events.prefix(3) {
+            events.append(event)
+        }
+        #expect(events[0] == .working([WorkingSession(session: claudeThread, agent: "Claude Code", apps: ["Mail"])]))
+        #expect(events[1] == .working([]))
+        guard case .happened(let entry) = events[2] else {
+            Issue.record("no Recently entry")
+            return
+        }
+        #expect(entry.agent == "Claude Code" && entry.app == "Mail" && entry.step == .stoppedByUser)
+    }
+
+    @Test func theSweepLiftsAStopOnceTheAgentWentQuiet() async throws {
+        let stops = StopSwitch(file: nil, now: start)
+        let sessions = Sessions(stops: stops, protection: ProtectedApps(ownBundleIDs: []))
+        _ = try await sessions.end(claudeThread, agent: claude, at: start)
+        stops.stopAll(at: start)
+        await sessions.sweep(at: start + .seconds(15))
+        #expect(try await sessions.end(claudeThread, agent: claude, at: start + .seconds(16)).isEmpty)
+    }
+
+    @Test func withNoKeyFromTheShellTheAgentProcessIsTheSession() {
+        #expect(claude.session(claimed: nil) == SessionKey("process:100.1"))
+        #expect(claude.session(claimed: claudeThread) == claudeThread)
+    }
+}

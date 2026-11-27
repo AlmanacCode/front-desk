@@ -1,0 +1,140 @@
+From 32b6d425ffa4b8d25650cfbab4abb774eedbaf28 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 01:34:33 -0800
+Subject: [PATCH] fix(macos): background menus and launches never take the
+ person's front
+
+Why: Front Desk keeps the person's app in front. Three engine paths
+still fell short. (1) invoke_menu refused a background press at once when
+another of the app's windows was its menu context (TextEdit with several
+documents: "not the confirmed document menu context"). (2) It refused menu
+items macOS validates only while the app is active (Edit > Select All, Notes
+> New Note) after focus-without-raise priming. Both left the foreground as
+the only route. (3) launch_app guarded a bundle-only launch against the
+app's own NSApp.activate for 500 ms; WhatsApp activated itself about 10 s
+after a background relaunch on macOS 14.6 and stayed in front of the
+person's app.
+
+What: (1) on an unbound context, post the focus record for the exact window
+(activate_without_raise without defocusing the front process: no raise, no
+activation, the records background keys already use) and wait up to 400 ms
+for it to become the context. (2) when priming leaves the item disabled,
+hold an AppKit activation lease (appKitDefined applicationActivated posted
+to the target PID alone) through
+the press, so the app validates its menus while the window server's front
+process, its windows and Stage Manager's stage stay the person's. (3) the
+detached post-launch watchdog now runs for every launch, for 20 s.
+
+
+---
+ .../platform-macos/src/tools/invoke_menu.rs   | 52 ++++++++++++++++++-
+ .../platform-macos/src/tools/launch_app.rs    |  9 ++--
+ 2 files changed, 56 insertions(+), 5 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+index fa1f1c1..020e9d0 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+@@ -626,6 +626,9 @@ unsafe fn item_is_save(item: AXUIElementRef) -> bool {
+ /// how often it is re-read.
+ const ENABLE_WAIT: Duration = Duration::from_millis(600);
+ const ENABLE_POLL: Duration = Duration::from_millis(40);
++/// How long a background press waits for the requested window to become the app's menu
++/// context after its focus record.
++const CONTEXT_WAIT: Duration = Duration::from_millis(400);
+ 
+ /// AppKit resolves document menus against its key/main window, not the ID
+ /// supplied by a caller. Unknown or sibling context must fail before lookup.
+@@ -746,8 +749,31 @@ unsafe fn invoke_path_in_background(
+     }
+     set_messaging_timeout(app);
+     if let Err(error) = require_menu_context(app, pid, window_id) {
+-        CFRelease(app as CFTypeRef);
+-        return Err(error);
++        // Another of the app's windows is its menu context. Make the requested one key
++        // inside the app with the focus record alone (no raise, no activation, the person's
++        // front process untouched: the same records background keys use), then look again.
++        let rebound = matches!(error, BackgroundPressError::UnboundWindow { .. })
++            && !admission.is_cancelled()
++            && window_id.is_some_and(|window_id| {
++                crate::input::skylight::activate_without_raise_with(pid, window_id, false)
++            })
++            && {
++                let mut waited = Duration::ZERO;
++                let mut bound = false;
++                while waited < CONTEXT_WAIT {
++                    std::thread::sleep(ENABLE_POLL);
++                    waited += ENABLE_POLL;
++                    if require_menu_context(app, pid, window_id).is_ok() {
++                        bound = true;
++                        break;
++                    }
++                }
++                bound
++            };
++        if !rebound {
++            CFRelease(app as CFTypeRef);
++            return Err(error);
++        }
+     }
+     let menu_bar = copy_element_attr(app, "AXMenuBar");
+     CFRelease(app as CFTypeRef);
+@@ -777,6 +803,28 @@ unsafe fn invoke_path_in_background(
+                 waited += ENABLE_POLL;
+             }
+         }
++        // Many items (Select All, Undo, New Note) are validated only while AppKit believes the
++        // app is active. Post AppKit's "application activated" event to this process alone,
++        // so the app validates its menus while the window server's
++        // front process, the person's app, its windows and Stage Manager's stage are untouched.
++        // The lease is held through the press below and posts the matching deactivation once
++        // the burst goes quiet.
++        let _believed_active = if copy_bool_attr(target, "AXEnabled") == Some(false)
++            && !admission.is_cancelled()
++        {
++            window_id.and_then(|window_id| {
++                crate::input::appkit_activation::ActivationLease::acquire(pid, window_id).ok()
++            })
++        } else {
++            None
++        };
++        if _believed_active.is_some() {
++            let mut waited = Duration::ZERO;
++            while waited < ENABLE_WAIT && copy_bool_attr(target, "AXEnabled") == Some(false) {
++                std::thread::sleep(ENABLE_POLL);
++                waited += ENABLE_POLL;
++            }
++        }
+         if copy_bool_attr(target, "AXEnabled") == Some(false) {
+             return Err(BackgroundPressError::Disabled {
+                 message: format!(
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/launch_app.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/launch_app.rs
+index 7ca196a..da01c61 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/launch_app.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/launch_app.rs
+@@ -416,7 +416,10 @@ impl Tool for LaunchAppTool {
+                     //   case ~10s of "I clicked Code and it didn't come
+                     //   forward" — acceptable trade for an automation
+                     //   scenario where the agent just launched it.
+-                    if slow_launch_path {
++                    // Every launch, not only the slow path: an app launched by bundle alone
++                    // can activate itself well after it finished launching (WhatsApp did ~10 s
++                    // later and stayed in front of the person's app, measured on macOS 14.6).
++                    {
+                         let launched_pid = *pid;
+                         let prior_pid = prior;
+                         tokio::spawn(async move {
+@@ -428,8 +431,8 @@ impl Tool for LaunchAppTool {
+                                     watch.clone(),
+                                 );
+                             let mut late_activations = 0u32;
+-                            for _ in 0..32 {
+-                                // 32 × 250ms = 8s
++                            for _ in 0..80 {
++                                // 80 × 250ms = 20s
+                                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                                 if crate::apps::frontmost_pid() != Some(launched_pid) {
+                                     continue;
+-- 
+2.39.5 (Apple Git-154)
+

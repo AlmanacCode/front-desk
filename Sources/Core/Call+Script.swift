@@ -1,0 +1,482 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Foundation
+public import Wire
+
+/// What a `computer js` call has done so far, beside what any call tracks.
+struct ScriptProgress: Sendable {
+    /// What the code and its calls printed, in order.
+    var printed: [String] = []
+    var images: [ScriptImage] = []
+    var imageBytes = 0
+    /// Apps acted on since their state was last printed, in the order first acted on, each at the
+    /// window it was acted on in. Their state is printed after the code.
+    var acted: [SessionState.Focus] = []
+    /// The actions that ran, in command form.
+    var actions: [Action] = []
+    /// An app a failed call left in a state the agent must see (an element gone, the app changed).
+    var failedFocus: SessionState.Focus?
+    /// When each app's state was printed during the call, by pid. It counts as the agent's output
+    /// only once the call returns: the model sees nothing before then, so the user's input after
+    /// the previous call still makes the code's next action on that app refuse.
+    var shown: [Int32: ContinuousClock.Instant] = [:]
+
+    struct Action: Sendable {
+        let line: String
+        let app: String
+        /// Stop, a deadline or a crash interrupted it: it may or may not have happened.
+        var outcomeUnknown = false
+    }
+}
+
+/// How a runner's evaluation came back to the host.
+public enum ScriptOutcome: Sendable, Equatable {
+    case finished(ScriptEnding)
+    /// The runner had to be ended before the code finished.
+    case ended(ScriptReset)
+    /// No runner could be started.
+    case notStarted
+}
+
+extension Call {
+    /// Opens a `js` call: the session's state, after the Stop check. A second call of the same
+    /// session (a Claude subagent's) waits here until this one closes.
+    public func open() async -> Result<Progress, Problem> {
+        do {
+            return .success(Progress(state: try await sessions.checkOut(session, agent: agent, at: clock.now())))
+        } catch {
+            return .failure(error.problem)
+        }
+    }
+
+    /// One call from code. It passes the checks a batch line passes (Stop, the deadline, the screen,
+    /// then whatever the command itself checks) and runs as that command does; only what it prints
+    /// and returns differ.
+    public func serve(_ request: ScriptCall, _ run: inout Progress) async -> ScriptAnswer {
+        let command: Command? =
+            switch request.operation {
+            case .command(let command, _), .targeted(let command, _): command
+            default: nil
+            }
+        run.trace = CallTrace()
+        run.started = clock.now()
+        var failure: Problem?
+        let printedBefore = run.script.printed.count
+        defer {
+            if Log.timingEnabled {
+                logTiming(
+                    run, what: "js." + (command.map(Self.verb) ?? "read"),
+                    output: run.script.printed.dropFirst(printedBefore).joined(separator: "\n"), problem: failure)
+            }
+        }
+        guard await sessions.admits(session, agent: agent, at: clock.now()) else {
+            failure = SessionError.stopped.problem
+            return .failed(problem: SessionError.stopped.problem)
+        }
+        // An agent whose shell gave up reads nothing more; acting on would only surprise it.
+        if deadline.remaining < Timing.lineReserve || !connected() {
+            let what =
+                command.map {
+                    $0.acts ? "its \(Self.ordinal(run.script.actions.count + 1)) action (\($0.line))" : "`\($0.line)`"
+                } ?? "its next call"
+            let problem = ScriptError.deadlineReached(shell: shell, before: what)
+            failure = problem
+            return .failed(problem: problem)
+        }
+        do {
+            try mac.macState().checkScreen()
+            if let app = request.app {
+                try await focus(on: app, &run)
+                // A bound app must never send an element action to another app's window.
+                let id: ElementID? =
+                    switch (request.operation, command) {
+                    case (.targeted(_, let id), _), (_, .click(.element(let id), _)), (_, .set(let id, _)),
+                        (_, .scroll(.element(let id), _, _)), (_, .select(let id, _, _)), (_, .action(let id, _)):
+                        id
+                    default: nil
+                    }
+                if let id, let window = run.state.issuedIn[id], window.pid != app.pid {
+                    throw CallError.elementUnknown(id: id)
+                }
+            }
+            return try await answer(request.operation, &run)
+        } catch {
+            let problem =
+                await stoppedMeanwhile(error)
+                ? SessionError.stopped.problem
+                : Self.problem(for: error, line: nil, app: run.state.current?.app.name)
+            if let command, command.acts, problem.effect == .unknown, let app = run.state.current?.app.name {
+                run.script.actions.append(ScriptProgress.Action(line: command.line, app: app, outcomeUnknown: true))
+            }
+            if problem.type == .outcomeUnknown {
+                await sessions.note(.mayNotHaveRun, app: run.state.current?.app.name, session: session)
+            }
+            if Self.showsStateAfter.contains(problem.type) { run.script.failedFocus = run.state.current }
+            failure = problem
+            return .failed(problem: problem)
+        }
+    }
+
+    /// Hands the session's state back unchanged, for a call that printed nothing (`js --reset`).
+    public func handBack(_ run: inout Progress) async {
+        await sessions.checkIn(session, state: run.state, at: clock.now())
+    }
+
+    /// Text the code printed with `console.log`.
+    public func console(_ text: String, _ run: inout Progress) {
+        run.script.printed.append(text)
+    }
+
+    /// Ends the call: what the code printed and its value, then what changed in each app it acted on
+    /// since that app's state was last printed, then, if it failed, where and after which actions.
+    /// Hands the session's state back.
+    public func close(_ run: inout Progress, outcome: ScriptOutcome, note: String?) async -> RunReply {
+        let ran = !run.script.actions.isEmpty
+        var problem: Problem?
+        var stoppedAt: (line: Int?, source: String?) = (nil, nil)
+        var value: JSONValue?
+        var valueText: String?
+        var reset = false
+        switch outcome {
+        case .finished(let ending):
+            value = ending.value
+            valueText = ending.valueText
+            if let failure = ending.failure {
+                stoppedAt = (failure.line, failure.source)
+                switch failure.cause {
+                case .problem(let thrown): problem = thrown
+                case .thrown(let description): problem = ScriptError.thrown(description, line: failure.line, ran: ran)
+                case .syntax(let message): problem = ScriptError.syntax(message, line: failure.line)
+                case .unsettled: problem = ScriptError.unsettled(ran: ran)
+                }
+            }
+        case .ended(let why):
+            problem = ScriptError.ended(why, ran: ran)
+            reset = true
+        case .notStarted:
+            problem = ScriptError.notStarted
+        }
+        var focuses = run.script.acted
+        let failedFocus = run.script.failedFocus
+        if let problem, Self.showsStateAfter.contains(problem.type), let failedFocus {
+            focuses.removeAll { $0.app.pid == failedFocus.app.pid }
+            focuses.append(failedFocus)
+        }
+        var tail: [String] = []
+        for focus in focuses {
+            run.state.current = focus
+            do {
+                let exact = problem?.type == .outcomeUnknown && focus == failedFocus
+                tail.append(try await printState(&run, full: false, exactWindow: exact))
+            } catch {
+                Log.sessions.error(
+                    "Could not read the state after code: \(String(describing: error), privacy: .private)")
+                if problem == nil {
+                    problem =
+                        await stoppedMeanwhile(error)
+                        ? SessionError.stoppedAfterRunning.problem
+                        : Self.problem(for: error, line: nil, app: focus.app.name)
+                }
+            }
+        }
+        if let failed = problem, outcome != .notStarted {
+            tail.append(failureText(at: stoppedAt, reset: reset, actions: run.script.actions))
+            problem = finishScript(failed, line: stoppedAt.line, actions: run.script.actions)
+        }
+        // The call is over: what it printed is now the agent's last output of each app.
+        for (pid, shown) in run.script.shown {
+            run.state.lastOutput[pid] = shown
+            run.state.released.remove(pid)
+        }
+        var notes = [note].compactMap { $0 }
+        if let cutOff = run.state.cutOff {
+            run.state.cutOff = nil
+            notes.insert(
+                "Your last command (\(cutOff)) was cut off and may have run. Check the state your code prints, or "
+                    + "run `computer state`, before you repeat it.", at: 0)
+        }
+        var printed = run.script.printed
+        if let valueText { printed.append(valueText) }
+        let output = fit(notes: notes, printed: printed, tail: tail)
+        await sessions.checkIn(session, state: run.state, at: clock.now())
+        return RunReply(
+            output: output, ran: run.script.actions.map(\.line), screenshot: run.screenshot, problem: problem,
+            value: value, images: run.script.images.isEmpty ? nil : run.script.images)
+    }
+
+    /// Problems whose output shows the app's state, so the agent can decide again from it.
+    private static let showsStateAfter: Set<ProblemType> = [
+        .elementGone, .elementCovered, .appChanged, .outcomeUnknown, .deadlineReached,
+    ]
+
+    /// Points the call at an app object's app, at the window used last in it.
+    private func focus(on app: ScriptApp, _ run: inout Progress) async throws {
+        guard let known = run.state.lastFocus[app.pid], known.app.name == app.name,
+            known.app.bundleID ?? ScriptElement.absent == app.bundleId
+        else { throw CallError.appNotChosen }
+        try await checkTarget(known)
+        run.state.current = known
+    }
+
+    private func answer(_ operation: ScriptOperation, _ run: inout Progress) async throws -> ScriptAnswer {
+        switch operation {
+        case .command(let command, let emit):
+            return try await answer(command, emit: emit, &run)
+        case .capture(let emit):
+            return try await capture(&run, emit: emit)
+        case .targeted(let command, let id):
+            return try await answer(command, emit: true, &run, keyboardTarget: id)
+        case .apps:
+            return .done(value: .apps(apps: try await appInfos()), printed: false)
+        case .find(let words):
+            let focus = try currentFocus(run)
+            let revision = try await read(try focus.openWindow(), app: focus.app, &run)
+            let found = StateText.matching(words, in: revision)
+            run.state.seen.formUnion(found.map(\.id))
+            return .done(value: .elements(elements: Self.elements(found, in: revision)), printed: false)
+        case .elements:
+            let focus = try currentFocus(run)
+            let revision = try await read(try focus.openWindow(), app: focus.app, &run)
+            run.state.seen.formUnion(revision.ids)
+            return .done(value: .elements(elements: Self.elements(revision.lines, in: revision)), printed: false)
+        case .windows:
+            // Every window, untitled ones as "": code counts and compares them. A sheet is part of
+            // its window, as in `apps`.
+            let focus = try currentFocus(run)
+            let titles = try await AppFinder(engine: engine, mac: mac).windows(
+                of: focus.app.pid, deadline: engineDeadline
+            ).map(\.window.title)
+            return .done(value: .titles(titles: titles), printed: false)
+        case .end:
+            let released = try await sessions.end(session, agent: agent, at: clock.now()).map(\.name)
+            run.script.printed.append(Sessions.releaseText(released))
+            return .done(value: .none, printed: true)
+        }
+    }
+
+    private func answer(
+        _ command: Command, emit: Bool, _ run: inout Progress, keyboardTarget: ElementID? = nil
+    ) async throws -> ScriptAnswer {
+        switch command {
+        case .app:
+            try await note(perform(command, line: nil, &run), &run)
+            let focus = try currentFocus(run)
+            if emit { run.script.printed.append(try await printState(&run, full: true)) }
+            let app = ScriptApp(
+                pid: focus.app.pid, name: focus.app.name, bundleId: focus.app.bundleID ?? ScriptElement.absent)
+            return .done(value: .app(app: app), printed: false)
+        case .window:
+            try await note(perform(command, line: nil, &run), &run)
+            let focus = try currentFocus(run)
+            let text = try await printState(
+                &run, full: focus.window.map { run.state.baselines[$0] == nil } ?? true, commit: emit)
+            if emit { run.script.printed.append(text) }
+            return .done(value: .text(text: text), printed: emit)
+        case .state(let full, let screenshot):
+            _ = try currentFocus(run)
+            let text = try await printState(
+                &run, full: full, instructionsAgain: full, screenshot: screenshot, commit: emit)
+            if emit { run.script.printed.append(text) }
+            return .done(value: .text(text: text), printed: emit)
+        case .screenshot(let file):
+            guard file == nil else {
+                return .failed(
+                    problem: Problem(.invalidCommand, detail: "Use app.screenshot() to save a picture of the window."))
+            }
+            let focus = try currentFocus(run)
+            let shot = try await screenshot(focus, &run)
+            if emit { run.script.printed.append(Self.screenshotLine(shot, try focus.openWindow(), focus.app)) }
+            return .done(value: .screenshot(file: shot), printed: emit)
+        case .find, .apps:
+            try await note(perform(command, line: nil, &run), &run)
+            let text = run.notes.joined(separator: "\n\n")
+            run.notes = []
+            if emit { run.script.printed.append(text) }
+            return .done(value: .text(text: text), printed: emit)
+        case .click, .set, .type, .paste, .key, .scroll, .drag, .select, .action, .menu:
+            try await note(act(command, line: nil, &run, keyboardTarget: keyboardTarget), &run)
+            guard let focus = run.state.current else { return .done(value: .none, printed: false) }
+            run.script.actions.append(ScriptProgress.Action(line: command.line, app: focus.app.name))
+            if let index = run.script.acted.firstIndex(where: { $0.app.pid == focus.app.pid }) {
+                run.script.acted[index] = focus
+            } else {
+                run.script.acted.append(focus)
+            }
+            return .done(value: .none, printed: false)
+        }
+    }
+
+    /// Keep the base64 output comfortably below the socket's line limit, even with state text.
+    private func capture(_ run: inout Progress, emit: Bool) async throws -> ScriptAnswer {
+        let limit = WireCoding.maximumLineBytes / 2
+        let remaining = emit ? limit - run.script.imageBytes : limit
+        let focus = try currentFocus(run)
+        let shot = try await screenshot(focus, &run)
+        await sessions.note(.screenshot, app: focus.app.name, session: session)
+        let file = try FileHandle(forReadingFrom: URL(filePath: shot.path))
+        defer {
+            do { try file.close() } catch {
+                Log.sessions.error("Could not close a screenshot: \(error, privacy: .private)")
+            }
+        }
+        let bytes = try file.read(upToCount: remaining / 4 * 3 + 1) ?? Data()
+        let jpeg = bytes.base64EncodedString()
+        guard !jpeg.isEmpty, jpeg.utf8.count <= remaining else {
+            return .failed(
+                problem: Problem(.invalidCommand, detail: "Screenshot output is full. Take fewer screenshots per call.")
+            )
+        }
+        if emit {
+            run.script.imageBytes += jpeg.utf8.count
+            run.script.images.append(ScriptImage(file: shot, jpeg: jpeg))
+        }
+        return .done(value: .image(jpeg: jpeg), printed: emit)
+    }
+
+    /// The current app's state as `state` prints it. After an action in that app the app's front
+    /// window is shown, as after a command; otherwise the window code chose. Printing it (`commit`)
+    /// means the agent has seen it, so it is not printed again after the code.
+    private func printState(
+        _ run: inout Progress, full: Bool, instructionsAgain: Bool = false, screenshot: Bool = false,
+        commit: Bool = true, exactWindow: Bool = false
+    ) async throws -> String {
+        let pid = run.state.current?.app.pid
+        run.acted = run.script.acted.contains { $0.app.pid == pid }
+        run.printFull = full
+        run.repeatInstructions = instructionsAgain
+        run.screenshotWithState = screenshot
+        defer {
+            run.printFull = false
+            run.repeatInstructions = false
+            run.screenshotWithState = false
+        }
+        let held = pid.map { (run.state.lastOutput[$0], run.state.released.contains($0)) }
+        let text = try await stateText(&run, commit: commit, exactWindow: exactWindow)
+        if commit, let pid, let held {
+            run.script.acted.removeAll { $0.app.pid == pid }
+            run.script.shown[pid] = run.state.lastOutput[pid]
+            run.state.lastOutput[pid] = held.0
+            if held.1 { run.state.released.insert(pid) }
+        }
+        return text
+    }
+
+    /// Tells Recently what a call from code did, as a command line's step tells it.
+    private func note(_ step: RecentStep?, _ run: inout Progress) async {
+        guard let step else { return }
+        await sessions.note(step, app: run.state.current?.app.name, session: session)
+    }
+
+    private func appInfos() async throws -> [ScriptAppInfo] {
+        var infos: [ScriptAppInfo] = []
+        for app in try await engine.apps(deadline: engineDeadline) {
+            let protected = await sessions.isProtected(app)
+            let windows =
+                app.isRunning && !protected
+                ? try await AppFinder(engine: engine, mac: mac).windows(of: app.pid, deadline: engineDeadline)
+                    .map(\.window.title) : []
+            infos.append(
+                ScriptAppInfo(
+                    name: app.name, bundleId: app.bundleID ?? ScriptElement.absent, running: app.isRunning,
+                    windows: windows,
+                    protected: protected))
+        }
+        return infos
+    }
+
+    /// Elements as code sees them: their fields, and their line as state text prints it.
+    static func elements(_ lines: [Revision.Line], in revision: Revision) -> [ScriptElement] {
+        var byID: [ElementID: Element] = [:]
+        func collect(_ nodes: [Revision.Rendered]) {
+            for node in nodes {
+                byID[node.id] = node.element
+                collect(node.children)
+            }
+        }
+        collect(revision.roots)
+        return lines.compactMap { line in
+            guard let element = byID[line.id] else { return nil }
+            return ScriptElement(
+                id: line.id.rawValue, role: ElementText.roleWord(element), title: element.title ?? ScriptElement.absent,
+                description: element.description ?? ScriptElement.absent, value: element.value ?? ScriptElement.absent,
+                placeholder: element.placeholder ?? ScriptElement.absent, help: element.help ?? ScriptElement.absent,
+                settable: element.settable == true,
+                states: ElementText.states(element), actions: ElementText.secondaryActions(element),
+                parent: line.parent?.rawValue, depth: line.depth, line: line.text, identifier: element.identifier)
+        }
+    }
+
+    /// Where the code stopped and which actions ran before it, in command form, so the agent knows
+    /// what to run again.
+    private func failureText(
+        at place: (line: Int?, source: String?), reset: Bool, actions: [ScriptProgress.Action]
+    ) -> String {
+        var text = "Your code stopped"
+        if let line = place.line {
+            text += " at line \(line)"
+            if let source = place.source { text += ", \(source)," }
+        }
+        text += " with the error below."
+        let apps = Set(actions.map(\.app))
+        if actions.isEmpty {
+            text += " No action ran before it."
+        } else if apps.count == 1, let app = apps.first {
+            text += " Before it, these actions ran in \(app):"
+        } else {
+            text += " Before it, these actions ran:"
+        }
+        for action in actions {
+            var line = "  \(action.line)"
+            if apps.count > 1 { line += "   in \(action.app)" }
+            if action.outcomeUnknown { line += "   outcome unknown: it may have run" }
+            text += "\n" + line
+        }
+        return text + "\n" + (reset ? "Your JavaScript variables were reset." : "Your variables are kept.")
+    }
+
+    /// What a failure adds for the agent: where the code stopped, and whether any action ran.
+    private func finishScript(_ problem: Problem, line: Int?, actions: [ScriptProgress.Action]) -> Problem {
+        let effect: Problem.Effect = problem.effect == .none && !actions.isEmpty ? .partial : problem.effect
+        var context = problem.context
+        if let line { context["line"] = .number(Double(line)) }
+        context["ran"] = .array(actions.map { .string($0.line) })
+        return Problem(
+            problem.type, detail: problem.detail, effect: effect, category: problem.category, context: context,
+            instance: problem.instance)
+    }
+
+    /// Keeps the output inside the same budget as any other: what the code printed is cut first,
+    /// and saved whole, because the state after it and the failure matter most.
+    private func fit(notes: [String], printed: [String], tail: [String]) -> String {
+        let fixed = (notes + tail).reduce(0) { $0 + $1.count + 2 }
+        var code = printed.joined(separator: "\n")
+        let room = max(0, Limits.outputCharacters - fixed - Self.cutRoom)
+        if code.count > room {
+            var kept = String(code.prefix(room))
+            if let newline = kept.lastIndex(of: "\n") { kept = String(kept[..<newline]) }
+            let place =
+                files.save(code, stem: "output").map { "All of it is in \($0)." } ?? "The rest could not be saved."
+            code =
+                kept + (kept.isEmpty ? "" : "\n") + "Your code printed \(StateText.count(code.count)) characters; "
+                + "the first \(StateText.count(kept.count)) are above. \(place)"
+        }
+        return (notes + (code.isEmpty ? [] : [code]) + tail).joined(separator: "\n\n")
+    }
+
+    /// Room kept for the line that ends cut output.
+    private static let cutRoom = 300
+
+    /// `1st`, `2nd`, `3rd`, `4th`, `11th`.
+    static func ordinal(_ number: Int) -> String {
+        let suffix: String
+        switch (number % 10, number % 100) {
+        case (_, 11...13): suffix = "th"
+        case (1, _): suffix = "st"
+        case (2, _): suffix = "nd"
+        case (3, _): suffix = "rd"
+        default: suffix = "th"
+        }
+        return "\(number)\(suffix)"
+    }
+}

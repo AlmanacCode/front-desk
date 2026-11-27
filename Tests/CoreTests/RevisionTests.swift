@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Testing
+import Wire
+
+@testable import Core
+
+/// A tiny window described by keys: `button("a")` is a button whose identity is "a".
+private func button(_ key: String, _ title: String? = nil, children: [Element] = []) -> Element {
+    Element(
+        role: "AXButton", identity: ElementIdentity(key), locator: ElementLocator("t-\(key)"),
+        roleDescription: "button",
+        title: title ?? key, children: children)
+}
+
+private func group(_ key: String, _ children: [Element]) -> Element {
+    Element(
+        role: "AXList", identity: ElementIdentity(key), roleDescription: "list", title: key, children: children)
+}
+
+private let window = Window(pid: 1, number: 10, title: "Main")
+
+private func read(_ roots: [Element], lineage: String = "one", in target: Window = window) -> WindowRead {
+    WindowRead(window: target, appName: "Fixture", roots: roots, lineage: lineage)
+}
+
+/// Element IDs by title, for reading the assertions.
+private func ids(_ revision: Revision) -> [String: Int] {
+    Dictionary(
+        revision.lines.map { line in (revision.element(line.id)?.element.title ?? "?", line.id.rawValue) },
+        uniquingKeysWith: { first, _ in first })
+}
+
+struct RevisionTests {
+    @Test func aFirstReadNumbersInTreeOrder() {
+        var counter = ElementIDs()
+        let revision = Revision(
+            read([group("w", [button("a"), button("b", children: [button("c")])])]), previous: nil, ids: &counter)
+        #expect(revision.lines.map(\.id.rawValue) == [0, 1, 2, 3])
+        #expect(revision.lines.map(\.depth) == [0, 1, 1, 2])
+        #expect(revision.lines.map(\.parent?.rawValue) == [nil, 0, 0, 2])
+    }
+
+    @Test func anInsertKeepsEveryOtherIDAndTheNewElementGetsTheNextNumber() {
+        var counter = ElementIDs()
+        let first = Revision(read([group("w", [button("a"), button("b")])]), previous: nil, ids: &counter)
+        let second = Revision(
+            read([group("w", [button("a"), button("new"), button("b")])]), previous: first, ids: &counter)
+        #expect(ids(second) == ["w": 0, "a": 1, "new": 3, "b": 2])
+    }
+
+    @Test func aRemovedIDIsNeverGivenAgain() {
+        var counter = ElementIDs()
+        let first = Revision(read([group("w", [button("a"), button("b")])]), previous: nil, ids: &counter)
+        let second = Revision(read([group("w", [button("a")])]), previous: first, ids: &counter)
+        let third = Revision(read([group("w", [button("a"), button("c")])]), previous: second, ids: &counter)
+        #expect(ids(third)["c"] == 3)
+        #expect(!third.ids.contains(ElementID(2)))
+    }
+
+    @Test func reorderedElementsOnTheLongestRunKeepTheirIDs() {
+        var counter = ElementIDs()
+        let first = Revision(
+            read([group("w", [button("a"), button("b"), button("c"), button("d")])]), previous: nil, ids: &counter)
+        // d moved to the front: a, b, c are still in order and keep their IDs; d counts as new.
+        let second = Revision(
+            read([group("w", [button("d"), button("a"), button("b"), button("c")])]), previous: first, ids: &counter)
+        #expect(ids(second) == ["w": 0, "d": 5, "a": 1, "b": 2, "c": 3])
+    }
+
+    @Test func anElementThatMovesToAnotherParentGetsANewID() {
+        var counter = ElementIDs()
+        let first = Revision(
+            read([group("w", [group("left", [button("x")]), group("right", [])])]), previous: nil, ids: &counter)
+        let second = Revision(
+            read([group("w", [group("left", []), group("right", [button("x")])])]), previous: first, ids: &counter)
+        #expect(ids(first)["x"] == 2)
+        #expect(ids(second)["x"] == 4)
+        #expect(ids(second)["right"] == 3)
+    }
+
+    @Test func childrenOfANewParentAreNewEvenWhenTheirIdentityExisted() {
+        var counter = ElementIDs()
+        let first = Revision(read([group("w", [group("p", [button("x")])])]), previous: nil, ids: &counter)
+        let second = Revision(read([group("w", [group("q", [button("x")])])]), previous: first, ids: &counter)
+        #expect(ids(second) == ["w": 0, "q": 3, "x": 4])
+    }
+
+    @Test func twoElementsWithOneIdentityGetTwoIDs() {
+        var counter = ElementIDs()
+        let first = Revision(
+            read([group("w", [button("a", "one"), button("a", "two")])]), previous: nil, ids: &counter)
+        #expect(first.lines.count == 3)
+        #expect(Set(first.lines.map(\.id)).count == 3)
+    }
+
+    @Test func aNewEngineInstanceStartsAfreshWithNewIDs() {
+        var counter = ElementIDs()
+        let first = Revision(read([group("w", [button("a")])], lineage: "one"), previous: nil, ids: &counter)
+        let second = Revision(read([group("w", [button("a")])], lineage: "two"), previous: first, ids: &counter)
+        #expect(second.lines.map(\.id.rawValue) == [2, 3])
+    }
+
+    @Test func idsNeverRepeatAcrossWindows() {
+        var counter = ElementIDs()
+        let main = Revision(read([group("w", [button("a")])]), previous: nil, ids: &counter)
+        let other = Revision(
+            read([group("w", [button("a")])], in: Window(pid: 2, number: 20, title: "Other")), previous: nil,
+            ids: &counter)
+        #expect(Set(main.lines.map(\.id)).isDisjoint(with: other.lines.map(\.id)))
+    }
+
+    @Test func emptyContainersAreLeftOutAndSingleChildContainersGiveWay() {
+        var counter = ElementIDs()
+        let wrapper = Element(
+            role: "AXGroup", identity: ElementIdentity("g"), roleDescription: "group", children: [button("a")])
+        let empty = Element(role: "AXGroup", identity: ElementIdentity("e"), roleDescription: "group")
+        let revision = Revision(read([group("w", [wrapper, empty])]), previous: nil, ids: &counter)
+        #expect(revision.lines.map(\.text) == ["list w", "button a"])
+    }
+
+    @Test func theLongestRunKeepsTheFirstIncreasingRun() {
+        let run = Revision.longestIncreasingRun([(0, 3), (1, 0), (2, 1), (3, 2)])
+        #expect(run == [1, 2, 3])
+    }
+}
+
+struct StateTextTests {
+    private func revisions(_ before: [Element], _ after: [Element]) -> (Revision, Revision) {
+        var counter = ElementIDs()
+        let first = Revision(read(before), previous: nil, ids: &counter)
+        return (first, Revision(read(after), previous: first, ids: &counter))
+    }
+
+    @Test func noChangeIsOneLine() throws {
+        let (first, second) = revisions([group("w", [button("a")])], [group("w", [button("a")])])
+        let diff = try #require(StateText.diff(second, since: StateText.Baseline(first), seen: first.ids))
+        #expect(diff.text(for: second) == "No changes in window \"Main\".")
+    }
+
+    @Test func changedAddedAndRemovedElements() throws {
+        let before = [group("w", [button("a"), button("b"), button("c"), button("d"), button("e")])]
+        let after = [group("w", [button("a", "A!"), button("d"), button("e"), button("f", children: [button("g")])])]
+        let (first, second) = revisions(before, after)
+        let diff = try #require(StateText.diff(second, since: StateText.Baseline(first), seen: first.ids))
+        #expect(
+            diff.text(for: second) == """
+                Updates in window "Main" (~ changed, + added).
+                Removed IDs: 2-3
+                ~\t1 button A!
+                +\t6 button f
+                +\t\t7 button g
+                """)
+    }
+
+    @Test func removalsNameOnlyIDsTheAgentSaw() throws {
+        let before = [group("w", [button("a"), button("b"), button("c"), button("d")])]
+        let (first, second) = revisions(before, [group("w", [button("a"), button("d")])])
+        let diff = try #require(StateText.diff(second, since: StateText.Baseline(first), seen: [ElementID(2)]))
+        #expect(diff.removed == [ElementID(2)])
+    }
+
+    @Test func aDiffAsLongAsTheTreeBecomesTheFullTree() {
+        let (first, second) = revisions(
+            [group("w", [button("a"), button("b")])], [group("w", [button("x"), button("y")])])
+        #expect(StateText.diff(second, since: StateText.Baseline(first), seen: first.ids) == nil)
+    }
+
+    @Test func focusIsReportedAlongsideSelectedTextOrElements() throws {
+        var counter = ElementIDs()
+        let frame = Rect(x: 0, y: 0, width: 10, height: 10)
+        var focused = button("a")
+        focused.focused = true
+        var row = button("b")
+        row.frame = frame
+        let revision = Revision(read([group("w", [focused, row])]), previous: nil, ids: &counter)
+        #expect(StateText.trailer(revision, focus: .none) == "Focus: 1 button a")
+        let rows = FocusReading(focused: nil, selectedText: nil, selected: [(role: "AXButton", frame: frame)])
+        #expect(
+            try #require(StateText.trailer(revision, focus: rows)).hasPrefix(
+                "Focus: 1 button a\n\nSelected elements:\n2 button b\n\nUse the request"))
+        let text = FocusReading(focused: nil, selectedText: "hello", selected: [(role: "AXButton", frame: frame)])
+        #expect(
+            try #require(StateText.trailer(revision, focus: text)).hasPrefix(
+                "Focus: 1 button a\n\nText selection:\n```\nhello\n```\n\nUse the request")
+        )
+    }
+
+    @Test func findPrintsMatchesWithTheirParentsAndChildren() {
+        var counter = ElementIDs()
+        let tree = [
+            group(
+                "w",
+                [group("invoices", [button("row1", "INV 1 Oct", children: [button("dl", "Download")])]), button("z")])
+        ]
+        let revision = Revision(read(tree), previous: nil, ids: &counter)
+        let found = StateText.find("oct inv", in: revision, limit: 50)
+        #expect(
+            found.text == """
+                Window "Main" in Fixture. Matches for "oct inv" with surrounding elements:
+                0 list w
+                \t1 list invoices
+                \t\t2 button INV 1 Oct
+                \t\t\t3 button Download
+                1 of 5 elements match.
+                """)
+    }
+
+    @Test func countsReadLikeProse() {
+        #expect(StateText.count(1_212) == "1,212")
+        #expect(StateText.count(999) == "999")
+        #expect(StateText.count(1_000_000) == "1,000,000")
+    }
+
+    @Test func removedIDsAreSummarisedAsRanges() {
+        #expect(ElementID.ranges([12, 13, 14, 40, 77, 78].map(ElementID.init)) == "12-14, 40, 77-78")
+    }
+}

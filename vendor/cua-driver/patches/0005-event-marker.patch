@@ -1,0 +1,239 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 16:31:49 -0800
+Subject: [PATCH] feat(macos): stamp a launch-set marker on every posted event
+
+Why: a host that watches input (to pause its agent while the person types
+or clicks) sees the driver's own HID-posted events in the same stream, and
+the source pid does not identify them on every post path, so it cannot
+tell the driver's input from the person's.
+
+What: `CUA_DRIVER_EVENT_MARKER=<non-zero integer>` at launch puts that
+value in field 42 (kCGEventSourceUserData) of every event the driver
+posts: the HID queue (keys, pointer, scroll, the pointer-shape probe),
+pid-routed keyboard and mouse posts with and without the authentication
+envelope, and AppKit activation events. Unset, nothing changes.
+---
+ .../src/input/appkit_activation.rs            |  2 +
+ .../platform-macos/src/input/event_marker.rs  | 87 +++++++++++++++++++
+ .../platform-macos/src/input/interactive.rs   |  3 +
+ .../platform-macos/src/input/keyboard.rs      |  3 +
+ .../crates/platform-macos/src/input/mod.rs    |  1 +
+ .../crates/platform-macos/src/input/mouse.rs  |  2 +
+ .../platform-macos/src/pointer_shape.rs       |  1 +
+ 7 files changed, 99 insertions(+)
+ create mode 100644 libs/cua-driver/rust/crates/platform-macos/src/input/event_marker.rs
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+index d04b136a4..9e68c0ee6 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+@@ -268,6 +268,7 @@ fn post_appkit_event(pid: i32, window_id: u32, subtype: i16) {
+             }
+             let cg: *mut std::ffi::c_void = msg_send![event, CGEvent];
+             if !cg.is_null() {
++                super::event_marker::mark_raw(cg);
+                 CGEventPostToPid(pid, cg);
+             }
+         });
+@@ -424,6 +425,7 @@ fn post_ns_mouse_event(
+             crate::input::skylight::set_window_location(cg, event.local.0, event.local.1);
+             CGEventSetIntegerValueField(cg, WINDOW_UNDER_POINTER, window_id as i64);
+             CGEventSetIntegerValueField(cg, WINDOW_UNDER_POINTER_THAT_CAN_HANDLE, window_id as i64);
++            super::event_marker::mark_raw(cg);
+             CGEventPostToPid(pid, cg);
+             true
+         })
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/event_marker.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/event_marker.rs
+new file mode 100644
+index 000000000..2185e2ce5
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/event_marker.rs
+@@ -0,0 +1,87 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Cua AI, Inc.
++
++//! A marker on every event the driver posts, so a host can tell the driver's
++//! input from the person's.
++//!
++//! A host that watches input (to pause its agent when the person types or
++//! clicks) sees the driver's own HID-posted events in the same event stream.
++//! The source pid does not identify them on every post path. A host that
++//! launches the driver with [`EVENT_MARKER_ENV`] set to a non-zero integer
++//! gets that value in field 42 (`kCGEventSourceUserData`) of every keyboard,
++//! mouse and scroll event the driver posts, on every path: the HID queue,
++//! pid-routed posts with and without the authentication envelope, and AppKit
++//! activation events.
++
++use core_graphics::event::CGEvent;
++use foreign_types::ForeignType;
++use std::ffi::{c_void, OsStr};
++use std::sync::OnceLock;
++
++/// Launch setting: a non-zero integer stamped on every posted event.
++pub const EVENT_MARKER_ENV: &str = "CUA_DRIVER_EVENT_MARKER";
++
++/// `kCGEventSourceUserData`.
++const EVENT_SOURCE_USER_DATA: u32 = 42;
++
++#[link(name = "CoreGraphics", kind = "framework")]
++extern "C" {
++    fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
++}
++
++fn marker_from(value: Option<&OsStr>) -> Option<i64> {
++    value?
++        .to_str()?
++        .trim()
++        .parse::<i64>()
++        .ok()
++        .filter(|marker| *marker != 0)
++}
++
++/// The marker this driver was launched with, if any.
++pub fn marker() -> Option<i64> {
++    static MARKER: OnceLock<Option<i64>> = OnceLock::new();
++    *MARKER.get_or_init(|| marker_from(std::env::var_os(EVENT_MARKER_ENV).as_deref()))
++}
++
++/// Stamp the marker on a raw `CGEventRef` about to be posted.
++///
++/// # Safety
++/// `event` must be a valid `CGEventRef` or null.
++pub unsafe fn mark_raw(event: *mut c_void) {
++    if let (Some(marker), false) = (marker(), event.is_null()) {
++        CGEventSetIntegerValueField(event, EVENT_SOURCE_USER_DATA, marker);
++    }
++}
++
++/// Stamp the marker on `event` before it is posted.
++pub fn mark(event: &CGEvent) {
++    unsafe { mark_raw(event.as_ptr() as *mut c_void) };
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
++
++    #[test]
++    fn only_a_non_zero_integer_is_a_marker() {
++        assert_eq!(marker_from(Some(OsStr::new("7243"))), Some(7243));
++        assert_eq!(marker_from(Some(OsStr::new(" -5 "))), Some(-5));
++        for unset in ["", "0", "yes", "1.5"] {
++            assert_eq!(marker_from(Some(OsStr::new(unset))), None, "{unset:?}");
++        }
++        assert_eq!(marker_from(None), None);
++    }
++
++    /// Creating an event needs no permission; nothing is posted.
++    #[test]
++    fn the_marker_lands_in_the_user_data_field() {
++        let source = CGEventSource::new(CGEventSourceStateID::Private).expect("event source");
++        let event = CGEvent::new_keyboard_event(source, 0, true).expect("key event");
++        unsafe {
++            CGEventSetIntegerValueField(event.as_ptr() as *mut c_void, EVENT_SOURCE_USER_DATA, 99)
++        };
++        assert_eq!(event.get_integer_value_field(EVENT_SOURCE_USER_DATA), 99);
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/interactive.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/interactive.rs
+index 27bee6896..ca7c05520 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/interactive.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/interactive.rs
+@@ -473,6 +473,7 @@ impl NativeInputState {
+         unsafe { CGEventSetLocation(event.as_ptr().cast(), point.x, point.y) };
+ 
+         if self.is_foreground() {
++            super::event_marker::mark(&event);
+             event.post(CGEventTapLocation::HID);
+         } else {
+             super::mouse::post_mouse_event(
+@@ -512,6 +513,7 @@ impl NativeInputState {
+ 
+     fn post_keyboard(&self, event: &CGEvent) {
+         if self.is_foreground() {
++            super::event_marker::mark(event);
+             event.post(CGEventTapLocation::HID);
+         } else {
+             super::keyboard::post_keyboard_event(self.config.pid, event);
+@@ -526,6 +528,7 @@ impl NativeInputState {
+         click: bool,
+     ) {
+         if self.is_foreground() {
++            super::event_marker::mark(event);
+             event.post(CGEventTapLocation::HID);
+         } else {
+             super::mouse::post_mouse_event(
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/keyboard.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/keyboard.rs
+index 97b659df6..43796e5af 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/keyboard.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/keyboard.rs
+@@ -402,6 +402,7 @@ fn post_hid_key(event: &CGEvent) {
+     if hid_sink::record() {
+         return;
+     }
++    super::event_marker::mark(event);
+     event.post(core_graphics::event::CGEventTapLocation::HID);
+ }
+ 
+@@ -802,6 +803,7 @@ fn physical_key_for_char(ch: char) -> Option<(u16, bool)> {
+ /// Post a keyboard event to `pid` via SLEventPostToPid (with auth message for
+ /// Chromium/Electron support) or fall back to CGEvent::post_to_pid.
+ pub(super) fn post_keyboard_event(pid: i32, event: &CGEvent) {
++    super::event_marker::mark(event);
+     let event_ptr = event.as_ptr() as *mut std::ffi::c_void;
+     // attachAuthMessage = true: required for Chromium keyboard on macOS 14+.
+     if !crate::input::skylight::post_to_pid(pid as libc::pid_t, event_ptr, true) {
+@@ -833,6 +835,7 @@ fn post_key_no_auth(
+     let event = CGEvent::new_keyboard_event(source, key_code, key_down)
+         .map_err(|_| anyhow::anyhow!("CGEvent::new_keyboard_event failed"))?;
+     event.set_flags(flags);
++    super::event_marker::mark(&event);
+     let event_ptr = event.as_ptr() as *mut std::ffi::c_void;
+     // attach_auth_message = false → IOHIDPostEvent path → NSMenu fires
+     if !crate::input::skylight::post_to_pid(pid as libc::pid_t, event_ptr, false) {
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/mod.rs
+index 0fecabedd..2a2fa1057 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/mod.rs
+@@ -14,6 +14,7 @@
+ pub mod appkit_activation;
+ pub mod ax_actions;
+ pub mod electron_drag;
++pub mod event_marker;
+ pub mod hover;
+ pub mod input_source;
+ pub mod interactive;
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+index 37458586e..f39f461a8 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+@@ -70,6 +70,7 @@ fn dispatch_mouse_event(route: PostRoute, pid: i32, event: &CGEvent) {
+     if post_sink::record(route, event) {
+         return;
+     }
++    super::event_marker::mark(event);
+     let event_ptr = event.as_ptr() as *mut std::ffi::c_void;
+     match route {
+         PostRoute::SkyLight => {
+@@ -1865,6 +1866,7 @@ pub fn scroll_wheel_at_xy(
+ 
+         // Belt+suspenders post: SkyLight reaches backgrounded Chromium/Catalyst;
+         // the public path lands on AppKit/WKWebView. Mouse-class → no auth envelope.
++        unsafe { crate::input::event_marker::mark_raw(event_ptr) };
+         crate::input::skylight::post_to_pid(pid as libc::pid_t, event_ptr, false);
+         event.post_to_pid(pid as libc::pid_t);
+ 
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/pointer_shape.rs b/libs/cua-driver/rust/crates/platform-macos/src/pointer_shape.rs
+index 13a62a0f9..8731cd98e 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/pointer_shape.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/pointer_shape.rs
+@@ -271,6 +271,7 @@ impl PointerShapeBackend for MacPointerShapes {
+         ) else {
+             return false;
+         };
++        crate::input::event_marker::mark(&event);
+         event.post(CGEventTapLocation::HID);
+         unsafe { CGAssociateMouseAndMouseCursorPosition(true) };
+         true

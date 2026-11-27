@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 08:55:00 -0800
+Subject: [PATCH] Bind TextEdit menus to their exact background document
+
+Set the requested document's AXMain attribute when the existing context
+check sees a sibling. Require both named AX window IDs again before pressing
+anything and preserve system foreground and keyboard ownership.
+
+
+---
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+@@ -23,8 +23,8 @@
+ 
+ use crate::ax::bindings::{
+     ax_get_window_id, copy_action_names, copy_ax_windows, copy_ax_windows_including,
+-    copy_bool_attr, copy_children, copy_element_attr, copy_string_attr, kAXErrorSuccess,
+-    perform_action, set_bool_attr_true, AXUIElementCreateApplication, AXUIElementRef,
++    copy_bool_attr, copy_children, copy_element_attr, copy_string_attr, is_attribute_settable,
++    kAXErrorSuccess, perform_action, set_bool_attr_true, AXUIElementCreateApplication, AXUIElementRef,
+     AXUIElementSetMessagingTimeout,
+ };
+ 
+@@ -731,6 +731,44 @@
+     )
+ }
+ 
++/// The real owners, independent of an app's synthetic active state.
++fn system_focus() -> Option<(i32, i32)> {
++    use crate::input::skylight;
++    Some((skylight::front_process_pid()?, skylight::key_focus_pid()?))
++}
++
++/// TextEdit's key notification alone can leave its main document on a
++/// sibling window. Ask AppKit to select the exact main document instead.
++unsafe fn set_textedit_main_window(
++    app: AXUIElementRef,
++    pid: i32,
++    wid: u32,
++    admission: &PressAdmission,
++) -> bool {
++    if crate::windows::window_on_current_space_by_id(wid) != Some(true)
++        || crate::person_keyboard::keys_reach_remote(pid, wid)
++    {
++        return false;
++    }
++    let windows = copy_ax_windows(app);
++    let target = windows
++        .iter()
++        .copied()
++        .find(|window| ax_get_window_id(*window) == Some(wid));
++    let set = target.is_some_and(|window| {
++        set_messaging_timeout(window);
++        copy_string_attr(window, "AXSubrole").as_deref() == Some("AXStandardWindow")
++            && copy_bool_attr(window, "AXMinimized") == Some(false)
++            && is_attribute_settable(window, "AXMain")
++            && !admission.is_cancelled()
++            && set_bool_attr_true(window, "AXMain") == kAXErrorSuccess
++    });
++    for window in windows {
++        CFRelease(window as CFTypeRef);
++    }
++    set
++}
++
+ /// Resolve the whole path from the app's live menu bar without opening any
+ /// level, then perform the final item's action. Used for a background app:
+ /// opening a menu-bar menu would take key focus and draw over the user's
+@@ -748,27 +786,36 @@
+         ));
+     }
+     set_messaging_timeout(app);
++    let mut focus_before_rebind = None;
+     if let Err(error) = require_menu_context(app, pid, window_id) {
+-        // Another of the app's windows is its menu context. Make the requested one key
+-        // inside the app with the focus record alone (no raise, no activation, the person's
+-        // front process untouched: the same records background keys use), then look again.
+         let rebound = matches!(error, BackgroundPressError::UnboundWindow { .. })
+             && !admission.is_cancelled()
+             && window_id.is_some_and(|window_id| {
+-                crate::input::skylight::activate_without_raise_with(pid, window_id, false)
++                if crate::apps::bundle_id_for_pid(pid).as_deref() == Some("com.apple.TextEdit") {
++                    focus_before_rebind = system_focus()
++                        .filter(|(front, keyboard)| *front != pid && *keyboard != pid);
++                    focus_before_rebind.is_some()
++                        && set_textedit_main_window(app, pid, window_id, admission)
++                } else {
++                    crate::input::skylight::activate_without_raise_with(pid, window_id, false)
++                }
+             })
+             && {
+-                let mut waited = Duration::ZERO;
+-                let mut bound = false;
+-                while waited < CONTEXT_WAIT {
++                let start = std::time::Instant::now();
++                loop {
++                    if admission.is_cancelled()
++                        || focus_before_rebind.is_some_and(|before| system_focus() != Some(before))
++                    {
++                        break false;
++                    }
++                    if require_menu_context(app, pid, window_id).is_ok() {
++                        break true;
++                    }
++                    if start.elapsed() >= CONTEXT_WAIT {
++                        break false;
++                    }
+                     std::thread::sleep(ENABLE_POLL);
+-                    waited += ENABLE_POLL;
+-                    if require_menu_context(app, pid, window_id).is_ok() {
+-                        bound = true;
+-                        break;
+-                    }
+                 }
+-                bound
+             };
+         if !rebound {
+             CFRelease(app as CFTypeRef);
+@@ -874,6 +921,12 @@
+         let bound = require_menu_context(app, pid, window_id);
+         CFRelease(app as CFTypeRef);
+         bound?;
++        if focus_before_rebind.is_some_and(|before| system_focus() != Some(before)) {
++            return Err(BackgroundPressError::Disabled {
++                message: "The foreground app or keyboard owner changed while selecting the menu's document.".into(),
++                is_save: false,
++            });
++        }
+         let error = admission.admit(|| perform_action(target, action))?;
+         if error != kAXErrorSuccess {
+             return Err(BackgroundPressError::Other(format!(
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,0 +1,489 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 16:30:00 -0800
+Subject: [PATCH] feat(macos): select_text tool
+
+Why: a harness that edits text needs to select a word or place the caret
+next to it without typing or touching the clipboard. Today the only ways
+are arrow-key and shift-arrow sequences, which depend on the caret's
+current position and on per-app key bindings.
+
+What: `select_text {element_token, text, prefix?, suffix?, cursor?}`
+finds `text` exactly in the element's AXValue; `prefix` and `suffix` (the
+text right before and after it) pick one occurrence. It writes
+AXSelectedTextRange in UTF-16 units: `cursor: "select"` (default) selects
+the text, "before" / "after" collapse the caret next to it. A missing or
+ambiguous match is refused (`text_not_found`, `text_ambiguous` with
+`matches`) before anything changes. The range is read back and reported as
+`verified`. It is a background semantic AX write, gated like set_value,
+classified R1, and listed with the tools an origin-scoped manifest may
+not allow.
+---
+ .../cua-driver-core/src/authorization.rs      |   1 +
+ .../cua-driver-core/src/session_manifest.rs   |   1 +
+ .../crates/platform-macos/src/tools/mod.rs    |   5 +
+ .../platform-macos/src/tools/select_text.rs   | 408 ++++++++++++++++++
+ 4 files changed, 415 insertions(+)
+ create mode 100644 libs/cua-driver/rust/crates/platform-macos/src/tools/select_text.rs
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/authorization.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/authorization.rs
+index 0d0a14bc0..63b294f93 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/authorization.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/authorization.rs
+@@ -935,6 +935,7 @@ pub fn advertised_risk_for(tool: &str) -> RiskAssessment {
+         | "press_key"
+         | "hotkey"
+         | "set_value"
++        | "select_text"
+         | "run_steps"
+         | "run_script"
+         | "invoke_menu"
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/session_manifest.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/session_manifest.rs
+index a6bcdd67d..0c913531c 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/session_manifest.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/session_manifest.rs
+@@ -1055,6 +1055,7 @@ pub fn load_manifest(path: &Path) -> Result<SessionManifest, String> {
+                 "press_key",
+                 "hotkey",
+                 "set_value",
++                "select_text",
+                 "run_steps",
+                 "run_script",
+                 "mouse_button_down",
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+index e7da22b8b..a8440a8aa 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+@@ -22,6 +22,7 @@ mod menu_equivalent;
+ mod press_key;
+ mod right_click;
+ mod scroll;
++mod select_text;
+ mod set_value;
+ mod set_window_frame;
+ mod type_text;
+@@ -1486,6 +1487,10 @@ pub fn register_all(
+         set_value::SetValueTool::new(state.clone()),
+         &pid_window_candidates,
+     ));
++    registry.register(pid_window_guarded(
++        select_text::SelectTextTool::new(state.clone()),
++        &pid_window_candidates,
++    ));
+     registry.register(pid_window_guarded(
+         scroll::ScrollTool::new(state.clone()),
+         &pid_window_candidates,
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/select_text.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/select_text.rs
+new file mode 100644
+index 000000000..1e370d627
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/select_text.rs
+@@ -0,0 +1,408 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Cua AI, Inc.
++
++//! select_text tool: select a substring of a text element, or put the caret
++//! just before or after it.
++//!
++//! The element's AXValue is searched for `text`; `prefix` and `suffix` (text
++//! that must come right before and after it) pick one occurrence when the
++//! text appears more than once. The selection is written as
++//! `AXSelectedTextRange` in UTF-16 units, so nothing is typed, the app stays
++//! in the background, and the clipboard is untouched. The range is read back
++//! to report whether the app took it.
++
++use async_trait::async_trait;
++use cua_driver_core::{
++    protocol::ToolResult,
++    tool::{Tool, ToolDef},
++};
++use serde_json::{json, Value};
++use std::sync::Arc;
++
++use crate::ax::bindings::{
++    copy_string_attr, kAXErrorSuccess, kAXValueCFRangeType, AXUIElementCopyAttributeValue,
++    AXUIElementRef, AXUIElementSetAttributeValue, AXValueCreate, AXValueGetValue, AXValueRef,
++};
++use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
++use core_foundation::string::CFString;
++
++use super::ToolState;
++
++pub struct SelectTextTool {
++    state: Arc<ToolState>,
++}
++
++impl SelectTextTool {
++    pub fn new(state: Arc<ToolState>) -> Self {
++        Self { state }
++    }
++}
++
++static DEF: std::sync::OnceLock<ToolDef> = std::sync::OnceLock::new();
++
++fn def() -> &'static ToolDef {
++    DEF.get_or_init(|| ToolDef {
++        name: "select_text".into(),
++        description: "Select `text` inside the text element given by `element_token` (a text field, text area or web text), or with `cursor` put the caret just before or after it. The element's value is searched exactly (case-sensitive); when `text` occurs more than once, `prefix` and/or `suffix` (the text right before and after it) pick one, and an ambiguous or missing match is refused with `text_ambiguous` (with `matches`) or `text_not_found`. The selection is set through accessibility (AXSelectedTextRange): nothing is typed, the app stays in the background and the clipboard is untouched. `verified` says whether the app reported the new selection back; follow with type_text to replace the selection or insert at the caret.".into(),
++        input_schema: json!({
++            "type": "object",
++            "required": ["text"],
++            "properties": {
++                "session": cua_driver_core::tool_schema::session_schema(),
++                "pid": { "type": "integer", "description": "Target process ID. Optional with element_token (the token carries the pid)." },
++                "window_id": {
++                    "type": "integer",
++                    "description": "Window ID. Omit with element_token."
++                },
++                "element_token": cua_driver_core::tool_schema::element_token_schema(),
++                "text": { "type": "string", "minLength": 1, "description": "Exact text to find in the element's value." },
++                "prefix": { "type": "string", "description": "Text that must come right before `text`, to pick one occurrence." },
++                "suffix": { "type": "string", "description": "Text that must come right after `text`, to pick one occurrence." },
++                "cursor": {
++                    "type": "string",
++                    "enum": ["select", "before", "after"],
++                    "default": "select",
++                    "description": "\"select\" selects the text; \"before\" / \"after\" put the caret just before or after it, selecting nothing."
++                }
++            },
++            "additionalProperties": false
++        }),
++        read_only: false,
++        destructive: false,
++        idempotent: true,
++        open_world: true,
++    })
++}
++
++/// Where the selection goes relative to the matched text.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Cursor {
++    Select,
++    Before,
++    After,
++}
++
++impl Cursor {
++    fn parse(value: Option<&str>) -> Option<Self> {
++        match value.unwrap_or("select") {
++            "select" => Some(Self::Select),
++            "before" => Some(Self::Before),
++            "after" => Some(Self::After),
++            _ => None,
++        }
++    }
++
++    fn as_str(self) -> &'static str {
++        match self {
++            Self::Select => "select",
++            Self::Before => "before",
++            Self::After => "after",
++        }
++    }
++}
++
++/// Why no single occurrence was found.
++#[derive(Debug, PartialEq, Eq)]
++enum MatchError {
++    NotFound,
++    Ambiguous(usize),
++}
++
++/// The one occurrence of `text` in `value` with `prefix` right before it and
++/// `suffix` right after it, as a UTF-16 `(location, length)`. Overlapping
++/// occurrences count separately, so "aa" in "aaa" is ambiguous.
++fn find_range(
++    value: &str,
++    text: &str,
++    prefix: &str,
++    suffix: &str,
++) -> Result<(usize, usize), MatchError> {
++    let starts: Vec<usize> = value
++        .char_indices()
++        .map(|(start, _)| start)
++        .filter(|&start| {
++            value[start..].starts_with(text)
++                && value[..start].ends_with(prefix)
++                && value[start + text.len()..].starts_with(suffix)
++        })
++        .collect();
++    match starts.as_slice() {
++        [] => Err(MatchError::NotFound),
++        [start] => Ok((
++            value[..*start].encode_utf16().count(),
++            text.encode_utf16().count(),
++        )),
++        many => Err(MatchError::Ambiguous(many.len())),
++    }
++}
++
++/// The selection to write for a match at UTF-16 `(location, length)`.
++fn selection_for(cursor: Cursor, (location, length): (usize, usize)) -> (usize, usize) {
++    match cursor {
++        Cursor::Select => (location, length),
++        Cursor::Before => (location, 0),
++        Cursor::After => (location + length, 0),
++    }
++}
++
++#[repr(C)]
++struct CfRange {
++    location: isize,
++    length: isize,
++}
++
++const SELECTED_TEXT_RANGE: &str = "AXSelectedTextRange";
++
++/// Write `AXSelectedTextRange`; whether AX accepted the write.
++///
++/// # Safety
++/// `element` must be a live `AXUIElementRef`.
++unsafe fn set_selected_range(element: AXUIElementRef, (location, length): (usize, usize)) -> bool {
++    let range = CfRange {
++        location: location as isize,
++        length: length as isize,
++    };
++    let value = AXValueCreate(kAXValueCFRangeType, &range as *const CfRange as *const _);
++    if value.is_null() {
++        return false;
++    }
++    let attr = CFString::new(SELECTED_TEXT_RANGE);
++    let error = AXUIElementSetAttributeValue(element, attr.as_concrete_TypeRef(), value as _);
++    CFRelease(value as CFTypeRef);
++    error == kAXErrorSuccess
++}
++
++/// Read `AXSelectedTextRange` as a UTF-16 `(location, length)`.
++///
++/// # Safety
++/// `element` must be a live `AXUIElementRef`.
++unsafe fn selected_range(element: AXUIElementRef) -> Option<(usize, usize)> {
++    let attr = CFString::new(SELECTED_TEXT_RANGE);
++    let mut value: CFTypeRef = std::ptr::null();
++    let error = AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value);
++    if error != kAXErrorSuccess || value.is_null() {
++        return None;
++    }
++    let mut range = CfRange {
++        location: -1,
++        length: -1,
++    };
++    let ok = AXValueGetValue(
++        value as AXValueRef,
++        kAXValueCFRangeType,
++        &mut range as *mut CfRange as *mut std::ffi::c_void,
++    );
++    CFRelease(value);
++    if !ok {
++        return None;
++    }
++    Some((
++        usize::try_from(range.location).ok()?,
++        usize::try_from(range.length).ok()?,
++    ))
++}
++
++enum Selection {
++    NoValue,
++    NotMatched(MatchError),
++    Rejected,
++    Set {
++        range: (usize, usize),
++        verified: bool,
++    },
++}
++
++fn refusal(code: &str, message: String, extra: Value) -> ToolResult {
++    let mut structured = json!({ "code": code, "effect": "refused" });
++    if let (Some(target), Value::Object(extra)) = (structured.as_object_mut(), extra) {
++        target.extend(extra);
++    }
++    ToolResult::error(message).with_structured(structured)
++}
++
++#[async_trait]
++impl Tool for SelectTextTool {
++    fn def(&self) -> &ToolDef {
++        def()
++    }
++
++    async fn invoke(&self, args: Value) -> ToolResult {
++        use cua_driver_core::tool_args::ArgsExt;
++        let pid = match super::target_pid(&self.state, &args) {
++            Ok(v) => v,
++            Err(e) => return e,
++        };
++        let text = match args.require_str("text") {
++            Ok(v) if !v.is_empty() => v,
++            Ok(_) => return ToolResult::error("select_text: `text` must not be empty."),
++            Err(e) => return e,
++        };
++        let prefix = args.opt_str("prefix").unwrap_or_default();
++        let suffix = args.opt_str("suffix").unwrap_or_default();
++        let Some(cursor) = Cursor::parse(args.opt_str("cursor").as_deref()) else {
++            return ToolResult::error(
++                "select_text: `cursor` must be \"select\", \"before\" or \"after\".",
++            );
++        };
++
++        let (element_index, window_id, element_guard) =
++            match self.state.snapshots.resolve(pid, &args) {
++                Ok(cua_driver_core::element_token::ResolvedElement::None) => {
++                    return ToolResult::error(
++                        "select_text requires element_token to address the text element.",
++                    )
++                }
++                Ok(cua_driver_core::element_token::ResolvedElement::Element {
++                    window_id,
++                    element_index,
++                    element,
++                }) => match u32::try_from(window_id) {
++                    Ok(window_id) => (element_index, window_id, element),
++                    Err(_) => return ToolResult::error("window_id is out of range for macOS."),
++                },
++                Err(refusal) => return refusal,
++            };
++
++        // A semantic AX write in the background, like set_value: re-prove the
++        // element still belongs to the exact window before writing.
++        let _lease = match super::gate_background_window_action(
++            pid,
++            window_id,
++            Some(element_guard.as_ptr()),
++            cua_driver_core::background_input::BackgroundAction::AxSemantic,
++        )
++        .await
++        {
++            Ok(lease) => lease,
++            Err(refusal_result) => return refusal_result,
++        };
++
++        let guard = element_guard.clone();
++        let (find, prefix_owned, suffix_owned) = (text.clone(), prefix.clone(), suffix.clone());
++        let outcome = tokio::task::spawn_blocking(move || unsafe {
++            let element = guard.as_ptr() as AXUIElementRef;
++            let Some(value) = copy_string_attr(element, "AXValue") else {
++                return Selection::NoValue;
++            };
++            let found = match find_range(&value, &find, &prefix_owned, &suffix_owned) {
++                Ok(found) => found,
++                Err(error) => return Selection::NotMatched(error),
++            };
++            let range = selection_for(cursor, found);
++            if !set_selected_range(element, range) {
++                return Selection::Rejected;
++            }
++            Selection::Set {
++                range,
++                verified: selected_range(element) == Some(range),
++            }
++        })
++        .await;
++
++        let target = json!({ "pid": pid, "window_id": window_id, "element_index": element_index });
++        match outcome {
++            Err(error) => ToolResult::error(format!("select_text task failed: {error}")),
++            Ok(Selection::NoValue) => refusal(
++                "no_text_value",
++                format!("[{element_index}] has no text value to select in."),
++                target,
++            ),
++            Ok(Selection::NotMatched(MatchError::NotFound)) => refusal(
++                "text_not_found",
++                format!("{text:?} does not occur in [{element_index}]'s value with that prefix and suffix."),
++                target,
++            ),
++            Ok(Selection::NotMatched(MatchError::Ambiguous(matches))) => {
++                let mut extra = target;
++                extra["matches"] = json!(matches);
++                refusal(
++                    "text_ambiguous",
++                    format!("{text:?} occurs {matches} times in [{element_index}]; pass prefix or suffix to pick one."),
++                    extra,
++                )
++            }
++            Ok(Selection::Rejected) => refusal(
++                "selection_unsupported",
++                format!("[{element_index}] did not accept a text selection."),
++                target,
++            ),
++            Ok(Selection::Set { range, verified }) => {
++                let action = match cursor {
++                    Cursor::Select => format!("Selected {text:?}"),
++                    Cursor::Before => format!("Put the caret before {text:?}"),
++                    Cursor::After => format!("Put the caret after {text:?}"),
++                };
++                let check = if verified {
++                    ""
++                } else {
++                    "; the app did not report the selection back"
++                };
++                let mut structured = target;
++                structured["cursor"] = json!(cursor.as_str());
++                structured["selected_range"] = json!({ "location": range.0, "length": range.1 });
++                structured["verified"] = json!(verified);
++                ToolResult::text(format!("{action} in [{element_index}]{check}."))
++                    .with_structured(structured)
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_single_occurrence_is_found_in_utf16_units() {
++        assert_eq!(find_range("Hello world", "world", "", ""), Ok((6, 5)));
++        // "é" and the emoji are 1 and 2 UTF-16 units.
++        assert_eq!(find_range("café 🙂 ok", "ok", "", ""), Ok((8, 2)));
++        assert_eq!(find_range("a 🙂 b", "🙂", "", ""), Ok((2, 2)));
++    }
++
++    #[test]
++    fn prefix_and_suffix_pick_one_of_several() {
++        let value = "Dear Sam, thanks Sam. Sam";
++        assert_eq!(
++            find_range(value, "Sam", "", ""),
++            Err(MatchError::Ambiguous(3))
++        );
++        assert_eq!(find_range(value, "Sam", "thanks ", ""), Ok((17, 3)));
++        assert_eq!(find_range(value, "Sam", "", ","), Ok((5, 3)));
++        assert_eq!(find_range(value, "Sam", ". ", ""), Ok((22, 3)));
++        assert_eq!(
++            find_range(value, "Sam", "Hi ", ""),
++            Err(MatchError::NotFound)
++        );
++    }
++
++    #[test]
++    fn overlapping_occurrences_are_ambiguous() {
++        assert_eq!(
++            find_range("aaa", "aa", "", ""),
++            Err(MatchError::Ambiguous(2))
++        );
++        assert_eq!(find_range("aaa", "aa", "a", ""), Ok((1, 2)));
++        assert_eq!(find_range("", "a", "", ""), Err(MatchError::NotFound));
++    }
++
++    #[test]
++    fn the_cursor_puts_the_caret_or_selects() {
++        assert_eq!(selection_for(Cursor::Select, (6, 5)), (6, 5));
++        assert_eq!(selection_for(Cursor::Before, (6, 5)), (6, 0));
++        assert_eq!(selection_for(Cursor::After, (6, 5)), (11, 0));
++        assert_eq!(Cursor::parse(None), Some(Cursor::Select));
++        assert_eq!(Cursor::parse(Some("after")), Some(Cursor::After));
++        assert_eq!(Cursor::parse(Some("end")), None);
++    }
++
++    #[test]
++    fn the_schema_follows_the_shared_canon() {
++        let schema = &def().input_schema;
++        assert!(
++            cua_driver_core::tool_schema::shared_schema_violations("select_text", schema)
++                .is_empty()
++        );
++        assert_eq!(schema["required"], json!(["text"]));
++    }
++}

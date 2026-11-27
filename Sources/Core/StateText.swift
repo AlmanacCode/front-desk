@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+public import Wire
+
+/// The text an agent reads about a window: a full tree, what changed since its last output, or a
+/// line saying nothing did, followed by the focus or selection.
+public enum StateText {
+    /// What one output printed of a window, which the next output's diff is taken against.
+    public struct Baseline: Sendable, Equatable {
+        public let texts: [ElementID: String]
+
+        public init(_ revision: Revision) {
+            texts = Dictionary(revision.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    public static func header(_ revision: Revision) -> String {
+        "Window \"\(ElementText.clean(revision.window.title))\" in \(ElementText.clean(revision.appName))."
+    }
+
+    /// The state of an app with no window open: what to run to open one. Everything else in the
+    /// app needs a window; its menu bar and the shortcuts of its menu items work without one.
+    public static func noWindow(app: String) -> String {
+        let app = ElementText.clean(app)
+        return "App: \(app). \(app) has no open window. Open one from its menu bar with `computer menu File > New` "
+            + "(the item may be New Window, New Note or New Document) or its shortcut, usually `computer key super+n`."
+    }
+
+    /// Said before a hidden app's window: it reads as usual and its elements take their own
+    /// actions, but nothing that would show it runs.
+    public static func hidden(app: String) -> String {
+        let app = ElementText.clean(app)
+        return "\(app) is hidden. Read it and use element IDs (click, set, select, action); typing, keys, menus and "
+            + "clicks at a point would have to show it, which only the user does."
+    }
+
+    public static func full(_ revision: Revision) -> [String] {
+        revision.lines.map { String(repeating: "\t", count: $0.depth) + "\($0.id) \($0.text)" }
+    }
+
+    /// What changed since `baseline`, or nil when listing it would take as many lines as the full
+    /// tree, which is then printed instead. `~` marks a changed element, `+` an added one with its
+    /// subtree; removed elements are summarised by ID, listing only IDs the agent has seen.
+    public static func diff(_ revision: Revision, since baseline: Baseline, seen: Set<ElementID>) -> Diff? {
+        var lines: [String] = []
+        for line in revision.lines {
+            let indent = String(repeating: "\t", count: line.depth)
+            if let old = baseline.texts[line.id] {
+                if old != line.text { lines.append("~\(indent)\(line.id) \(line.text)") }
+            } else {
+                lines.append("+\(indent)\(line.id) \(line.text)")
+            }
+        }
+        let current = revision.ids
+        let removed = baseline.texts.keys.filter { !current.contains($0) && seen.contains($0) }
+        if lines.isEmpty && removed.isEmpty { return Diff(lines: [], removed: []) }
+        guard lines.count + (removed.isEmpty ? 0 : 1) < revision.lines.count else { return nil }
+        return Diff(lines: lines, removed: removed.sorted())
+    }
+
+    public struct Diff: Sendable, Equatable {
+        public let lines: [String]
+        public let removed: [ElementID]
+
+        public var isEmpty: Bool { lines.isEmpty && removed.isEmpty }
+
+        public func text(for revision: Revision) -> String {
+            let title = ElementText.clean(revision.window.title)
+            if isEmpty { return "No changes in window \"\(title)\"." }
+            var text = ["Updates in window \"\(title)\" (~ changed, + added)."]
+            if !removed.isEmpty { text.append("Removed IDs: \(ElementID.ranges(removed))") }
+            return (text + lines).joined(separator: "\n")
+        }
+    }
+
+    /// Focus identifies the receiver for keys. Selection can refer to a different part of the window.
+    public static func trailer(_ revision: Revision, focus: FocusReading) -> String? {
+        var parts: [String] = []
+        let focused =
+            revision.lines.first { revision.element($0.id)?.element.focused == true }?.id
+            ?? focus.focused.flatMap { match($0.role, $0.frame, in: revision) }
+        if let id = focused, let line = revision.lines.first(where: { $0.id == id }) {
+            parts.append("Focus: \(line.id) \(line.text)")
+        }
+
+        if let text = focus.selectedText, !text.isEmpty {
+            parts.append("Text selection:\n```\n\(AppInstructions.neutralise(text))\n```\n\n\(selectionNote)")
+        } else {
+            let selected = Set(focus.selected.compactMap { match($0.role, $0.frame, in: revision) })
+            let lines = revision.lines.filter { selected.contains($0.id) }
+            if !lines.isEmpty {
+                let items = lines.map { "\($0.id) \($0.text)" }.joined(separator: "\n")
+                parts.append("Selected elements:\n\(items)\n\n\(selectionNote)")
+            }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    static let selectionNote = "Use the request to decide whether it refers to this selection."
+
+    /// The element with this role and frame: how a focus the host read itself finds its line.
+    private static func match(_ role: String, _ frame: Rect, in revision: Revision) -> ElementID? {
+        revision.lines.first { line in
+            guard let element = revision.element(line.id)?.element else { return false }
+            return element.role == role && element.frame == frame
+        }?.id
+    }
+
+    /// `find`: every element whose line has all the words, in any order or case, with its parents
+    /// and children, in tree order, up to `limit` matches.
+    public static func find(_ words: String, in revision: Revision, limit: Int) -> (text: String, shown: Set<ElementID>)
+    {
+        let matches = matching(words, in: revision)
+        let byID = Dictionary(revision.lines.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var shown: Set<ElementID> = []
+        for match in matches.prefix(limit) {
+            shown.insert(match.id)
+            var parent = match.parent
+            while let id = parent {
+                shown.insert(id)
+                parent = byID[id]?.parent
+            }
+            for line in revision.lines where line.parent == match.id { shown.insert(line.id) }
+        }
+        let quoted = ElementText.clean(words)
+        var text = [
+            "\(header(revision)) Matches for \"\(quoted)\" with surrounding elements:"
+        ]
+        text += revision.lines.filter { shown.contains($0.id) }.map {
+            String(repeating: "\t", count: $0.depth) + "\($0.id) \($0.text)"
+        }
+        let more = matches.count > limit ? " Showing the first \(limit); add words to narrow it." : ""
+        text.append("\(count(matches.count)) of \(count(revision.lines.count)) elements match.\(more)")
+        return (text.joined(separator: "\n"), shown)
+    }
+
+    /// The lines that have every word, in any order or case, in tree order.
+    public static func matching(_ words: String, in revision: Revision) -> [Revision.Line] {
+        let terms = words.lowercased().split(separator: " ").map(String.init)
+        return revision.lines.filter { line in
+            let text = line.text.lowercased()
+            return terms.allSatisfy { text.contains($0) }
+        }
+    }
+
+    /// `1,212`, as agents read counts in prose.
+    static func count(_ value: Int) -> String {
+        let digits = Array(String(value))
+        var text = ""
+        for (index, digit) in digits.enumerated() {
+            if index > 0 && (digits.count - index) % 3 == 0 { text.append(",") }
+            text.append(digit)
+        }
+        return text
+    }
+}

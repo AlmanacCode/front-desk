@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 20:54:12 -0800
+Subject: [PATCH] fix(macos): a value is reported exactly, never trimmed or
+ replaced by its placeholder
+
+A Return at the end of a text area inserted a line break, but the trimmed
+value read back unchanged, so a delivered key looked lost. An empty field read
+as holding its placeholder text.
+---
+ .../rust/crates/platform-macos/src/ax/tree.rs | 35 +++++++++++++++----
+ .../src/tools/get_window_state.rs             | 33 ++++++++++-------
+ 2 files changed, 50 insertions(+), 18 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+index 6ba2bcd28..1e98b4602 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+@@ -155,6 +155,16 @@ where
+     }
+ }
+ 
++/// The element's AXValue exactly as the app holds it, for the structured
++/// `value`. Not trimmed: a text area's trailing line break or a field's
++/// leading space is text someone typed, and a read after Return must show the
++/// new line (trimmed, a Return at the end of a document read as no change).
++/// Never the placeholder: an empty field is empty, and its placeholder has its
++/// own key.
++fn exact_value(copied: Option<String>) -> Option<String> {
++    copied.filter(|value| !value.is_empty())
++}
++
+ /// Raw AXPlaceholderValue and AXSubrole kept beside the display label.
+ #[derive(Debug, Default, PartialEq)]
+ struct IdentityAttrs {
+@@ -901,12 +911,7 @@ unsafe fn walk_element(
+     // Structured `elements` only contains actionable nodes. Keep all new AX
+     // round-trips behind that same gate so display-only rows pay no cost.
+     let control_state = read_control_state_if_actionable(is_actionable, || ControlState {
+-        value_state: copied_value
+-            .map(|copied| copied.state_value)
+-            .filter(|v| !v.trim().is_empty())
+-            .or_else(|| value.clone())
+-            .map(|v| v.trim().to_owned())
+-            .filter(|v| !v.is_empty()),
++        value_state: exact_value(copied_value.map(|copied| copied.state_value)),
+         value_description: attrs
+             .string(NodeAttr::ValueDescription)
+             .map(|v| v.trim().to_owned())
+@@ -1118,6 +1123,24 @@ fn is_web_content_role(role: &str) -> bool {
+     normalized.contains("webarea") || normalized.contains("documentweb") || normalized == "document"
+ }
+ 
++#[cfg(test)]
++mod exact_value_tests {
++    use super::exact_value;
++
++    #[test]
++    fn a_value_keeps_its_line_breaks_and_spaces() {
++        assert_eq!(exact_value(Some("Abc\n".into())).as_deref(), Some("Abc\n"));
++        assert_eq!(exact_value(Some("\n".into())).as_deref(), Some("\n"));
++        assert_eq!(exact_value(Some("  indented".into())).as_deref(), Some("  indented"));
++    }
++
++    #[test]
++    fn an_empty_value_is_absent() {
++        assert_eq!(exact_value(Some(String::new())), None);
++        assert_eq!(exact_value(None), None);
++    }
++}
++
+ #[cfg(test)]
+ mod sibling_reservation_tests {
+     use super::{SiblingShares, MAX_RESERVED_SIBLINGS, MAX_SHARE_PER_SIBLING};
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+index b72eb09ff..263f7a2a9 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -1381,14 +1381,10 @@ fn element_entry(node: &crate::ax::tree::AXNode, snapshot_id: Option<u32>) -> se
+     // `value_state` widens the string-only AXValue read to all CF
+     // types (CFNumber sliders → "8", CFBoolean checkboxes/radios →
+     // "1"/"0") — controls whose state was previously invisible here.
+-    // Falls back to `value` so the field never regresses for
+-    // string-valued elements.
+-    if let Some(value) = node
+-        .value_state
+-        .clone()
+-        .or_else(|| node.value.clone())
+-        .filter(|v| !v.is_empty())
+-    {
++    // Only `value_state`, the exact AXValue the walk reads for every
++    // actionable row (the only rows here): `value` also carries an empty
++    // field's placeholder, which read as text the field held.
++    if let Some(value) = node.value_state.clone().filter(|v| !v.is_empty()) {
+         entry["value"] = serde_json::Value::String(value);
+     }
+     if let Some(desc) = node.value_description.clone() {
+@@ -2163,6 +2159,7 @@ mod tests {
+             vec![],
+         )];
+         nodes[0].value = Some("i love u".into());
++        nodes[0].value_state = nodes[0].value.clone();
+         let entry = &build_elements_array_with_token(&nodes, None)[0];
+         assert_eq!(entry["label"], "Compose message", "label stays the title");
+         assert_eq!(
+@@ -2423,12 +2420,24 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn elements_value_state_falls_back_to_string_value() {
+-        // String-valued elements keep their `value` even with no value_state.
+-        let mut nodes = vec![node(Some(0), "AXComboBox", None, 0, None, None, vec![])];
++    fn an_empty_field_has_no_value_and_keeps_its_placeholder() {
++        // The walk folds an empty field's placeholder into `value` for the
++        // markdown line; the structured value stays the field's own text.
++        let mut nodes = vec![node(Some(0), "AXTextField", None, 0, None, None, vec![])];
+         nodes[0].value = Some("Search".into());
++        nodes[0].placeholder = Some("Search".into());
++        let entry = &build_elements_array_with_token(&nodes, None)[0];
++        assert!(entry.get("value").is_none(), "{entry}");
++        assert_eq!(entry["placeholder"], "Search");
++    }
++
++    #[test]
++    fn a_value_keeps_its_trailing_line_break() {
++        let mut nodes = vec![node(Some(0), "AXTextArea", None, 0, None, None, vec![])];
++        nodes[0].value = Some("Abc\n".into());
++        nodes[0].value_state = Some("Abc\n".into());
+         let entry = &build_elements_array_with_token(&nodes, None)[0];
+-        assert_eq!(entry["value"], "Search");
++        assert_eq!(entry["value"], "Abc\n");
+     }
+ 
+     #[test]

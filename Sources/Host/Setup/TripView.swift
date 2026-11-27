@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import SwiftUI
+import Wire
+
+/// The trip, as setup's window shows it: the name tag and its stamps, what macOS will show next,
+/// and the one thing to do. While the user is in System Settings the guide card speaks for it.
+struct TripView: View {
+    let setup: Setup
+
+    static func spots(stamps: Set<Permission>) -> [NameTag.Spot] {
+        [
+            NameTag.Spot(id: "apps", label: "uses your apps", stamped: stamps.contains(.accessibility)),
+            NameTag.Spot(id: "see", label: "sees your apps", stamped: stamps.contains(.screenRecording)),
+        ]
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            NameTag(spots: Self.spots(stamps: setup.stamps), width: 300)
+                .scaleEffect(0.86, anchor: .top)
+                .frame(height: 150, alignment: .top)
+            VStack(spacing: 8) {
+                TripWords.title(setup.current)
+                    .font(Ink.display(26))
+                    .foregroundStyle(Ink.ink)
+                Text(TripWords.line(setup))
+                    .font(Ink.body)
+                    .foregroundStyle(Ink.muted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 470)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .id(TripWords.line(setup))
+                    .transition(.opacity)
+            }
+            .padding(.top, 6)
+            Storyboard(permission: setup.current, appName: setup.appName, now: storyboardStep)
+                .padding(.top, 20)
+            action
+                .padding(.top, 22)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 0)
+        .animation(.easeOut(duration: 0.18), value: TripWords.line(setup))
+    }
+
+    private var storyboardStep: Int? {
+        switch setup.phase {
+        case .announce, .stamped: nil
+        case .asking, .prompt, .promptGone: 0
+        case .settings, .away: 1
+        }
+    }
+
+    @ViewBuilder private var action: some View {
+        switch setup.phase {
+        case .announce(nil):
+            Button("Turn it on") { setup.turnOn() }
+                .buttonStyle(InkButtonStyle())
+                .keyboardShortcut(.defaultAction)
+        case .away:
+            Button("Open System Settings") { setup.openPane() }
+                .buttonStyle(InkButtonStyle())
+                .keyboardShortcut(.defaultAction)
+        default:
+            Color.clear.frame(height: 34)
+        }
+    }
+}
+
+/// The trip's words, shared by setup's window and the guide card so they never disagree.
+@MainActor
+enum TripWords {
+    static func title(_ permission: Permission) -> Text {
+        switch permission {
+        case .accessibility: Text.headline("Let agents ", italic: "use", " your apps")
+        case .screenRecording: Text.headline("Let agents ", italic: "see", " the apps they work in")
+        }
+    }
+
+    /// What macOS will say, in one honest line, before it says it.
+    static func macOSWords(_ permission: Permission) -> String {
+        switch permission {
+        case .accessibility: "macOS will say “control this computer”. That’s how it names this switch."
+        case .screenRecording:
+            "macOS will say “record this computer’s screen and audio”. Agents only see the apps they use, and never hear audio."
+        }
+    }
+
+    static func benefit(_ permission: Permission) -> String {
+        switch permission {
+        case .accessibility: "This lets agents click and type for you."
+        case .screenRecording: "This lets agents see the apps they work in."
+        }
+    }
+
+    /// The line under the title in setup's window.
+    static func line(_ setup: Setup) -> String {
+        switch setup.phase {
+        case .announce: macOSWords(setup.current)
+        case .asking, .prompt, .promptGone: "Click “Open System Settings”."
+        case .settings: "Turn on \(setup.appName) in the list. \(benefit(setup.current))"
+        case .away: "System Settings closed before the switch was on. It’s one click away."
+        case .stamped: stampedLine(setup)
+        }
+    }
+
+    /// The stamp's line belongs to the switch just turned on; the next switch speaks for itself
+    /// once its own title shows.
+    static func stampedLine(_ setup: Setup) -> String {
+        switch setup.current {
+        case .accessibility:
+            return "That’s on. Agents can click and type for you now."
+        case .screenRecording:
+            let line = "That’s on. Agents can see the apps they work in now."
+            return setup.relaunchNeeded ? line + " If macOS offers to quit and reopen, either button is fine." : line
+        }
+    }
+}
+
+/// The card under System Settings: the icon to look for, one line, and the tag's stamps.
+struct GuideCardView: View {
+    let setup: Setup
+    @State private var help = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            AppIcon(size: 46)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(headline)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Ink.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(detail)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if case .settings = setup.phase {
+                    HStack(spacing: 10) {
+                        if help {
+                            Text("Privacy & Security › \(SystemSettings.paneName(setup.current))")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Ink.muted)
+                        }
+                        Button(help ? "Take me there" : "Can’t find it?") {
+                            if help { setup.openPane() } else { help = true }
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 6) {
+                ForEach(TripView.spots(stamps: setup.stamps)) { spot in
+                    WordStamp(label: spot.label, stamped: spot.stamped)
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(16)
+        .frame(width: GuideCard.size.width, height: GuideCard.size.height - 12, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card)
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Ink.line))
+        .frame(width: GuideCard.size.width, height: GuideCard.size.height, alignment: .bottom)
+        .animation(.easeOut(duration: 0.18), value: headline)
+    }
+
+    private var headline: String {
+        switch setup.phase {
+        case .announce: "One more, so agents can see the apps they work in."
+        case .asking, .prompt, .promptGone: "Click “Open System Settings”."
+        case .settings, .away:
+            if case .addButton = setup.target {
+                "Click +, then choose \(setup.appName)."
+            } else {
+                setup.declined ? "No problem, macOS just needs the switch on." : "Turn on \(setup.appName)."
+            }
+        case .stamped: setup.stamps.count < Permission.allCases.count ? "That’s one." : "That’s both. Heading back."
+        }
+    }
+
+    private var detail: String {
+        switch setup.phase {
+        case .announce: TripWords.macOSWords(setup.current)
+        case .asking, .prompt, .promptGone: "macOS takes you to the right page."
+        case .settings, .away:
+            if case .addButton = setup.target {
+                "It isn’t in the list yet. \(TripWords.benefit(setup.current))"
+            } else if case .row = setup.target {
+                "It’s circled. \(TripWords.benefit(setup.current)) macOS may ask for Touch ID or your password."
+            } else if setup.stuck {
+                "Look for the row with this icon. Other apps’ switches don’t count."
+            } else {
+                "\(setup.declined ? "Turn on \(setup.appName). " : "")\(TripWords.benefit(setup.current)) macOS may ask for Touch ID or your password."
+            }
+        case .stamped: TripWords.stampedLine(setup)
+        }
+    }
+}
+
+/// A stamp on the guide card: the switch's benefit in small capitals, pale until the switch is on,
+/// then pressed in wine.
+struct WordStamp: View {
+    let label: String
+    let stamped: Bool
+
+    var body: some View {
+        Text(label.uppercased())
+            .font(.system(size: 8.5, weight: .heavy))
+            .tracking(0.9)
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(stamped ? Ink.accent : Ink.muted.opacity(0.55))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .overlay(
+                RoundedRectangle(cornerRadius: 3)
+                    .strokeBorder(
+                        stamped ? Ink.accent : Ink.muted.opacity(0.4),
+                        style: StrokeStyle(lineWidth: stamped ? 1.4 : 1, dash: stamped ? [] : [3, 2]))
+            )
+            .rotationEffect(.degrees(stamped ? -4 : 0))
+            .scaleEffect(stamped ? 1 : 0.98)
+            .animation(.spring(response: 0.32, dampingFraction: 0.5), value: stamped)
+    }
+}

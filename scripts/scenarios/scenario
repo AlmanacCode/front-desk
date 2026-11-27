@@ -1,0 +1,16 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+set -eu
+dir=$(cd "$(dirname "$0")" && pwd)
+if [[ $# != 1 ]]; then
+  echo "usage: scripts/scenarios/scenario CASE" >&2
+  exit 64
+fi
+name=$1
+[[ $name =~ ^[a-z0-9-]+$ && -f "$dir/cases/$name.sh" ]] || { echo "unknown scenario: $name" >&2; exit 64; }
+lockf=$(command -v lockf || echo "$dir/lockf")
+status=0
+"$lockf" -t 7200 /tmp/front-desk-gui.lock /bin/bash "$dir/run-locked" "$name" || status=$?
+if [[ $status == 75 ]]; then echo "FAIL $name: GUI lock timed out" >&2; fi
+exit "$status"

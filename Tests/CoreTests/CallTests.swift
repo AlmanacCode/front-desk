@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Foundation
+import Testing
+import Wire
+
+@testable import Core
+
+struct CallTests {
+    private let agent = Agent(name: "Claude Code", process: ProcessIdentity(pid: 100, startMicroseconds: 1))
+    private let session = SessionKey("claude:a")
+
+    private func call(
+        _ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions,
+        deadline: Deadline = Deadline(fromNow: .seconds(30))
+    ) -> Call {
+        let mac = MacAccess.calm()
+        return Call(
+            session: session, agent: agent,
+            request: RunRequest(session: session, shell: .claudeCode, deadline: deadline, lines: lines),
+            engine: engine, sessions: sessions, mac: mac,
+            instructions: AppInstructions(texts: ["com.apple.Notes": "Notes\n- Use paste."]),
+            files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")))
+    }
+
+    private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
+
+    @Test func appPrintsInstructionsOnceThenTheFullTree() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let first = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        #expect(first.problem == nil)
+        #expect(
+            first.output == """
+                <front_desk_guide>
+                Notes
+                - Use paste.
+                </front_desk_guide>
+                Window "Notes" in Notes.
+                0 standard window Notes, Secondary Actions: Raise
+                \t1 text entry area (settable) Value: Milk
+                \t2 button Done
+                \t3 text Value: Shopping
+                Focus: 1 text entry area (settable) Value: Milk
+                """)
+        let again = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        #expect(again.output.hasPrefix("Window \"Notes\" in Notes.\n0 standard window"))
+        let full = await call(
+            [line("state --full", .state(full: true, screenshot: false))], engine: engine, sessions: sessions
+        ).run()
+        #expect(full.output.hasPrefix("<front_desk_guide>"))
+    }
+
+    @Test func aBatchRunsEveryLineAndPrintsWhatChangedOnce() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let reply = await call(
+            [line("set 1 Eggs", .set(id: ElementID(1), text: "Eggs")), line("type , bread", .type(text: ", bread"))],
+            engine: engine, sessions: sessions
+        ).run()
+        #expect(reply.problem == nil)
+        #expect(reply.ran == ["set 1 Eggs", "type , bread"])
+        #expect(
+            reply.output == """
+                Updates in window "Notes" (~ changed, + added).
+                ~\t1 text entry area (settable) Value: Eggs, bread
+                Focus: 1 text entry area (settable) Value: Eggs, bread
+                """)
+        #expect(await engine.cursors == ["Claude Code"])
+    }
+
+    @Test func aBatchStopsAtTheFirstFailingLineAndSaysWhatRan() async throws {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.failing(at: 1, with: .refused(.elementGone))
+        let reply = await call(
+            [
+                line("set 1 Eggs", .set(id: ElementID(1), text: "Eggs")),
+                line("click 2", .click(target: .element(id: ElementID(2)), options: Click())),
+                line("type never", .type(text: "never")),
+            ], engine: engine, sessions: sessions
+        ).run()
+        let problem = try #require(reply.problem)
+        #expect(problem.type == .elementGone)
+        #expect(problem.effect == .partial)
+        #expect(problem.context["ran"] == .array([.string("set 1 Eggs")]))
+        #expect(reply.ran == ["set 1 Eggs"])
+        #expect(await engine.inputs.count == 2)
+        #expect(reply.output.contains("~\t1 text entry area (settable) Value: Eggs"))
+        #expect(
+            reply.output.hasSuffix(
+                "Line 2 (click 2) did not run [element_gone]. The lines before it ran:\n  set 1 Eggs"))
+    }
+
+    /// A sheet over the element is not the element gone: the agent is told to deal with the sheet,
+    /// and sees the state to do it from.
+    @Test func anElementBehindASheetIsCoveredNotGone() async throws {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.failing(at: 0, with: .refused(.elementCovered))
+        let reply = await call(
+            [line("click 2", .click(target: .element(id: ElementID(2)), options: Click()))], engine: engine,
+            sessions: sessions
+        ).run()
+        let problem = try #require(reply.problem)
+        #expect(problem.type == .elementCovered)
+        #expect(problem.category == .conflict)
+        #expect(problem.detail.hasPrefix("Element 2 is behind a sheet in Notes, so your command did not run."))
+        #expect(reply.output.contains("No changes in window \"Notes\"."))
+    }
+
+    @Test func idsAreCheckedBeforeAnythingRuns() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let none = await call([line("type hi", .type(text: "hi"))], engine: engine, sessions: sessions).run()
+        #expect(none.problem?.type == .appNotChosen)
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let unknown = await call(
+            [line("click 40", .click(target: .element(id: ElementID(40)), options: Click()))], engine: engine,
+            sessions: sessions
+        )
+        .run()
+        #expect(unknown.problem?.type == .elementUnknown)
+        let inert = await call(
+            [line("click 3", .click(target: .element(id: ElementID(3)), options: Click()))], engine: engine,
+            sessions: sessions
+        )
+        .run()
+        #expect(inert.problem?.type == .actionNotFound)
+        let action = await call(
+            [line("action 0 Close", .action(id: ElementID(0), name: "Close"))], engine: engine, sessions: sessions
+        )
+        .run()
+        #expect(action.problem?.detail.contains("Raise") == true)
+        #expect(await engine.inputs.isEmpty)
+    }
+
+    @Test func secondaryActionsGoByTheirRawName() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let reply = await call(
+            [line("action 0 raise", .action(id: ElementID(0), name: "raise"))], engine: engine, sessions: sessions
+        )
+        .run()
+        #expect(reply.problem == nil)
+        #expect(await engine.inputs == [.press(ElementLocator("window"), action: "AXRaise")])
+    }
+
+    @Test func aBatchPastTheShellsLimitStopsBeforeTheNextLine() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let reply = await call(
+            [line("type a", .type(text: "a")), line("type b", .type(text: "b"))], engine: engine, sessions: sessions,
+            deadline: Deadline(fromNow: .milliseconds(500))
+        ).run()
+        #expect(reply.problem?.type == .deadlineReached)
+        #expect(reply.ran == ["type a"])
+    }
+
+    /// A paste is an Accessibility insert at the caret: the person's clipboard is not part of it.
+    @Test func aPasteIsAnInsert() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let reply = await call([line("paste hi", .paste(text: "hi\n\"x\""))], engine: engine, sessions: sessions).run()
+        #expect(reply.problem == nil)
+        #expect(await engine.inputs.last == .insert("hi\n\"x\""))
+    }
+
+    /// An app that takes no insert gets one line typed as keys, in the background; text with a line
+    /// break is refused, since Return could send it.
+    @Test func aPasteTheAppRefusesIsTypedOrRefusedNeverInFront() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.refusingInserts()
+        let typed = await call([line("paste hi", .paste(text: "hi"))], engine: engine, sessions: sessions).run()
+        #expect(typed.problem == nil)
+        #expect(await engine.inputs.last == .type("hi"))
+        let lines = await call([line("paste a", .paste(text: "a\r\nb"))], engine: engine, sessions: sessions).run()
+        #expect(lines.problem?.type == .needsFront)
+        #expect(await engine.inputs.last == .type("hi"))
+    }
+
+    @Test func aStoppedAgentRunsNothing() async {
+        let engine = ScriptedEngine()
+        let stops = StopSwitch(file: nil, now: .now)
+        let sessions = Sessions(stops: stops, protection: ProtectedApps(ownBundleIDs: []))
+        _ = stops.stop(session, at: .now)
+        let reply = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        #expect(reply.problem?.type == .userStopped)
+        #expect(reply.output.isEmpty)
+    }
+
+    /// Stop ends the agent's cursor while its action is in flight; the read after it is refused.
+    /// The agent hears that the user stopped it, not that something failed.
+    @Test func aStopDuringAnActionSaysTheUserStoppedYou() async {
+        let engine = ScriptedEngine()
+        let stops = StopSwitch(file: nil, now: .now)
+        let sessions = Sessions(stops: stops, protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let session = session
+        await engine.stoppingDuringNextInput { _ = stops.stop(session, at: .now) }
+        let reply = await call([line("type ~~", .type(text: "~~"))], engine: engine, sessions: sessions).run()
+        #expect(reply.problem?.type == .userStopped)
+        #expect(reply.problem?.effect == .applied)
+        #expect(reply.problem?.exitStatus == 81)
+    }
+
+    @Test func screenshotExportsComeFromTheSessionCache() async throws {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let reply = await call(
+            [line("app Notes", .app(name: "Notes")), line("screenshot", .screenshot(file: "wanted.jpg"))],
+            engine: engine, sessions: sessions
+        ).run()
+        let capture = try #require(reply.screenshot)
+        #expect(reply.problem == nil)
+        #expect(capture.path.hasSuffix(".jpg"))
+        #expect(!capture.path.hasSuffix("/wanted.jpg"))
+        #expect(reply.exports == [capture])
+    }
+
+    @Test func screenshotsFitCodexsSize() {
+        #expect(Call.longestSide(Rect(x: 0, y: 0, width: 1_800, height: 1_200)) == 1_152)
+        #expect(Call.longestSide(Rect(x: 0, y: 0, width: 3_000, height: 2_000)) == 1_152)
+        #expect(Call.longestSide(Rect(x: 0, y: 0, width: 600, height: 400)) == 600)
+        #expect(Call.longestSide(Rect(x: 0, y: 0, width: 4_000, height: 400)) == 2_048)
+    }
+
+    /// Accessibility lists no window on another desktop; the window server does, off screen.
+    @Test func aTitledWindowOnAnotherDesktopIsStillOneToPick() {
+        let away = WindowListing(
+            window: Window(pid: 7, number: 71, title: "Plan", frame: Rect(x: 0, y: 0, width: 800, height: 600)),
+            zIndex: nil, onScreen: false)
+        let helper = WindowListing(
+            window: Window(pid: 7, number: 72, title: "", frame: Rect(x: 0, y: 0, width: 800, height: 600)),
+            zIndex: nil, onScreen: false)
+        let windows = AppFinder.AppWindows(all: [away, helper], owners: [:], accessible: [70])
+        #expect(windows.listings.map(\.window.number) == [71])
+    }
+
+    @Test func withoutScreenRecordingWindowsAreFoundByTheirAccessibilityTitles() async throws {
+        let engine = ScriptedEngine()
+        // The window server's titles are empty without Screen Recording.
+        await engine.listing(title: "")
+        var mac = MacAccess.calm()
+        mac.windows = { pid in AccessibilityWindows(titles: pid == 7 ? [70: "Shopping list"] : [:]) }
+        let finder = AppFinder(engine: engine, mac: mac)
+        let notes = engine.notes
+        let window = try await finder.window(titled: "shopping", of: notes, deadline: Deadline(fromNow: .seconds(5)))
+        #expect(window.number == 70 && window.title == "Shopping list")
+        let front = try await finder.frontWindow(of: notes, deadline: Deadline(fromNow: .seconds(5)))
+        #expect(front?.title == "Shopping list")
+    }
+}

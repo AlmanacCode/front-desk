@@ -1,0 +1,353 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 17:55:33 -0800
+Subject: [PATCH] feat(driver): serve only the host and its own proxies, as a
+ launch setting
+
+Why: an embedded daemon's socket is private to its host by file mode
+alone (0600 in the host's folder). Any process of the same user that finds
+the path can attach `mcp --socket <path>` and call tools, past whatever the
+host enforces between its agents and the driver (a stop button, apps kept
+out, its own consent). A host that needs the daemon mode (the cursor
+overlay lives there) has no way to close the socket to everyone else.
+
+What: `CUA_DRIVER_HOST_PEERS_ONLY=1` makes the Unix-socket daemon accept a
+connection only when the kernel-recorded peer pid (LOCAL_PEERPID /
+SO_PEERCRED) is its parent, the host, or a direct child of the host (the
+`mcp --embedded` proxies it spawns), and only while that host is still the
+parent. Anyone else is disconnected before the first request is read. The
+daemon refuses to start with the setting outside embedded mode, without a
+real parent, when CUA_DRIVER_EMBEDDED_HOST_PID names another process, or
+on Windows named pipes. Unset, nothing changes, so gateway proxies that
+are not the app's children keep working.
+---
+ .../rust/Skills/cua-driver/EMBEDDING.md       |   8 +
+ .../rust/crates/cua-driver/src/host_peers.rs  | 247 ++++++++++++++++++
+ .../rust/crates/cua-driver/src/main.rs        |   1 +
+ .../rust/crates/cua-driver/src/serve.rs       |  14 +
+ 4 files changed, 270 insertions(+)
+ create mode 100644 libs/cua-driver/rust/crates/cua-driver/src/host_peers.rs
+
+diff --git a/libs/cua-driver/rust/Skills/cua-driver/EMBEDDING.md b/libs/cua-driver/rust/Skills/cua-driver/EMBEDDING.md
+index f4a8dc3a1..d828cfffe 100644
+--- a/libs/cua-driver/rust/Skills/cua-driver/EMBEDDING.md
++++ b/libs/cua-driver/rust/Skills/cua-driver/EMBEDDING.md
+@@ -392,6 +392,14 @@ gateway / node daemon                           YourApp.app
+                                                      --socket <private-path>
+ ```
+ 
++When no gateway needs the socket, launch the daemon with
++`CUA_DRIVER_HOST_PEERS_ONLY=1`. It then serves only its parent (the app) and
++the app's direct children (the `mcp --embedded` proxies it spawns); any other
++process of the same user that finds the socket is disconnected before its
++first request. The daemon refuses to start with the setting outside embedded
++mode, without a real parent, or when `CUA_DRIVER_EMBEDDED_HOST_PID` names a
++different process.
++
+ `health_report(include=["bundle_identity"])` detects this wiring error by
+ resolving the daemon's direct parent through macOS. It fails when the parent
+ is not an identifiable app or when its observed bundle identifier differs
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/host_peers.rs b/libs/cua-driver/rust/crates/cua-driver/src/host_peers.rs
+new file mode 100644
+index 000000000..6f77da6c9
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/cua-driver/src/host_peers.rs
+@@ -0,0 +1,247 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Cua AI, Inc.
++
++//! Serve only the embedding host and the processes it started.
++//!
++//! An embedded daemon's socket is private to its host by file mode alone
++//! (0600 in the host's folder), so any process of the same user that finds
++//! the path can attach an MCP proxy and call tools, past whatever the host
++//! enforces between its agents and the driver (a stop button, apps kept out,
++//! its own consent). `CUA_DRIVER_HOST_PEERS_ONLY=1` closes that: the daemon
++//! then accepts a connection only from its parent (the host) or from a
++//! direct child of the host (the `mcp --embedded` proxies the host spawns).
++//! A proxy started from a shell, or by any other process, is refused before
++//! its first request is read.
++//!
++//! The peer is identified by the pid the kernel recorded when it connected
++//! (`LOCAL_PEERPID` on macOS, `SO_PEERCRED` on Linux), and its parent is read
++//! when the connection is accepted. The setting requires embedded mode, a
++//! real parent (not launchd or init), and, when the host declared
++//! `CUA_DRIVER_EMBEDDED_HOST_PID`, that this parent is that host; otherwise
++//! the daemon refuses to start rather than serve without the check. It is
++//! opt-in because embedding guides also connect proxies that a gateway
++//! spawns, which are not children of the host.
++
++#![cfg_attr(not(unix), allow(dead_code))]
++
++use std::ffi::OsStr;
++
++/// Launch setting: `1` limits the daemon's peers to the host and its direct
++/// children. Unset leaves peers unrestricted. Any other value is an error.
++pub(crate) const HOST_PEERS_ONLY_ENV: &str = "CUA_DRIVER_HOST_PEERS_ONLY";
++
++const HOST_PID_ENV: &str = "CUA_DRIVER_EMBEDDED_HOST_PID";
++
++/// The host whose family the daemon serves.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub(crate) struct HostPeers {
++    host_pid: i32,
++}
++
++/// Read the launch setting. `Ok(None)` when it is unset; an error when it is
++/// set but cannot be honoured, so the daemon does not start.
++pub(crate) fn from_launch() -> anyhow::Result<Option<HostPeers>> {
++    let requested = crate::env_vars::var_os(HOST_PEERS_ONLY_ENV);
++    let declared_host = crate::env_vars::var(HOST_PID_ENV);
++    let parent = parent_pid();
++    from_settings(
++        requested.as_deref(),
++        cua_driver_core::embedded_mode(),
++        parent,
++        declared_host.as_deref(),
++    )
++}
++
++/// [`from_launch`] over already-read values.
++fn from_settings(
++    requested: Option<&OsStr>,
++    embedded: bool,
++    parent: i32,
++    declared_host: Option<&str>,
++) -> anyhow::Result<Option<HostPeers>> {
++    let Some(requested) = requested else {
++        return Ok(None);
++    };
++    if requested != "1" {
++        anyhow::bail!("{HOST_PEERS_ONLY_ENV} must be 1 or unset");
++    }
++    if !cfg!(unix) {
++        anyhow::bail!("{HOST_PEERS_ONLY_ENV} is supported only for Unix-socket daemons");
++    }
++    if !embedded {
++        anyhow::bail!("{HOST_PEERS_ONLY_ENV} requires embedded mode (--embedded)");
++    }
++    if parent <= 1 {
++        anyhow::bail!(
++            "{HOST_PEERS_ONLY_ENV} requires the daemon to be a direct child of its host; \
++             its parent is pid {parent}"
++        );
++    }
++    if let Some(declared) = declared_host {
++        let declared: i32 = declared
++            .parse()
++            .map_err(|_| anyhow::anyhow!("{HOST_PID_ENV} is not a pid: {declared:?}"))?;
++        if declared != parent {
++            anyhow::bail!(
++                "{HOST_PEERS_ONLY_ENV}: the daemon's parent is pid {parent}, but the host \
++                 declared pid {declared}"
++            );
++        }
++    }
++    Ok(Some(HostPeers { host_pid: parent }))
++}
++
++impl HostPeers {
++    /// Whether to serve a connection whose peer pid the kernel reported as
++    /// `peer_pid`. The error says why not, for the log.
++    pub(crate) fn admit(&self, peer_pid: Option<i32>) -> Result<(), String> {
++        let peer = peer_pid.ok_or_else(|| "the peer's pid is unavailable".to_owned())?;
++        let current_parent = parent_pid();
++        admit(
++            self.host_pid,
++            current_parent,
++            peer,
++            parent_pid_of(peer).map_err(|error| format!("peer pid {peer}: {error}"))?,
++        )
++    }
++}
++
++/// The decision: the daemon still belongs to `host` (it was not re-parented
++/// after the host exited), and `peer` is the host or a direct child of it.
++fn admit(host: i32, current_parent: i32, peer: i32, peer_parent: i32) -> Result<(), String> {
++    if current_parent != host {
++        return Err(format!(
++            "the host (pid {host}) is gone; this daemon's parent is now pid {current_parent}"
++        ));
++    }
++    if peer == host || peer_parent == host {
++        return Ok(());
++    }
++    Err(format!(
++        "peer pid {peer} (parent {peer_parent}) is neither the host (pid {host}) nor a \
++         process it started"
++    ))
++}
++
++/// This process's parent pid (0 where there is no such notion).
++fn parent_pid() -> i32 {
++    #[cfg(unix)]
++    {
++        unsafe { libc::getppid() }
++    }
++    #[cfg(not(unix))]
++    {
++        0
++    }
++}
++
++/// The parent pid of `pid`, read from the kernel.
++#[cfg(target_os = "macos")]
++fn parent_pid_of(pid: i32) -> Result<i32, String> {
++    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
++    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
++    let read = unsafe {
++        libc::proc_pidinfo(
++            pid,
++            libc::PROC_PIDTBSDINFO,
++            0,
++            (&mut info as *mut libc::proc_bsdinfo).cast(),
++            size,
++        )
++    };
++    if read != size {
++        return Err("its process information is unavailable (it exited?)".to_owned());
++    }
++    i32::try_from(info.pbi_ppid).map_err(|_| "its parent pid is out of range".to_owned())
++}
++
++/// The parent pid of `pid`, read from the kernel.
++#[cfg(target_os = "linux")]
++fn parent_pid_of(pid: i32) -> Result<i32, String> {
++    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))
++        .map_err(|error| format!("its process information is unavailable: {error}"))?;
++    // `pid (comm) state ppid ...`; comm may contain spaces and parentheses.
++    stat.rsplit_once(')')
++        .and_then(|(_, rest)| rest.split_whitespace().nth(1))
++        .and_then(|ppid| ppid.parse().ok())
++        .ok_or_else(|| "its process information is malformed".to_owned())
++}
++
++#[cfg(not(any(target_os = "macos", target_os = "linux")))]
++fn parent_pid_of(_pid: i32) -> Result<i32, String> {
++    Err("parent lookup is unsupported on this platform".to_owned())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn unset_leaves_peers_unrestricted() {
++        assert_eq!(from_settings(None, true, 500, None).unwrap(), None);
++        assert_eq!(from_settings(None, false, 1, None).unwrap(), None);
++    }
++
++    #[test]
++    #[cfg(unix)]
++    fn set_binds_to_the_parent_host() {
++        let peers = from_settings(Some(OsStr::new("1")), true, 500, Some("500")).unwrap();
++        assert_eq!(peers, Some(HostPeers { host_pid: 500 }));
++        let peers = from_settings(Some(OsStr::new("1")), true, 500, None).unwrap();
++        assert_eq!(peers, Some(HostPeers { host_pid: 500 }));
++    }
++
++    #[test]
++    fn a_setting_that_cannot_be_honoured_stops_the_daemon() {
++        let one = Some(OsStr::new("1"));
++        assert!(from_settings(Some(OsStr::new("yes")), true, 500, None).is_err());
++        assert!(from_settings(one, false, 500, None).is_err(), "standalone daemon");
++        assert!(from_settings(one, true, 1, None).is_err(), "parent is launchd");
++        assert!(from_settings(one, true, 500, Some("501")).is_err(), "not the host");
++        assert!(from_settings(one, true, 500, Some("x")).is_err());
++    }
++
++    #[test]
++    fn the_host_and_its_children_are_served_and_nobody_else() {
++        assert!(admit(500, 500, 500, 1).is_ok(), "the host");
++        assert!(admit(500, 500, 610, 500).is_ok(), "a proxy the host spawned");
++        assert!(admit(500, 500, 720, 610).is_err(), "a grandchild");
++        assert!(admit(500, 500, 830, 99).is_err(), "a proxy started from a shell");
++        assert!(admit(500, 1, 610, 500).is_err(), "the host exited");
++    }
++
++    /// Real processes: a child of this test process passes as a child of the
++    /// host; a process that child starts does not.
++    #[test]
++    #[cfg(unix)]
++    fn parent_lookup_reads_real_processes() {
++        let me = std::process::id() as i32;
++        assert_eq!(parent_pid_of(me), Ok(unsafe { libc::getppid() }));
++
++        let mut shell = std::process::Command::new("/bin/sh")
++            .args(["-c", "sleep 30 & echo $!; wait"])
++            .stdout(std::process::Stdio::piped())
++            .spawn()
++            .unwrap();
++        let shell_pid = shell.id() as i32;
++        let mut line = String::new();
++        std::io::BufRead::read_line(
++            &mut std::io::BufReader::new(shell.stdout.take().unwrap()),
++            &mut line,
++        )
++        .unwrap();
++        let grandchild: i32 = line.trim().parse().unwrap();
++
++        let child_parent = parent_pid_of(shell_pid);
++        let grandchild_parent = parent_pid_of(grandchild);
++        unsafe { libc::kill(grandchild, libc::SIGKILL) };
++        let _ = shell.kill();
++        let _ = shell.wait();
++
++        assert_eq!(child_parent, Ok(me));
++        assert_eq!(grandchild_parent, Ok(shell_pid));
++        assert!(admit(me, me, shell_pid, child_parent.unwrap()).is_ok());
++        assert!(admit(me, me, grandchild, grandchild_parent.unwrap()).is_err());
++        assert!(parent_pid_of(i32::MAX).is_err(), "no such process");
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/main.rs b/libs/cua-driver/rust/crates/cua-driver/src/main.rs
+index eb56b2e08..1b2913d21 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/src/main.rs
++++ b/libs/cua-driver/rust/crates/cua-driver/src/main.rs
+@@ -33,6 +33,7 @@ mod duplicate_copies;
+ mod env_vars;
+ mod extension_manager;
+ mod history_runtime;
++mod host_peers;
+ mod mcp_envelope;
+ mod mcp_http;
+ mod perception_cli;
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs b/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
+index ddc6d3a69..a5c17e7c5 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
++++ b/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
+@@ -1125,6 +1125,7 @@ async fn serve_claimed_socket(
+     use tokio::net::UnixListener;
+ 
+     cua_driver_core::authorization::validate_startup_authorization()?;
++    let host_peers = crate::host_peers::from_launch()?;
+ 
+     #[cfg(target_os = "linux")]
+     platform_linux::recover_orphaned_mpx_devices();
+@@ -1210,6 +1211,17 @@ async fn serve_claimed_socket(
+                     tracing::warn!("service connection rejected before request parsing: {error}");
+                     continue;
+                 }
++                if let Some(host_peers) = &host_peers {
++                    let peer_pid = stream.peer_cred().ok().and_then(|credentials| credentials.pid());
++                    if let Err(error) = host_peers.admit(peer_pid) {
++                        tracing::warn!(
++                            "service connection rejected before request parsing \
++                             ({}=1): {error}",
++                            crate::host_peers::HOST_PEERS_ONLY_ENV
++                        );
++                        continue;
++                    }
++                }
+                 let trusted_host_connection =
+                     authenticate_embedded_host_connection(&stream).is_ok();
+                 let history_cli_executable_path = history_cli_executable_path(&stream).ok();
+@@ -1882,6 +1894,8 @@ async fn serve_claimed_socket(
+     use tokio::net::windows::named_pipe::ServerOptions;
+ 
+     cua_driver_core::authorization::validate_startup_authorization()?;
++    // Unsupported for named pipes: refuse to start rather than serve unchecked.
++    crate::host_peers::from_launch()?;
+ 
+     // Build the current-user descriptor once and reuse it for every pipe
+     // instance. Both service and embedded mode fail closed if the ACL cannot

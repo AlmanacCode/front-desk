@@ -1,0 +1,45 @@
+# Every permitted escape hatch in Sources/, counted per file. scripts/check fails when the code has
+# more or fewer than listed, so each new one is a diff line with its reason. Format:
+# <file> | <token> | <count> | <reason>
+Sources/Wire/JSONValue.swift | try? | 4 | decoding tries each JSON kind in turn; a kind that does not match is the expected path, not a failure
+Sources/Host/App/HostApp.swift | Task { | 11 | AppKit and Carbon callbacks are synchronous: "Copy a report" (menu and Settings), the reply to a quit, the keyboard keeper's report (to the menu on the main actor, and pausing the sessions that held a taken keyboard), one task per accepted client, releasing a stopped agent's apps after Stop (menu) and Stop all (⌃⌘⎋ or menu), handing the sessions a change to the kept-out apps from Settings, the self-move after "Settling in…" has shown; and the two tasks that live as long as the host: the menu's reader of session events and the sweep
+Sources/Host/App/HostApp.swift | Task.sleep | 1 | the one-shot settling-in screen before moving the app
+Sources/Host/Activity/UserActivityTap.swift | @unchecked Sendable | 1 | the tap's CFMachPort, which CF does not mark Sendable; it is enabled from the tap's thread and invalidated from the main thread, both safe on a mach port
+Sources/Host/Activity/UserActivityTap.swift | OSAllocatedUnfairLock | 1 | the event-tap callback is a C function on the tap's own thread and must not wait on an actor
+Sources/Core/StopSwitch.swift | OSAllocatedUnfairLock | 1 | the ⌃⌘⎋ hotkey arrives on the main run loop and a Stop must take effect at once, never queued behind the sessions actor
+Sources/Engine/EngineProcess.swift | OSAllocatedUnfairLock | 1 | the child's exit flag, set by its reaper thread and read before every signal, so a signal never reaches a reused pid
+Sources/Host/App/HostApp.swift | CuaDriver | 1 | the composition root: the one place outside Engine that picks the engine
+Sources/Engine/CuaDriverEngine.swift | Task { | 3 | the deadline timer per call, the one shared start of a generation, and the reader of a generation's output
+Sources/Engine/CuaDriverEngine.swift | Task.sleep | 3 | waiting out a call's deadline, the restart delay after a failure, and the poll while a starting daemon opens its socket
+Sources/computer/HostClient.swift | Task.sleep | 1 | the wait between connection attempts while Front Desk starts
+Sources/Host/Reading/SettleWatch.swift | @unchecked Sendable | 1 | AXObserver and AXUIElement, which CF does not mark Sendable; both are used from the accessibility queue and the main run loop, which CF allows
+Sources/Host/Reading/SettleWatch.swift | OSAllocatedUnfairLock | 1 | the observer callback is a C function on the main run loop and must not wait on an actor; it records the time of the app's last change
+Sources/Core/CallClock.swift | Task.sleep | 1 | the real clock's wait, between looks at whether the user has paused; tests give the call a clock they move by hand
+Sources/Host/Script/Runner.swift | Task { | 1 | the reader of a runner's output, which lives as long as the runner process
+Sources/Host/Script/ScriptRunners.swift | Task { | 1 | the watch beside a running piece of code (group.addTask): it ends the runner on a deadline, a Stop or the memory limit
+Sources/Host/Script/ScriptRunners.swift | Task.sleep | 1 | the watch's pause between looks at running code
+Sources/Host/AgentConnections/AgentConnections.swift | try? | 2 | a skill file that is missing or unreadable is simply rewritten; a path that is not a symbolic link is the expected answer, not a failure
+Sources/Host/AgentConnections/CodexSandbox.swift | try? | 1 | a config.toml that does not exist yet has no permissions to keep; a new one is private (0600)
+Sources/Host/Setup/Miniatures.swift | Task.sleep | 1 | the drawn System Settings switch turning on and off on a loop, while the view shows
+Sources/Host/Setup/PracticeRun.swift | Task { | 5 | the practice agent's output and its exit arrive on Process callbacks; the limit on its first word; the stamp's hold before the last screen; the coach after a pause with no Stop
+Sources/Host/Setup/PracticeRun.swift | Task.sleep | 3 | the waits of the three timed tasks
+Sources/Host/Setup/ReadyView.swift | Task.sleep | 5 | the tags printed one by one, their settling before the stamps, the stamps one by one, the wait for the tags before the first look at the menu bar, and that look every couple of seconds
+Sources/Host/Setup/Ring.swift | assumeIsolated | 1 | the ring's fade-out completion handler, which AppKit calls on the main thread
+Sources/Host/Setup/Setup.swift | Task { | 2 | setup's quarter-second loop while its window shows, and connecting the agents off the main thread at launch
+Sources/Host/Setup/Setup.swift | Task.sleep | 1 | that loop's pause
+Sources/Host/Setup/Setup.swift | assumeIsolated | 1 | the observer of app activation, registered on the main queue
+Sources/Host/Setup/SetupView.swift | Task.sleep | 1 | the "You're set" screen staying long enough to read before it closes itself
+Sources/Practice/PracticeAgent.swift | Task.sleep | 1 | the practice agent's pauses: while setup's window slides over the postcard, and before running a command again
+Sources/Practice/main.swift | Task { | 1 | starting the practice agent once the app's run loop runs
+Sources/Host/LiveView/LiveView.swift | Task { | 2 | the live view's two asks of an app, both off the main thread: whether a window that left the screen is in the Dock, and, on the user's click, putting a window in front
+Sources/Host/LiveView/TileView.swift | assumeIsolated | 1 | Core Animation runs a transaction's completion block on the main thread; it removes the tile's panel once its exit animation ends
+Sources/Host/LiveView/WindowStream.swift | Task { | 1 | a cancellable frame loop for a visible working tile
+Sources/Host/Setup/SetupCard.swift | assumeIsolated | 1 | NSAnimationContext's completion handler runs on the main thread but is not marked so; it orders the faded card out
+Sources/Host/Setup/SetupGate.swift | Task.sleep | 1 | a call before setup looks at the switches again every quarter second, up to its shell's cap
+Sources/Host/Control/KeyboardKeeper.swift | OSAllocatedUnfairLock | 1 | the activity tap reports the person's key presses and clicks from its own thread, which may not wait on an actor
+Sources/Host/Control/KeyboardKeeper.swift | Task { | 3 | work started from the keeper's queue, which is synchronous: giving the keyboard back after a key press into a taken app, after Stop, and after Stop for one agent
+Sources/Host/Control/KeyboardKeeper.swift | Task.sleep | 1 | the short wait between asking for the keyboard back and reading where it went (`Timing.keyboardSettle`)
+Sources/Host/App/HostApp.swift | assumeIsolated | 2 | the menu shortcut and Accessibility switch notifications are delivered on the main queue
+Sources/Host/Setup/MenuBarPointer.swift | Task { | 1 | the ring around the menu bar item fades after a few seconds
+Sources/Host/Setup/MenuBarPointer.swift | Task.sleep | 1 | how long the ring stays around the menu bar item
+Sources/Host/Setup/MenuBarPointer.swift | assumeIsolated | 2 | NSAnimationContext completion handlers run on the main thread but are not marked so: the tag's landing and its fade

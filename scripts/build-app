@@ -1,0 +1,207 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# Assembles, signs and optionally installs the app. SwiftPM has no app-bundle product, so this
+# script lays out the bundle itself.
+#
+#   scripts/build-app                  Front Desk Dev.app, this Mac's architecture, Developer ID
+#   scripts/build-app --release        Front Desk.app, universal, secure timestamp
+#   scripts/build-app --universal      arm64 + x86_64 for a development build too
+#   scripts/build-app --adhoc          sign ad hoc (CI, or no certificate); macOS will not keep
+#                                      permissions across builds signed this way
+#   scripts/build-app --team ID        sign with your own "Developer ID Application" certificate
+#   scripts/build-app --install        replace the copy in /Applications (quits it first)
+#   scripts/build-app --bundle-id ID --name NAME
+#                                      a development build under another identity, so setup can be
+#                                      walked from the start without touching the usual build's
+#                                      permissions
+#   scripts/build-app --feed-url URL   check this appcast for updates (release builds use the
+#                                      project's; development builds check none unless given one)
+#   scripts/build-app --check-sandbox  start the code-mode runner once to prove its sandbox holds
+#                                      (always for --release and --adhoc)
+#   scripts/build-app --build N        the bundle version (default: the commit count); an update
+#                                      test needs two builds with different numbers
+#
+# The engine must be fetched first: scripts/fetch-engine.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+variant=dev
+universal=false
+adhoc=false
+install=false
+team=B96M4A6SF3
+custom_id=
+custom_name=
+feed_url=
+custom_build=
+check_sandbox=false
+while (($#)); do
+  case "$1" in
+    --release) variant=release; universal=true ;;
+    --universal) universal=true ;;
+    --adhoc) adhoc=true ;;
+    --install) install=true ;;
+    --team) team="$2"; shift ;;
+    --bundle-id) custom_id="$2"; shift ;;
+    --name) custom_name="$2"; shift ;;
+    --feed-url) feed_url="$2"; shift ;;
+    --build) custom_build="$2"; shift ;;
+    --check-sandbox) check_sandbox=true ;;
+    *) echo "build-app: unknown option $1" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+if [[ $variant == release ]]; then
+  bundle_id=com.usealmanac.computeruse
+  name="Front Desk"
+  # GitHub serves the newest release's assets under this path.
+  feed_url=${feed_url:-https://github.com/AlmanacCode/front-desk/releases/latest/download/appcast.xml}
+else
+  bundle_id=com.usealmanac.computeruse.dev
+  name="Front Desk Dev"
+fi
+bundle_id=${custom_id:-$bundle_id}
+name=${custom_name:-$name}
+version=$(sed -n 's/.*static let current = "\(.*\)".*/\1/p' Sources/Wire/ProductVersion.swift)
+build=${custom_build:-$(git rev-list --count HEAD 2>/dev/null || echo 0)}
+
+engine=.build/engine/computer-use-engine
+if [[ ! -x $engine || ! -f .build/engine/engine.json ]]; then
+  echo "build-app: no engine in .build/engine; run scripts/fetch-engine first" >&2
+  exit 69
+fi
+verify_engine=false
+if [[ $variant == release ]] || $install || grep -Eq '"source": "(ci|release)"' .build/engine/engine.json; then
+  verify_engine=true
+  scripts/fetch-engine --verify "$engine"
+fi
+
+# Build. Under the Command Line Tools a multi-arch `swift build` needs xcbuild, so each architecture
+# builds on its own and lipo joins them.
+if $universal; then arches=(arm64 x86_64); else arches=("$(uname -m)"); fi
+for arch in "${arches[@]}"; do
+  swift build -c release --triple "$arch-apple-macosx14.0" -Xswiftc -warnings-as-errors
+done
+binary() {
+  local inputs=()
+  for arch in "${arches[@]}"; do inputs+=(".build/$arch-apple-macosx/release/$1"); done
+  lipo -create "${inputs[@]}" -output "$2"
+  # Swift's link-time debug map contains the build machine's source and object paths.
+  if [[ $variant == release ]]; then xcrun strip -S "$2"; fi
+}
+
+# Lay out the bundle. The engine sits in Contents/MacOS: its macOS 15+ capture-consent check finds
+# the app it belongs to only from there.
+app=".build/app/$name.app"
+rm -rf "$app"
+contents="$app/Contents"
+mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources"
+render() {
+  sed -e "s/\${NAME}/$name/g" -e "s/\${BUNDLE_ID}/$bundle_id/g" -e "s|\${FEED_URL}|$feed_url|g" \
+    -e "s/\${VERSION}/$version/g" -e "s/\${BUILD}/$build/g" "$1" > "$2"
+}
+render resources/Host-Info.plist "$contents/Info.plist"
+# Updates: the appcast, the key that signs them, and automatic checks with no system profile.
+if [[ -n $feed_url ]]; then
+  updates_plist=$(mktemp)
+  render resources/Updates-Info.plist "$updates_plist"
+  /usr/libexec/PlistBuddy -c "Merge $updates_plist" "$contents/Info.plist" >/dev/null
+  rm "$updates_plist"
+fi
+# Sparkle, which the host links. Its XPC services exist for sandboxed apps; the host is not
+# sandboxed, so they are left out and Sparkle installs through its Autoupdate tool.
+mkdir -p "$contents/Frameworks"
+ditto ".build/${arches[0]}-apple-macosx/release/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
+rm -rf "$contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$contents/Frameworks/Sparkle.framework/XPCServices"
+# Per-app instructions for agents, one Markdown file per bundle ID.
+cp -R resources/instructions "$contents/Resources/instructions"
+# Brand marks (Simple Icons, CC0) for agents whose app is not installed; see THIRD_PARTY_NOTICES.
+cp -R resources/agent-marks "$contents/Resources/agent-marks"
+binary Host "$contents/MacOS/Front Desk"
+cp "$engine" "$contents/MacOS/computer-use-engine"
+binary computer "$contents/Helpers/computer"
+# Code mode's runner: one per session that runs `computer js`, App Sandboxed. acorn and its
+# Info.plist are linked into the binary itself (Package.swift), because the sandbox lets it read
+# no file.
+binary Script "$contents/Helpers/computer-use-script"
+practice="$contents/Helpers/Practice.app/Contents"
+mkdir -p "$practice/MacOS"
+render resources/Practice-Info.plist "$practice/Info.plist"
+binary Practice "$practice/MacOS/Practice"
+cp THIRD_PARTY_NOTICES.md "$contents/Resources/ThirdPartyNotices.txt"
+cp vendor/cua-driver/DEPENDENCY-NOTICES.md "$contents/Resources/DriverDependencyNotices.txt"
+# The skill setup gives each agent it finds.
+mkdir -p "$contents/Resources/skill"
+cp resources/skill/SKILL.md "$contents/Resources/skill/SKILL.md"
+
+# The icon, drawn by scripts/draw-icon.swift and kept until the drawing changes. Development builds
+# carry a "DEV" plate so they are never mistaken for the release.
+if [[ $variant == release ]]; then icon_flags=(); else icon_flags=(--dev); fi
+icon_cache=".build/icon/$variant-$(shasum scripts/draw-icon.swift | cut -c1-12)"
+if [[ ! -f $icon_cache/AppIcon.icns ]]; then
+  rm -rf ".build/icon/$variant-"*
+  mkdir -p "$icon_cache"
+  swift scripts/draw-icon.swift "$icon_cache/AppIcon.iconset" ${icon_flags[@]+"${icon_flags[@]}"}
+  iconutil -c icns -o "$icon_cache/AppIcon.icns" "$icon_cache/AppIcon.iconset"
+fi
+cp "$icon_cache/AppIcon.icns" "$contents/Resources/AppIcon.icns"
+mkdir -p "$practice/Resources"
+cp "$icon_cache/AppIcon.icns" "$practice/Resources/AppIcon.icns"
+cp .build/engine/engine.json "$contents/Resources/engine.json"
+plutil -lint "$contents/Info.plist" "$practice/Info.plist" >/dev/null
+
+# Sign inside out: every nested piece before what contains it. Never --deep, which signs nested
+# code with the outer identifier and entitlements.
+if $adhoc; then
+  identity=-
+  timestamp=--timestamp=none
+else
+  identity=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .*($team)\)\"/\1/p" | head -1)
+  if [[ -z $identity ]]; then
+    echo "build-app: no 'Developer ID Application' certificate for team $team; use --team or --adhoc" >&2
+    exit 77
+  fi
+  # Notarization needs a secure timestamp; development builds skip the round trip to Apple.
+  if [[ $variant == release ]]; then timestamp=--timestamp; else timestamp=--timestamp=none; fi
+fi
+sign() { codesign --force --options runtime "$timestamp" --sign "$identity" "$@"; }
+# Verify the staged bytes immediately before signing, as well as the source before compiling.
+if $verify_engine; then scripts/fetch-engine --verify "$contents/MacOS/computer-use-engine"; fi
+sign --identifier "$bundle_id.engine" --entitlements resources/engine.entitlements "$contents/MacOS/computer-use-engine"
+sign --identifier "$bundle_id.computer" "$contents/Helpers/computer"
+sign --identifier "$bundle_id.script" --entitlements resources/script.entitlements "$contents/Helpers/computer-use-script"
+sign "$contents/Helpers/Practice.app"
+sparkle="$contents/Frameworks/Sparkle.framework"
+sign "$sparkle/Versions/B/Autoupdate"
+sign "$sparkle/Versions/B/Updater.app"
+sign "$sparkle"
+sign --entitlements resources/host.entitlements "$app"
+codesign --verify --deep --strict --verbose=2 "$app"
+# The runner's walls must hold as signed: every escape it tries must be refused. Releases and ad hoc
+# builds (CI) always check. A local development build checks only with --check-sandbox: each build
+# has a new code hash, and starting it makes macOS ask whether this "differs from previously opened
+# versions" may use its sandbox container (unnotarized builds only), in front of whatever the
+# developer is typing.
+if [[ $variant == release ]] || $adhoc || $check_sandbox; then
+  if ! "$contents/Helpers/computer-use-script" --check-sandbox; then
+    echo "build-app: code mode's runner is not sandboxed as signed" >&2
+    exit 70
+  fi
+else
+  echo "build-app: skipped the runner's sandbox check (add --check-sandbox to run it)"
+fi
+echo "Built $app ($version, build $build, ${arches[*]}, signed by ${identity/#-/ad hoc})"
+
+if $install; then
+  destination="/Applications/$name.app"
+  pkill -f "^$destination/Contents/MacOS/Front Desk( |$)" || true
+  rm -rf "$destination"
+  ditto "$app" "$destination"
+  # Register now, so `open -b` and the CLI find the new copy before Finder has seen it.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+    -f "$destination"
+  echo "Installed $destination"
+fi

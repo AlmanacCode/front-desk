@@ -1,0 +1,381 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 21:11:54 -0800
+Subject: [PATCH] feat(driver): `host-only` build feature: start only as the
+ embedding app's child
+
+Why: macOS attributes a driver in an app's Contents/MacOS that runs as its
+own responsible process to that app, so an embedded copy holds the app's
+Accessibility and Screen Recording grants whoever starts it. `cua-driver
+serve` from any shell (it disclaims responsibility itself) or a launchd job
+could then read and operate every app past what the host enforces between
+its agents and the driver. CUA_DRIVER_HOST_PEERS_ONLY cannot close this:
+whoever starts the driver chooses its environment.
+
+What: built with `--features host-only`, the driver refuses to start (exit
+78, before anything spawns, connects or reads) unless its executable is in
+<App>.app/Contents/MacOS, its nearest ancestor that is not the driver
+itself satisfies that app's designated requirement (checked against the
+running code), and it shares that ancestor's responsible process (it was
+not started with responsibility disclaimed). `--version` and `--help` on
+their own still print. Off by default; nothing changes for other builds.
+---
+ .../rust/crates/cua-driver/Cargo.toml         |   5 +
+ .../rust/crates/cua-driver/src/host_only.rs   | 307 ++++++++++++++++++
+ .../rust/crates/cua-driver/src/main.rs        |   6 +
+ 3 files changed, 318 insertions(+)
+ create mode 100644 libs/cua-driver/rust/crates/cua-driver/src/host_only.rs
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver/Cargo.toml b/libs/cua-driver/rust/crates/cua-driver/Cargo.toml
+index 9f328959f..6901e1799 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/Cargo.toml
++++ b/libs/cua-driver/rust/crates/cua-driver/Cargo.toml
+@@ -92,6 +92,11 @@ default = ["telemetry"]
+ # contains no analytics endpoint and reports telemetry as `compiled_out`;
+ # no setting or variable can turn it on.
+ telemetry = []
++# For a copy embedded in an app: start only as that app's own child (see
++# src/host_only.rs). Any other start exits with status 78 before doing
++# anything, because macOS would charge the copy's use of Accessibility and
++# Screen Recording to the app whoever started it.
++host-only = []
+ # Local review builds may replace the production extension trust root with an
+ # explicitly supplied Ed25519 public key. The build script rejects release
+ # profiles and missing/invalid overrides; ordinary artifacts never enable it.
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/host_only.rs b/libs/cua-driver/rust/crates/cua-driver/src/host_only.rs
+new file mode 100644
+index 000000000..8aaad1e74
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/cua-driver/src/host_only.rs
+@@ -0,0 +1,307 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Cua AI, Inc.
++
++//! Run only as the child of the app this executable is sealed inside.
++//!
++//! macOS charges a process's use of Accessibility and Screen Recording to
++//! its responsible process. A driver embedded in an app's `Contents/MacOS`
++//! that runs as its own responsible process (started by launchd, or by
++//! `serve`'s own disclaimed relaunch) is attributed to that app, so it holds
++//! the app's grants no matter who started it. Any process of the same user
++//! could then run the embedded copy directly and act past everything the
++//! host enforces between its agents and the driver: a stop button, apps
++//! kept out, a record of what was done. `CUA_DRIVER_HOST_PEERS_ONLY` cannot
++//! help there, because whoever starts the driver chooses its environment.
++//!
++//! A build with the `host-only` feature refuses to start unless
++//!
++//! 1. its executable sits in `<App>.app/Contents/MacOS`;
++//! 2. its nearest ancestor that is not this same executable (the driver
++//!    starts copies of itself) satisfies the designated requirement of that
++//!    app, checked against the running process's code; and
++//! 3. it has the same responsible process as that ancestor, so it was not
++//!    started with its responsibility disclaimed.
++//!
++//! Only `--version`, `-V`, `--help` and `-h` on their own skip the check:
++//! they print and exit.
++
++#![cfg_attr(not(feature = "host-only"), allow(dead_code))]
++
++use std::ffi::{OsString, c_void};
++use std::path::{Path, PathBuf};
++
++/// Exit status of a refused start: `EX_CONFIG`.
++const REFUSED: i32 = 78;
++
++/// Exits with a message unless this process is its app's own child. Called
++/// first thing in `main`, before anything can spawn, connect or read.
++pub(crate) fn enforce_or_exit() {
++    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
++    if prints_only(&arguments) {
++        return;
++    }
++    if let Err(reason) = check() {
++        eprintln!(
++            "cua-driver: this copy runs only when the app it is part of starts it ({reason})."
++        );
++        std::process::exit(REFUSED);
++    }
++}
++
++/// Whether the arguments only print the version or the help.
++fn prints_only(arguments: &[OsString]) -> bool {
++    matches!(arguments, [only] if ["--version", "-V", "--help", "-h"].iter().any(|flag| only == flag))
++}
++
++/// The app bundle `executable` is the code of: `<App>.app/Contents/MacOS/<name>`.
++fn containing_app(executable: &Path) -> Option<PathBuf> {
++    let macos = executable.parent()?;
++    let contents = macos.parent()?;
++    let app = contents.parent()?;
++    let is_app = macos.file_name()? == "MacOS"
++        && contents.file_name()? == "Contents"
++        && app.extension()? == "app";
++    is_app.then(|| app.to_path_buf())
++}
++
++/// The decision over what was read: the nearest ancestor that is not the
++/// driver itself is the app (`host_is_app`), and the driver's responsible
++/// process is that ancestor's.
++fn admit(
++    host_pid: i32,
++    host_is_app: bool,
++    own_responsible: i32,
++    host_responsible: i32,
++) -> Result<(), String> {
++    if host_pid <= 1 {
++        return Err("it was not started by an app".to_owned());
++    }
++    if !host_is_app {
++        return Err(format!(
++            "pid {host_pid}, which started it, is not the app it is part of"
++        ));
++    }
++    if own_responsible <= 0 || own_responsible != host_responsible {
++        return Err(format!(
++            "it answers to pid {own_responsible} for permissions, not to its app (pid {host_pid})"
++        ));
++    }
++    Ok(())
++}
++
++fn check() -> Result<(), String> {
++    let executable = std::env::current_exe()
++        .and_then(std::fs::canonicalize)
++        .map_err(|error| format!("its own path is unavailable: {error}"))?;
++    let app = containing_app(&executable)
++        .ok_or_else(|| "it is not inside an app's Contents/MacOS".to_owned())?;
++    let host = nearest_other_ancestor(&executable)?;
++    let host_is_app = host > 1 && is_code_of(host, &app)?;
++    let own_responsible = responsible_for(unsafe { libc::getpid() });
++    let host_responsible = responsible_for(host);
++    admit(host, host_is_app, own_responsible, host_responsible)
++}
++
++/// The parent, or, while the parent is this same executable, its parent.
++fn nearest_other_ancestor(executable: &Path) -> Result<i32, String> {
++    let mut pid = unsafe { libc::getppid() };
++    // 16 bounds the walk; the driver nests itself at most twice.
++    for _ in 0..16 {
++        if pid <= 1 {
++            return Ok(pid);
++        }
++        let path = path_of(pid)?;
++        if std::fs::canonicalize(&path).unwrap_or(path) != executable {
++            return Ok(pid);
++        }
++        pid = parent_of(pid)?;
++    }
++    Err("its ancestry is too deep".to_owned())
++}
++
++fn path_of(pid: i32) -> Result<PathBuf, String> {
++    use std::os::unix::ffi::OsStringExt as _;
++    let mut buffer = vec![0_u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
++    let length = unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
++    if length <= 0 {
++        return Err(format!("the path of pid {pid} is unavailable"));
++    }
++    buffer.truncate(length as usize);
++    Ok(PathBuf::from(OsString::from_vec(buffer)))
++}
++
++fn parent_of(pid: i32) -> Result<i32, String> {
++    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
++    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
++    let read = unsafe {
++        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size)
++    };
++    if read != size {
++        return Err(format!("pid {pid} is gone"));
++    }
++    i32::try_from(info.pbi_ppid).map_err(|_| format!("the parent of pid {pid} is out of range"))
++}
++
++fn responsible_for(pid: i32) -> i32 {
++    unsafe { responsibility_get_pid_responsible_for_pid(pid) }
++}
++
++/// Whether the running process `pid` satisfies the designated requirement of
++/// the app at `app`: the app's own signing identity, so only that app's code
++/// (any build of it signed the same way) passes.
++fn is_code_of(pid: i32, app: &Path) -> Result<bool, String> {
++    use std::os::unix::ffi::OsStrExt as _;
++    unsafe {
++        let path = app.as_os_str().as_bytes();
++        let url = Owned(CFURLCreateFromFileSystemRepresentation(
++            std::ptr::null(),
++            path.as_ptr(),
++            path.len() as isize,
++            1,
++        ));
++        if url.0.is_null() {
++            return Err("the app's path is unreadable".to_owned());
++        }
++        let mut static_code: *const c_void = std::ptr::null();
++        if SecStaticCodeCreateWithPath(url.0, 0, &mut static_code) != 0 {
++            return Err("the app's signature is unreadable".to_owned());
++        }
++        let static_code = Owned(static_code);
++        let mut requirement: *const c_void = std::ptr::null();
++        if SecCodeCopyDesignatedRequirement(static_code.0, 0, &mut requirement) != 0 {
++            return Err("the app has no designated requirement".to_owned());
++        }
++        let requirement = Owned(requirement);
++
++        let number = Owned(CFNumberCreate(
++            std::ptr::null(),
++            K_CF_NUMBER_SINT32_TYPE,
++            (&pid as *const i32).cast(),
++        ));
++        let keys = [kSecGuestAttributePid];
++        let values = [number.0];
++        let attributes = Owned(CFDictionaryCreate(
++            std::ptr::null(),
++            keys.as_ptr(),
++            values.as_ptr(),
++            1,
++            (&raw const kCFTypeDictionaryKeyCallBacks).cast(),
++            (&raw const kCFTypeDictionaryValueCallBacks).cast(),
++        ));
++        let mut code: *const c_void = std::ptr::null();
++        if SecCodeCopyGuestWithAttributes(std::ptr::null(), attributes.0, 0, &mut code) != 0 {
++            return Ok(false);
++        }
++        let code = Owned(code);
++        Ok(SecCodeCheckValidity(code.0, 0, requirement.0) == 0)
++    }
++}
++
++/// A Core Foundation object released when dropped.
++struct Owned(*const c_void);
++
++impl Drop for Owned {
++    fn drop(&mut self) {
++        if !self.0.is_null() {
++            unsafe { CFRelease(self.0) };
++        }
++    }
++}
++
++const K_CF_NUMBER_SINT32_TYPE: isize = 3;
++
++#[link(name = "CoreFoundation", kind = "framework")]
++unsafe extern "C" {
++    static kCFTypeDictionaryKeyCallBacks: u8;
++    static kCFTypeDictionaryValueCallBacks: u8;
++    fn CFRelease(object: *const c_void);
++    fn CFNumberCreate(allocator: *const c_void, kind: isize, value: *const c_void) -> *const c_void;
++    fn CFDictionaryCreate(
++        allocator: *const c_void,
++        keys: *const *const c_void,
++        values: *const *const c_void,
++        count: isize,
++        key_callbacks: *const c_void,
++        value_callbacks: *const c_void,
++    ) -> *const c_void;
++    fn CFURLCreateFromFileSystemRepresentation(
++        allocator: *const c_void,
++        buffer: *const u8,
++        length: isize,
++        is_directory: u8,
++    ) -> *const c_void;
++}
++
++#[link(name = "Security", kind = "framework")]
++unsafe extern "C" {
++    static kSecGuestAttributePid: *const c_void;
++    fn SecStaticCodeCreateWithPath(path: *const c_void, flags: u32, code: *mut *const c_void) -> i32;
++    fn SecCodeCopyDesignatedRequirement(
++        code: *const c_void,
++        flags: u32,
++        requirement: *mut *const c_void,
++    ) -> i32;
++    fn SecCodeCopyGuestWithAttributes(
++        host: *const c_void,
++        attributes: *const c_void,
++        flags: u32,
++        guest: *mut *const c_void,
++    ) -> i32;
++    fn SecCodeCheckValidity(code: *const c_void, flags: u32, requirement: *const c_void) -> i32;
++}
++
++unsafe extern "C" {
++    fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_a_lone_version_or_help_flag_skips_the_check() {
++        let args = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
++        assert!(prints_only(&args(&["--version"])));
++        assert!(prints_only(&args(&["-V"])));
++        assert!(prints_only(&args(&["--help"])));
++        assert!(!prints_only(&args(&[])));
++        assert!(!prints_only(&args(&["serve", "--version"])));
++        assert!(!prints_only(&args(&["--version", "serve"])));
++        assert!(!prints_only(&args(&["call", "list_apps"])));
++    }
++
++    #[test]
++    fn the_app_is_found_only_from_contents_macos() {
++        assert_eq!(
++            containing_app(Path::new("/Applications/A.app/Contents/MacOS/engine")),
++            Some(PathBuf::from("/Applications/A.app"))
++        );
++        assert_eq!(containing_app(Path::new("/Applications/A.app/Contents/Helpers/engine")), None);
++        assert_eq!(containing_app(Path::new("/tmp/MacOS/engine")), None);
++        assert_eq!(containing_app(Path::new("/tmp/A/Contents/MacOS/engine")), None);
++        assert_eq!(containing_app(Path::new("/engine")), None);
++    }
++
++    #[test]
++    fn only_the_app_with_the_same_responsible_process_is_admitted() {
++        assert!(admit(500, true, 500, 500).is_ok(), "started by the app");
++        assert!(admit(1, false, 1, 1).is_err(), "started by launchd");
++        assert!(admit(0, false, 0, 0).is_err(), "no parent");
++        assert!(admit(600, false, 600, 600).is_err(), "started by a shell or another program");
++        assert!(admit(500, true, 700, 500).is_err(), "responsibility disclaimed");
++        assert!(admit(500, true, -1, 500).is_err(), "responsibility unknown");
++    }
++
++    /// Real processes: the test binary is not inside an app, so the check
++    /// refuses it, and its responsible process is its parent's.
++    #[test]
++    fn a_process_outside_an_app_is_refused() {
++        assert!(check().is_err());
++        let me = unsafe { libc::getpid() };
++        let parent = unsafe { libc::getppid() };
++        assert!(responsible_for(me) > 0);
++        assert_eq!(responsible_for(me), responsible_for(parent));
++        assert_eq!(parent_of(me), Ok(parent));
++        assert!(!is_code_of(me, Path::new("/System/Applications/Calculator.app")).unwrap());
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/main.rs b/libs/cua-driver/rust/crates/cua-driver/src/main.rs
+index 1b2913d21..4f6f36c52 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/src/main.rs
++++ b/libs/cua-driver/rust/crates/cua-driver/src/main.rs
+@@ -33,6 +33,8 @@ mod duplicate_copies;
+ mod env_vars;
+ mod extension_manager;
+ mod history_runtime;
++#[cfg(target_os = "macos")]
++mod host_only;
+ mod host_peers;
+ mod mcp_envelope;
+ mod mcp_http;
+@@ -493,6 +495,10 @@ mod mcp_runtime_selection_tests {
+ 
+ #[cfg(target_os = "macos")]
+ fn main() {
++    // First: a host-only build must not spawn, connect or read anything for a
++    // process that is not its app's own child.
++    #[cfg(feature = "host-only")]
++    host_only::enforce_or_exit();
+     cua_driver_core::build_info::init(env!("CUA_DRIVER_GIT_SHA"));
+     cua_driver_sdk::configure_perception_client_resolver(
+         extension_manager::perception_client_resolver(),

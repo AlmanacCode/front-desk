@@ -1,0 +1,480 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 22:15:18 -0800
+Subject: [PATCH] fix(macos): background input never moves the user's keyboard
+
+Why: background keys reach their app through focus records that make the
+target window the app's key window. When that window hosts a panel drawn
+by another process (a sandboxed app's Save or Open panel, a view
+service), the panel process becomes a live text-input client and
+WindowServer gives it the system key focus. The user's front app still
+looks focused, but their typing, Cmd+C and Cmd+V go into the hidden panel
+until it closes. Nothing measured the key-focus holder before and after,
+so nothing gave it back.
+
+What:
+- `person_keyboard`: an element that answers a role read but names no
+  AXWindow and no AXTopLevelUIElement (or reports another pid) is part of
+  a remote view; menus are not. Background input into one is refused with
+  `remote_panel` and advice "foreground", before any record is posted:
+  in the exact-target gate (element and window actions), in `key_scope`
+  (press_key, hotkey, type_text, set_value's key path) and in type_text's
+  keyboard policy. Keys to a window count as remote when the app's focused
+  element is remote or the window shows a sheet hosting a remote view.
+- `key_scope` reads WindowServer's key-focus holder before and after the
+  target window is made key. If it moved off the user's front app, no key
+  is sent, the scope hands the target's key back, `return_key_to` gives
+  the user's window the keyboard back, and the call is refused
+  (`window_not_key`, advice "foreground").
+- `type_text {insert_only: true}`: background, window-addressed, AX insert
+  only, also in a keys-only driver. No key window change and no key event;
+  a field that does not take it is refused with `ax_insert_unavailable`.
+  An exact paste no longer needs the user's clipboard.
+---
+ .../rust/crates/platform-macos/src/lib.rs     |   2 +
+ .../platform-macos/src/person_keyboard.rs     | 229 ++++++++++++++++++
+ .../crates/platform-macos/src/tools/mod.rs    |  39 ++-
+ .../platform-macos/src/tools/type_text.rs     |  57 ++++-
+ 4 files changed, 320 insertions(+), 7 deletions(-)
+ create mode 100644 libs/cua-driver/rust/crates/platform-macos/src/person_keyboard.rs
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/lib.rs b/libs/cua-driver/rust/crates/platform-macos/src/lib.rs
+index eb115b3f9..aea4d2958 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/lib.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/lib.rs
+@@ -53,6 +53,8 @@ pub mod key_focus_guard;
+ #[cfg(target_os = "macos")]
+ mod permission_observation;
+ #[cfg(target_os = "macos")]
++pub mod person_keyboard;
++#[cfg(target_os = "macos")]
+ pub mod permissions;
+ #[cfg(target_os = "macos")]
+ #[cfg(target_os = "macos")]
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/person_keyboard.rs b/libs/cua-driver/rust/crates/platform-macos/src/person_keyboard.rs
+new file mode 100644
+index 000000000..f6ae0d089
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/platform-macos/src/person_keyboard.rs
+@@ -0,0 +1,229 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Cua AI, Inc.
++
++//! The person's keyboard stays where they left it.
++//!
++//! Background keys reach their app through focus records that make the
++//! target window the app's key window. That is safe only while the target's
++//! keyboard focus stays inside the target process. Two cases break it:
++//!
++//! 1. **A remote view.** A sandboxed app's Open and Save panels (and other
++//!    view services) are drawn by another process. The app's sheet only hosts
++//!    them. Making such a window key makes the panel process a live
++//!    text-input client, and WindowServer gives it the system key focus. The
++//!    person's front app still looks focused, but their typing, Cmd+C and
++//!    Cmd+V go into the hidden panel until it closes. Such elements answer a
++//!    role read but have no `AXWindow` and no `AXTopLevelUIElement` (or report
++//!    another pid). Background input into them is refused with
++//!    [`REMOTE_PANEL`] and advice "foreground", before any record is posted.
++//! 2. **Any other theft.** Whatever the cause, if WindowServer's key-focus
++//!    holder moved away from the person's front app while the target window
++//!    was made key, no key is sent, the key goes back to the person's window
++//!    at once, and the call is refused.
++
++use crate::ax::bindings::{
++    attr_is_absent, ax_get_window_id, copy_ax_windows, copy_children_limited, copy_string_attr,
++    focused_element_of_pid, AXError, AXUIElementCreateApplication, AXUIElementRef,
++    kAXErrorSuccess,
++};
++use core_foundation::base::{CFRelease, CFTypeRef};
++use cua_driver_core::background_input::BackgroundRefusal;
++
++/// Refusal code for input into a view another process draws.
++pub const REMOTE_PANEL: &str = "remote_panel";
++
++/// How many children of each sheet are looked at for a remote view. A remote
++/// panel's host view is the sheet's first child; a few more cover a sheet
++/// with an accessory row.
++const SHEET_CHILDREN: usize = 8;
++
++#[link(name = "ApplicationServices", kind = "framework")]
++extern "C" {
++    fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
++}
++
++/// What a remote-view decision needs to know about one element.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct ElementFacts<'a> {
++    pub role: Option<&'a str>,
++    pub window_absent: bool,
++    pub top_level_absent: bool,
++    pub owner_pid: Option<i32>,
++    pub target_pid: i32,
++}
++
++/// Whether the element belongs to a view another process draws: it reports
++/// another pid, or it answers a role read yet names no window and no
++/// top-level element. Menus name no window either and are not remote.
++pub fn is_remote(facts: ElementFacts<'_>) -> bool {
++    if facts.owner_pid.is_some_and(|pid| pid != facts.target_pid) {
++        return true;
++    }
++    let Some(role) = facts.role.filter(|role| !role.is_empty()) else {
++        return false;
++    };
++    let menu = matches!(role, "AXMenu" | "AXMenuItem" | "AXMenuBar" | "AXMenuBarItem");
++    !menu && facts.window_absent && facts.top_level_absent
++}
++
++/// [`is_remote`] for a live element of `target_pid`.
++///
++/// # Safety
++///
++/// `element` must be a valid `AXUIElementRef` for the duration of the call.
++pub unsafe fn element_is_remote(element: AXUIElementRef, target_pid: i32) -> bool {
++    let mut owner: i32 = 0;
++    let owner_pid = (AXUIElementGetPid(element, &mut owner) == kAXErrorSuccess && owner > 0)
++        .then_some(owner);
++    let role = copy_string_attr(element, "AXRole");
++    is_remote(ElementFacts {
++        role: role.as_deref(),
++        window_absent: attr_is_absent(element, "AXWindow"),
++        top_level_absent: attr_is_absent(element, "AXTopLevelUIElement"),
++        owner_pid,
++        target_pid,
++    })
++}
++
++/// Whether keys sent to `window_id` of `pid` could reach a remote view: the
++/// app's focused element is one, or the window shows a sheet that hosts one.
++pub fn keys_reach_remote(pid: i32, window_id: u32) -> bool {
++    unsafe {
++        if let Some(focused) = focused_element_of_pid(pid) {
++            let remote = element_is_remote(focused, pid);
++            CFRelease(focused as CFTypeRef);
++            if remote {
++                return true;
++            }
++        }
++        window_hosts_remote_sheet(pid, window_id)
++    }
++}
++
++/// Whether the AX window numbered `window_id` has a sheet whose first
++/// children include a remote view.
++unsafe fn window_hosts_remote_sheet(pid: i32, window_id: u32) -> bool {
++    let app = AXUIElementCreateApplication(pid);
++    if app.is_null() {
++        return false;
++    }
++    let windows = copy_ax_windows(app);
++    CFRelease(app as CFTypeRef);
++    let mut remote = false;
++    for window in &windows {
++        if !remote && ax_get_window_id(*window) == Some(window_id) {
++            remote = sheets_host_remote(*window, pid);
++        }
++    }
++    for window in windows {
++        CFRelease(window as CFTypeRef);
++    }
++    remote
++}
++
++unsafe fn sheets_host_remote(window: AXUIElementRef, pid: i32) -> bool {
++    let children = copy_children_limited(window, SHEET_CHILDREN * 4);
++    let mut remote = false;
++    for child in &children {
++        if remote || copy_string_attr(*child, "AXRole").as_deref() != Some("AXSheet") {
++            continue;
++        }
++        let parts = copy_children_limited(*child, SHEET_CHILDREN);
++        remote = parts.iter().any(|part| element_is_remote(*part, pid));
++        for part in parts {
++            CFRelease(part as CFTypeRef);
++        }
++    }
++    for child in children {
++        CFRelease(child as CFTypeRef);
++    }
++    remote
++}
++
++/// The refusal for background input into a remote view: `element_ptr` when
++/// the input names an element, else whatever keys to the window would reach.
++pub fn remote_refusal(pid: i32, window_id: u32, element_ptr: Option<usize>) -> Option<BackgroundRefusal> {
++    let remote = match element_ptr {
++        Some(ptr) => unsafe { element_is_remote(ptr as AXUIElementRef, pid) },
++        None => keys_reach_remote(pid, window_id),
++    };
++    remote.then(|| BackgroundRefusal {
++        code: REMOTE_PANEL,
++        reason: format!(
++            "window {window_id} of pid {pid} shows a panel drawn by another process (an Open or \
++             Save panel); background input there would move the user's keyboard into it, so \
++             nothing was sent"
++        ),
++        advice: Some("foreground"),
++    })
++}
++
++/// Whether the person's key focus moved while a target window was made key:
++/// `before` held it and was the front process, and `after` is someone else.
++/// When the target itself held key focus, nothing of the person's was at
++/// stake. Unreadable holders prove nothing either way.
++pub fn key_focus_moved(target: i32, front: Option<i32>, before: Option<i32>, after: Option<i32>) -> bool {
++    match (before, after) {
++        (Some(before), Some(after)) => before != target && front == Some(before) && after != before,
++        _ => false,
++    }
++}
++
++/// Give key focus back to `pid`'s key window. Whether the records went out.
++pub fn give_key_focus_back(pid: i32) -> bool {
++    crate::input::skylight::key_window_of_pid(pid)
++        .is_some_and(|wid| crate::input::skylight::return_key_to(pid, wid))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn facts(role: Option<&str>, window_absent: bool, top_level_absent: bool, owner: Option<i32>) -> ElementFacts<'_> {
++        ElementFacts { role, window_absent, top_level_absent, owner_pid: owner, target_pid: 10 }
++    }
++
++    #[test]
++    fn an_element_with_no_window_and_no_top_level_is_remote() {
++        assert!(is_remote(facts(Some("AXTextField"), true, true, Some(10))));
++    }
++
++    #[test]
++    fn an_element_of_another_process_is_remote() {
++        assert!(is_remote(facts(Some("AXTextField"), false, false, Some(11))));
++    }
++
++    #[test]
++    fn an_ordinary_element_is_not_remote() {
++        assert!(!is_remote(facts(Some("AXTextField"), false, false, Some(10))));
++        assert!(!is_remote(facts(Some("AXTextField"), true, false, Some(10))));
++        assert!(!is_remote(facts(Some("AXTextField"), false, true, None)));
++    }
++
++    #[test]
++    fn menus_and_unreadable_elements_are_not_remote() {
++        assert!(!is_remote(facts(Some("AXMenuItem"), true, true, Some(10))));
++        assert!(!is_remote(facts(Some("AXMenu"), true, true, None)));
++        assert!(!is_remote(facts(None, true, true, Some(10))));
++        assert!(!is_remote(facts(Some(""), true, true, Some(10))));
++    }
++
++    #[test]
++    fn key_focus_moved_only_when_the_persons_front_app_lost_it() {
++        // The incident: the person's app (49) held key focus; the panel (51) took it.
++        assert!(key_focus_moved(50, Some(49), Some(49), Some(51)));
++        assert!(key_focus_moved(50, Some(49), Some(49), Some(50)));
++        assert!(!key_focus_moved(50, Some(49), Some(49), Some(49)));
++        // The target held it (it is the front app): nothing of the person's moved.
++        assert!(!key_focus_moved(50, Some(50), Some(50), Some(51)));
++        // A non-activating panel of the person's held it, not the front app.
++        assert!(!key_focus_moved(50, Some(49), Some(60), Some(51)));
++        assert!(!key_focus_moved(50, Some(49), None, Some(51)));
++        assert!(!key_focus_moved(50, Some(49), Some(49), None));
++    }
++
++    #[test]
++    fn the_refusal_advises_the_foreground() {
++        assert_eq!(REMOTE_PANEL, "remote_panel");
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+index a8440a8aa..0ad4f8506 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+@@ -536,6 +536,9 @@ async fn decide_background_window_action(
+         element_ptr.map(|ptr| unsafe { crate::ax::snapshot::RetainedElement::retain(ptr) });
+     let (facts, menu_open) = match tokio::task::spawn_blocking(move || {
+         let element_ptr = element_guard.as_ref().map(|guard| guard.as_ptr());
++        // Input into a panel another process draws would move the user's
++        // keyboard into it; it is refused before any fact matters.
++        let remote = crate::person_keyboard::remote_refusal(pid, window_id, element_ptr);
+         let facts = crate::ax::exact_target::gather_background_facts(pid, window_id, element_ptr);
+         // An unproven item of a Catalyst-style menu: is a menu of the app
+         // still on screen (so a refusal does not leave it open silently)?
+@@ -546,11 +549,14 @@ async fn decide_background_window_action(
+                 )
+             })
+             && crate::windows::menu_window_ids(pid).is_some_and(|ids| !ids.is_empty());
+-        (facts, menu_open)
++        (facts, menu_open, remote)
+     })
+     .await
+     {
+-        Ok(gathered) => gathered,
++        Ok((_, _, Some(remote))) => {
++            return Err(background_refusal_result(pid, window_id, &remote));
++        }
++        Ok((facts, menu_open, None)) => (facts, menu_open),
+         Err(error) => {
+             return Err(cua_driver_core::protocol::ToolResult::error(format!(
+                 "Could not gather exact-target facts for pid {pid} window {window_id}: {error}"
+@@ -629,6 +635,13 @@ pub(crate) fn key_scope(
+             // GTK 3 on Quartz routes keys through the window of the event
+             // only while `NSApp` is active, so its app is told it is active
+             // (without being raised) before its window is made key.
++            // A panel another process draws takes the system key focus once its
++            // window is made key: refuse before any record is posted.
++            if let Some(refusal) = crate::person_keyboard::remote_refusal(pid, wid, None) {
++                return Err(refusal.reason);
++            }
++            let front = crate::input::skylight::front_process_pid();
++            let holder_before = crate::input::skylight::key_focus_pid();
+             let activation = (crate::input::pointer_toolkit::detect(pid)
+                 == Some(crate::input::pointer_toolkit::PointerReadingToolkit::GdkQuartz))
+             .then(|| crate::input::appkit_activation::ActivationLease::acquire(pid, wid))
+@@ -638,6 +651,28 @@ pub(crate) fn key_scope(
+             if let Some(lease) = activation {
+                 scope.hold_activation(lease);
+             }
++            // The person's key focus must still be where it was. If priming moved
++            // it, no key goes out: the scope hands the target's key back, and the
++            // person's window gets the keyboard back at once.
++            let holder_after = crate::input::skylight::key_focus_pid();
++            if crate::person_keyboard::key_focus_moved(pid, front, holder_before, holder_after) {
++                drop(scope);
++                let person = holder_before.unwrap_or_default();
++                let returned = crate::person_keyboard::give_key_focus_back(person);
++                tracing::warn!(
++                    pid,
++                    window_id = wid,
++                    person,
++                    holder = holder_after.unwrap_or_default(),
++                    returned,
++                    "key focus left the user's app while a background window was made key"
++                );
++                return Err(format!(
++                    "key focus moved from pid {person} to pid {} while window {wid} of pid {pid} \
++                     was made key, so no key was sent; key focus was given back (returned={returned})",
++                    holder_after.unwrap_or_default()
++                ));
++            }
+             Ok(Some(scope))
+         }
+         _ => Ok(None),
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
+index e93ddb788..9aaef755a 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
+@@ -114,6 +114,10 @@ fn def() -> &'static ToolDef {
+                     "type": "string",
+                     "enum": ["background", "foreground"],
+                     "description": "Default \"background\": AX insert, then CGEvent keys, no focus steal. \"foreground\": front the window, type, restore; last resort for surfaces (WhatsApp/Catalyst) where background keys do not land."
++                },
++                "insert_only": {
++                    "type": "boolean",
++                    "description": "Background, with window_id: insert through AXSelectedText only, also in a keys-only driver. No key event is sent and the key window is not changed. A field that does not take the insert is refused with `ax_insert_unavailable` (advice \"foreground\")."
+                 }
+             },
+             "additionalProperties": false
+@@ -276,6 +280,29 @@ impl Tool for TypeTextTool {
+             }
+             _ => (None, BackgroundKeyboardPolicy::Allowed),
+         };
++        // An exact insert that never sends keys: the caller's text lands as one
++        // AX write or not at all, and no key window changes hands.
++        let insert_only = args.get("insert_only").and_then(|v| v.as_bool()).unwrap_or(false);
++        if insert_only && (delivery_mode.is_foreground() || window_id.is_none() || px.is_some()) {
++            return ToolResult::error(
++                "insert_only needs a background call with window_id and without x,y.",
++            )
++            .with_structured(serde_json::json!({
++                "code": "insert_only_invalid",
++                "effect": "refused",
++            }));
++        }
++        let keyboard_policy = if insert_only {
++            BackgroundKeyboardPolicy::InsertOnly(BackgroundRefusal {
++                code: INSERT_UNAVAILABLE,
++                reason: "the focused element did not take the text as an accessibility insert, \
++                         and insert_only sends no keys"
++                    .into(),
++                advice: Some("foreground"),
++            })
++        } else {
++            keyboard_policy
++        };
+         if let (Some((element, _)), Some(wid)) = (element_guard.as_ref(), window_id) {
+             if let Some(refusal) = super::refuse_if_disabled(
+                 pid,
+@@ -932,8 +959,16 @@ enum BackgroundKeyboardPolicy {
+     /// process-scoped CGEvent rung is refused with this refusal — carried so
+     /// the exact reason is returned if the AX write does not land.
+     SemanticOnly(BackgroundRefusal),
++    /// The caller asked for the AX insert alone (`insert_only`): no key
++    /// window change and no key event, even in a keys-only driver. Refused
++    /// with this refusal if the write does not land.
++    InsertOnly(BackgroundRefusal),
+ }
+ 
++/// Refusal code when an `insert_only` write did not land and nothing else
++/// was tried.
++const INSERT_UNAVAILABLE: &str = "ax_insert_unavailable";
++
+ /// Delivery envelope for `type_text_blocking`: either an actuator ran
+ /// (`Typed`), or the exact-target decision refused before any event was
+ /// posted (`Refused`) and the caller must return the structured refusal.
+@@ -968,11 +1003,17 @@ async fn background_keyboard_policy(
+         element_ptr.map(|ptr| unsafe { crate::ax::snapshot::RetainedElement::retain(ptr) });
+     let facts = match tokio::task::spawn_blocking(move || {
+         let element_ptr = element_guard.as_ref().map(|guard| guard.as_ptr());
+-        crate::ax::exact_target::gather_background_facts(pid, window_id, element_ptr)
++        // Text for a panel another process draws would move the user's
++        // keyboard into it, by keys or by an insert that focuses it.
++        crate::person_keyboard::remote_refusal(pid, window_id, element_ptr).map_or_else(
++            || Ok(crate::ax::exact_target::gather_background_facts(pid, window_id, element_ptr)),
++            Err,
++        )
+     })
+     .await
+     {
+-        Ok(facts) => facts,
++        Ok(Ok(facts)) => facts,
++        Ok(Err(remote)) => return Err(super::background_refusal_result(pid, window_id, &remote)),
+         Err(error) => {
+             return Err(ToolResult::error(format!(
+                 "Could not gather exact-target facts for pid {pid} window {window_id}: {error}"
+@@ -1628,7 +1669,9 @@ fn type_text_in_key_window(
+     // nothing safe to run, and an over-budget synthesis cannot start. Both
+     // refusals need no read of the target, so they come before any AX call.
+     if is_terminal_target && !delivery_mode.is_foreground() {
+-        if let BackgroundKeyboardPolicy::SemanticOnly(refusal) = &keyboard_policy {
++        if let BackgroundKeyboardPolicy::SemanticOnly(refusal)
++        | BackgroundKeyboardPolicy::InsertOnly(refusal) = &keyboard_policy
++        {
+             return Ok(TypeTextDelivery::Refused(refusal.clone()));
+         }
+         if let Some(refusal) = synthesis_preflight(
+@@ -1897,7 +1940,9 @@ fn type_text_in_key_window(
+ 
+     // A keys-only driver types into the same target, but as key events.
+     let ax_target = match ax_target {
+-        Some((element, owns, _)) if keys_only() => {
++        Some((element, owns, _))
++            if keys_only() && !matches!(keyboard_policy, BackgroundKeyboardPolicy::InsertOnly(_)) =>
++        {
+             if owns {
+                 unsafe { CFRelease(element as _) };
+             }
+@@ -2075,7 +2120,9 @@ fn type_text_in_key_window(
+     // The semantic AX rung did not land and this request is restricted to it:
+     // the process-scoped CGEvent rung could reach a sibling window, so return
+     // the structured refusal instead of escalating.
+-    if let BackgroundKeyboardPolicy::SemanticOnly(refusal) = keyboard_policy {
++    if let BackgroundKeyboardPolicy::SemanticOnly(refusal)
++    | BackgroundKeyboardPolicy::InsertOnly(refusal) = keyboard_policy
++    {
+         return Ok(TypeTextDelivery::Refused(refusal));
+     }
+ 
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,0 +1,257 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+/// The JavaScript that gives the agent's context its globals: `computer`, `ComputerError`,
+/// `console`, and timers that refuse. It is a function of the runner's two native functions, so
+/// neither is ever a global the agent's code could reach: `call(method, app, arguments)` asks the
+/// host and returns the answer as JSON, `write(text)` sends console text.
+///
+/// Arguments are checked in Swift, not here: this only shapes values into objects (an element, an
+/// app with its methods) and keeps the no-duplicates rule, because only JavaScript knows which
+/// value the code passes to `console.log`.
+enum Prelude {
+    /// The URL the agent's code runs under; stack frames from it are the agent's own lines.
+    static let codeURL = "computer-js-code"
+
+    static let source = #"""
+        (function (native, write, codeURL) {
+          'use strict';
+          let elementValues = new WeakSet();
+          let printedValues = new WeakSet();
+          let printedTexts = new Set();
+          const failures = new WeakMap();
+          const imageResults = new WeakSet();
+
+          class ComputerError extends Error {}
+          Object.defineProperty(ComputerError.prototype, 'name', { value: 'ComputerError', writable: true, configurable: true });
+
+          // The line of the agent's code in the innermost of its own frames: where a call was made.
+          function codeLine(stack) {
+            for (const frame of String(stack || '').split('\n')) {
+              const place = frame.slice(frame.lastIndexOf('@') + 1);
+              if (!place.startsWith(codeURL + ':')) continue;
+              const line = Number(place.slice(codeURL.length + 1).split(':')[0]);
+              if (line > 0) return line;
+            }
+            return 0;
+          }
+
+          function call(app, method, args) {
+            const answer = JSON.parse(native(method, app === null ? '' : JSON.stringify(app), JSON.stringify(args)));
+            if (answer.error) {
+              const error = new ComputerError(answer.error.detail);
+              error.type = answer.error.type;
+              error.category = answer.error.category;
+              error.effect = answer.error.effect;
+              failures.set(error, answer.error.key);
+              throw error;
+            }
+            return answer;
+          }
+
+          function element(data) {
+            const value = {
+              id: data.id, role: data.role, title: data.title, description: data.description, value: data.value,
+              placeholder: data.placeholder, help: data.help, identifier: data.identifier,
+              settable: data.settable, states: data.states,
+              actions: data.actions, parent: data.parent === undefined ? null : data.parent, depth: data.depth,
+              line: data.line,
+            };
+            elementValues.add(value);
+            return value;
+          }
+
+          function printedText(answer) {
+            if (answer.printed) printedTexts.add(answer.text);
+            return answer.text;
+          }
+
+          function makeApp(identity, codex = false) {
+            const on = (method, ...args) => call(identity, method, args);
+            const app = { name: identity.name, bundleId: identity.bundleId };
+            if (codex) app.id = identity.bundleId;
+            const methods = {
+              state: (options) => printedText(on('state', options)),
+              find: (words) => on('find', words).elements.map(element),
+              elements: () => on('elements').elements.map(element),
+              screenshot: (options) => {
+                const answer = on('screenshot', options);
+                const shot = { path: answer.screenshot.path, width: answer.screenshot.width, height: answer.screenshot.height };
+                if (answer.printed) printedValues.add(shot);
+                return shot;
+              },
+              window: (title, options) => printedText(on('window', title, options)),
+              windows: () => on('windows').titles,
+              click: (target, options) => { on('click', target, options); },
+              set: (target, text) => { on('set', target, text); },
+              type: (text) => { on('type', text); },
+              paste: (text) => { on('paste', text); },
+              key: (keys) => { on('key', keys); },
+              scroll: (target, direction, pages) => { on('scroll', target, direction, pages); },
+              drag: (from, to) => { on('drag', from, to); },
+              select: (target, text, options) => { on('select', target, text, options); },
+              action: (target, name) => { on('action', target, name); },
+              menu: (path) => { on('menu', path); },
+            };
+            // Compatibility aliases for the same operations.
+            methods.getAXState = (options) => printedText(on('getAXState', options));
+            methods.getScreenshot = methods.screenshot;
+            methods.setValue = methods.set;
+            methods.typeText = methods.type;
+            methods.pressKey = methods.key;
+            methods.selectText = methods.select;
+            methods.performSecondaryAction = methods.action;
+            if (codex) {
+              methods.typeText = (...args) => { on('typeText', ...args); };
+              methods.pressKey = (...args) => { on('pressKey', ...args); };
+              methods.getScreenshot = (options) => {
+                const answer = on('capture', options);
+                const bytes = decodeJPEG(answer.jpeg);
+                imageResults.add(bytes);
+                if (answer.printed) printedValues.add(bytes);
+                return bytes;
+              };
+              methods.getAXStateAndScreenshot = (options) => {
+                const result = { state: methods.getAXState(options), screenshot: methods.getScreenshot({ emit: options?.emit }) };
+                imageResults.add(result);
+                if (options?.emit !== false) printedValues.add(result);
+                return result;
+              };
+            }
+            // Methods are not enumerable, so an app prints as {"name":…,"bundleId":…}.
+            for (const name of Object.keys(methods)) Object.defineProperty(app, name, { value: methods[name] });
+            return Object.freeze(app);
+          }
+
+          const computer = {
+            app: (name, options) => makeApp(call(null, 'app', [name, options]).app),
+            apps: () => call(null, 'apps', []).apps,
+            end: () => { call(null, 'end', []); },
+          };
+          computer.getApp = computer.app;
+          computer.listApps = computer.apps;
+
+          const cua = {
+            getApp: (name, options) => {
+              const app = makeApp(call(null, 'app', [name, options]).app, true);
+              if (options?.emit !== false) printedValues.add(app);
+              return app;
+            },
+            listApps: (options) => {
+              const apps = call(null, 'listApps', [options]).apps.map((app) => ({
+                id: app.bundleId || app.name, displayName: app.name, isRunning: app.running, protected: app.protected,
+              }));
+              if (options?.emit !== false) {
+                write(JSON.stringify(apps));
+                printedValues.add(apps);
+              }
+              return apps;
+            },
+          };
+
+          // JavaScriptCore contexts have no atob, and older macOS has no Uint8Array.fromBase64.
+          function decodeJPEG(base64) {
+            const digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+            const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+            const bytes = new Uint8Array(base64.length / 4 * 3 - padding);
+            for (let i = 0, out = 0; i < base64.length; i += 4) {
+              const chunk = (digits.indexOf(base64[i]) << 18) | (digits.indexOf(base64[i + 1]) << 12)
+                | (Math.max(0, digits.indexOf(base64[i + 2])) << 6) | Math.max(0, digits.indexOf(base64[i + 3]));
+              bytes[out++] = chunk >> 16;
+              bytes[out++] = chunk >> 8;
+              bytes[out++] = chunk;
+            }
+            return bytes;
+          }
+
+          function show(value) {
+            if (typeof value === 'string') return value;
+            if (value === undefined) return 'undefined';
+            if (value instanceof Uint8Array) return '[Uint8Array of ' + value.length + ' bytes]';
+            if (typeof value === 'object' && value !== null && elementValues.has(value)) return value.line;
+            if (Array.isArray(value)) return value.length === 0 ? '[]' : value.map(show).join('\n');
+            if (value instanceof Error) return value.name + ': ' + value.message;
+            if (typeof value === 'function') return '[function ' + (value.name || 'anonymous') + ']';
+            if (typeof value === 'symbol' || typeof value === 'bigint') return String(value);
+            try {
+              const json = JSON.stringify(value);
+              return json === undefined ? String(value) : json;
+            } catch (error) {
+              return String(value);
+            }
+          }
+
+          function alreadyPrinted(value) {
+            if (typeof value === 'string') return printedTexts.has(value);
+            return typeof value === 'object' && value !== null && printedValues.has(value);
+          }
+
+          function log(...values) {
+            const kept = values.filter((value) => !alreadyPrinted(value));
+            if (values.length > 0 && kept.length === 0) return;
+            write(kept.map(show).join(' '));
+          }
+
+          function refuse(name) {
+            return function () { call(null, 'timer', [name, codeLine(new Error().stack)]); };
+          }
+
+          const globals = {
+            computer, cua, ComputerError, nodeRepl: { write: log },
+            console: { log, info: log, warn: log, error: log, debug: log },
+            setTimeout: refuse('setTimeout'), setInterval: refuse('setInterval'), setImmediate: refuse('setImmediate'),
+          };
+          for (const name of Object.keys(globals)) {
+            Object.defineProperty(globalThis, name, { value: globals[name], writable: true, configurable: true });
+          }
+
+          function failure(error) {
+            if (error instanceof ComputerError && failures.has(error)) {
+              return { problem: failures.get(error), line: codeLine(error.stack) };
+            }
+            if (error instanceof Error) {
+              const own = error.sourceURL === codeURL ? error.line : 0;
+              return { thrown: (error.name || 'Error') + ': ' + error.message, line: codeLine(error.stack) || own || 0 };
+            }
+            return { thrown: typeof error === 'string' ? JSON.stringify(error) : show(error), line: 0 };
+          }
+
+          let outcome;
+          return {
+            // Called with the promise the rewritten code returns. Every call is synchronous, so the
+            // promise has settled by the time JavaScriptCore drains its microtasks, which it does
+            // when this native call returns.
+            settle(promise) {
+              outcome = undefined;
+              Promise.resolve(promise).then(
+                (value) => { outcome = { value }; },
+                (error) => { outcome = { error }; });
+            },
+            // How the evaluation ended. Printed texts are forgotten after it: the no-duplicates rule
+            // is about one call's output.
+            outcome() {
+              const result = outcome;
+              let answer;
+              if (result === undefined) {
+                answer = { unsettled: true };
+              } else if ('error' in result) {
+                answer = { failure: failure(result.error) };
+              } else {
+                const value = result.value;
+                let json;
+                const image = imageResults.has(value);
+                try {
+                  if (!image) json = JSON.stringify(value);
+                } catch (error) { json = undefined; }
+                answer = { json, text: value === undefined || image || alreadyPrinted(value) ? undefined : show(value) };
+              }
+              printedTexts = new Set();
+              printedValues = new WeakSet();
+              return JSON.stringify(answer);
+            },
+            // A syntax error JavaScriptCore found that the parser let through.
+            describe(error) { return JSON.stringify(failure(error)); },
+          };
+        })
+        """#
+}

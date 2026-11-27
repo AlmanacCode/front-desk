@@ -1,0 +1,1782 @@
+From a4b86f875a9524cc063c8ba0d6d699b187881899 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 00:44:24 -0800
+Subject: [PATCH] Anchor each macOS cursor to its own target window
+
+
+---
+ .../rust/crates/platform-macos/src/capture.rs |   51 +-
+ .../src/cursor/display_layout.rs              |    2 +
+ .../crates/platform-macos/src/cursor/mod.rs   |    2 +
+ .../platform-macos/src/cursor/overlay.rs      | 1117 +++++++----------
+ .../platform-macos/src/cursor/surface.rs      |  213 ++++
+ .../rust/crates/platform-macos/src/windows.rs |    2 +-
+ 6 files changed, 661 insertions(+), 726 deletions(-)
+ create mode 100644 libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/capture.rs b/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
+index 5d6da08..95947b3 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
+@@ -1092,24 +1092,25 @@ fn display_capture_gate() -> &'static NativeCaptureGate {
+ struct OverlayExcluder;
+ 
+ impl cursor_overlay::capture_exclusion::OverlayCaptureExcluder for OverlayExcluder {
+-    type Hidden = u32;
++    type Hidden = Vec<u32>;
+ 
+-    fn exclude(&self) -> cursor_overlay::capture_exclusion::ExclusionStart<u32> {
++    fn exclude(&self) -> cursor_overlay::capture_exclusion::ExclusionStart<Vec<u32>> {
+         use cursor_overlay::capture_exclusion::ExclusionStart;
+-        match crate::cursor::overlay::overlay_window_id() {
+-            Some(window_id) if crate::cursor::overlay::overlay_may_show_pixels() => {
+-                ExclusionStart::Excluded {
+-                    method: OVERLAY_EXCLUSION_METHOD,
+-                    hidden: window_id,
+-                }
++        if !crate::cursor::overlay::overlay_may_show_pixels() {
++            return ExclusionStart::NotPresent;
++        }
++        let hidden = crate::cursor::overlay::overlay_window_ids();
++        if hidden.is_empty() {
++            ExclusionStart::NotPresent
++        } else {
++            ExclusionStart::Excluded {
++                method: OVERLAY_EXCLUSION_METHOD,
++                hidden,
+             }
+-            // No overlay window, or nothing painted in it: the plain display
+-            // capture has no overlay pixels to leave out.
+-            _ => ExclusionStart::NotPresent,
+         }
+     }
+ 
+-    fn restore(&self, _window_id: u32) {}
++    fn restore(&self, _window_ids: Vec<u32>) {}
+ }
+ 
+ /// Capture the main display for the agent with the Driver's cursor overlay
+@@ -1124,11 +1125,11 @@ pub fn screenshot_display_bytes_excluding_overlay() -> anyhow::Result<(
+     use cursor_overlay::capture_exclusion::{capture_excluding_overlays, ResidualCheck};
+     refuse_without_direct_capture_consent()?;
+     capture_excluding_overlays(&OverlayExcluder, |overlay| {
+-        let Some(&overlay_window_id) = overlay else {
++        let Some(overlay_window_ids) = overlay.cloned() else {
+             return match run_native_capture_worker(
+                 display_capture_gate(),
+                 DISPLAY_CAPTURE_NATIVE_TIMEOUT,
+-                || screenshot_main_display_sck(None),
++                || screenshot_main_display_sck(&[]),
+             ) {
+                 Ok(bytes) => Ok((bytes, ResidualCheck::Clean)),
+                 Err(error) => {
+@@ -1140,7 +1141,7 @@ pub fn screenshot_display_bytes_excluding_overlay() -> anyhow::Result<(
+         match run_native_capture_worker(
+             display_capture_gate(),
+             DISPLAY_CAPTURE_NATIVE_TIMEOUT,
+-            move || screenshot_main_display_sck(Some(overlay_window_id)),
++            move || screenshot_main_display_sck(&overlay_window_ids),
+         ) {
+             Ok(bytes) => Ok((bytes, ResidualCheck::Clean)),
+             Err(error) => {
+@@ -1164,13 +1165,13 @@ pub fn screenshot_display_bytes_excluding_overlay() -> anyhow::Result<(
+ }
+ 
+ /// Main display at native pixel size through a ScreenCaptureKit display
+-/// filter, with `excluded_window_id` (the overlay) left out. Requires macOS 14
++/// filter, with the cursor overlay windows left out. Requires macOS 14
+ /// for `SCScreenshotManager`.
+ ///
+ /// `SCScreenshotManager.captureImage(in:)` would skip the shareable-content
+ /// query, but macOS keeps the `CGImage` and `IOSurface` of every call alive
+ /// for the life of the process.
+-fn screenshot_main_display_sck(excluded_window_id: Option<u32>) -> anyhow::Result<Vec<u8>> {
++fn screenshot_main_display_sck(excluded_window_ids: &[u32]) -> anyhow::Result<Vec<u8>> {
+     use core_graphics::display::CGMainDisplayID;
+     use screencapturekit::prelude::{SCContentFilter, SCShareableContent, SCStreamConfiguration};
+     use screencapturekit::screenshot_manager::SCScreenshotManager;
+@@ -1186,17 +1187,11 @@ fn screenshot_main_display_sck(excluded_window_id: Option<u32>) -> anyhow::Resul
+         .ok_or_else(|| {
+             anyhow::anyhow!("ScreenCaptureKit does not list the main display {main_display_id}")
+         })?;
+-    let overlay = excluded_window_id
+-        .map(|window_id| {
+-            content
+-                .windows()
+-                .into_iter()
+-                .find(|window| window.window_id() == window_id)
+-                .ok_or_else(|| {
+-                    anyhow::anyhow!("ScreenCaptureKit does not list the overlay window {window_id}")
+-                })
+-        })
+-        .transpose()?;
++    let overlay: Vec<_> = content
++        .windows()
++        .into_iter()
++        .filter(|window| excluded_window_ids.contains(&window.window_id()))
++        .collect();
+ 
+     let mut filter = SCContentFilter::create()
+         .with_display(&display)
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/display_layout.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/display_layout.rs
+index ba5262d..371bdc6 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/display_layout.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/display_layout.rs
+@@ -10,6 +10,7 @@
+ //! prevents either convention from leaking into cursor state or rendering.
+ 
+ use cursor_overlay::{ScreenFrame, SurfaceGeometry};
++#[cfg(test)]
+ use objc2_foundation::{NSPoint, NSRect, NSSize};
+ 
+ pub(crate) type DisplayId = u32;
+@@ -48,6 +49,7 @@ impl DisplayGeometry {
+     }
+ 
+     /// Convert the CoreGraphics top-left frame into AppKit's bottom-left frame.
++    #[cfg(test)]
+     pub(crate) fn appkit_frame(self, primary_height: f64) -> NSRect {
+         NSRect::new(
+             NSPoint::new(self.x, primary_height - self.y - self.height),
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/mod.rs
+index 6c66927..c7c1839 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/mod.rs
+@@ -18,3 +18,5 @@ pub mod state;
+ pub use state::{CursorRegistry, CursorState};
+ // Note: `state::CursorConfig` (the old runtime config) is intentionally not re-exported
+ // at this level to avoid conflicting with `cursor_overlay::CursorConfig` (the CLI/shared config).
++
++mod surface;
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+index 67048fc..834508c 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+@@ -9,19 +9,16 @@
+ //! `cua-driver/src/main.rs`).  AppKit MUST run on the **main thread**.
+ //! The two sides communicate through a global lock-free channel:
+ //!
+-//! - MCP tool calls → `send_command(OverlayCommand)` → `CMD_TX` (SyncSender)
+-//! - main thread → `run_on_main_thread()` → drains `CMD_RX` every frame
+-//!
+-//! The render loop uses a GCD background thread at ~60 fps.  Each tick it
+-//! renders the animation state into a `tiny_skia::Pixmap`, converts to a
+-//! `CGImage`, and dispatches `CALayer.setContents` back to the main queue.
++//! The render thread consumes tool commands and paints animation frames at
++//! up to 60 Hz. The main queue presents each frame in the cursor's own window,
++//! at the target's level and directly above it.
+ //!
+ //! ## Coordinate system
+ //!
+ //! All coordinates are **screen points** with the **top-left origin**
+ //! (matching `OverlayCommand::MoveTo` and AX element coordinates).  The
+-//! Each display has a surface with its own backing scale. Global points are
+-//! translated to display-local tiles; AppKit frames use a bottom-left origin.
++//! The target point selects the display and backing scale. AppKit frames
++//! use a bottom-left origin.
+ //!
+ //! ## Cross-platform note (2026-05 dedup audit)
+ //!
+@@ -38,9 +35,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Mutex, OnceLock};
+ use std::time::{Duration, Instant};
+ 
++use super::display_layout::DisplayLayout;
++use super::surface::{CursorFrame, CursorSurface, WindowPin};
++use crate::windows::{WindowBounds, WindowDescription};
++
+ use cursor_overlay::{
+     CursorConfig, CursorKey, KeyedOverlayCommand, MotionConfig, MsgOutcome, OverlayCommand,
+-    OverlayMsg, RenderEntry, RenderStateCore, ScreenFrame, SurfaceGeometry, ZOrderEnforcer,
++    OverlayMsg, RenderEntry, RenderStateCore, ScreenFrame, SurfaceGeometry,
+ };
+ 
+ // ── Arrival-signal channels (one waiter slot per cursor key) ──────────────
+@@ -141,7 +142,8 @@ fn install_activation_repin_observer() {
+     use objc2::msg_send;
+     use objc2::runtime::AnyObject;
+     use objc2_app_kit::{
+-        NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
++        NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
++        NSWorkspaceDidActivateApplicationNotification,
+     };
+     use objc2_foundation::{NSNotification, NSOperationQueue};
+     use std::ptr::NonNull;
+@@ -161,6 +163,7 @@ fn install_activation_repin_observer() {
+         let pid: i32 = unsafe { msg_send![app, processIdentifier] };
+         repin_on_application_activation(pid, own_pid);
+     });
++    let space = RcBlock::new(|_: NonNull<NSNotification>| request_repin());
+     unsafe {
+         let center = NSWorkspace::sharedWorkspace().notificationCenter();
+         let queue = NSOperationQueue::new();
+@@ -173,6 +176,13 @@ fn install_activation_repin_observer() {
+         );
+         // Process-lifetime observer: never torn down.
+         std::mem::forget(token);
++        let space_token = center.addObserverForName_object_queue_usingBlock(
++            Some(NSWorkspaceActiveSpaceDidChangeNotification),
++            None,
++            Some(&queue),
++            &space,
++        );
++        std::mem::forget(space_token);
+         std::mem::forget(queue);
+     }
+ }
+@@ -187,23 +197,13 @@ pub(crate) fn take_repin_request() -> bool {
+     REPIN_REQUESTED.swap(false, Ordering::AcqRel)
+ }
+ 
+-/// Whether the render loop re-orders the overlay above `pinned` this frame.
+-fn should_repin(
+-    pinned: Option<u64>,
+-    pin_changed: bool,
+-    requested: bool,
+-    repin_frames: u32,
+-) -> bool {
+-    pinned.is_some() && (pin_changed || requested || repin_frames >= 60)
+-}
+-
+ pub(crate) fn is_overlay_window(window_id: u32) -> bool {
+     window_id != 0 && OVERLAY_WINDOW_IDS.lock().unwrap().contains(&window_id)
+ }
+ 
+-/// Main-display overlay, for the main-display capture exclusion filter.
+-pub(crate) fn overlay_window_id() -> Option<u32> {
+-    OVERLAY_WINDOW_IDS.lock().unwrap().first().copied()
++/// A display capture excludes every live cursor surface.
++pub(crate) fn overlay_window_ids() -> Vec<u32> {
++    OVERLAY_WINDOW_IDS.lock().unwrap().clone()
+ }
+ 
+ /// Whether the last composed frame could hold visible pixels, and when that
+@@ -247,7 +247,9 @@ fn contains(f: ScreenFrame, (x, y): (f64, f64)) -> bool {
+ 
+ #[cfg(test)]
+ fn paint_main_screen(pm: &mut tiny_skia::Pixmap, map: &RenderMap, origin: (f64, f64), scale: f32) {
+-    paint_surface(pm, map, origin, scale, main_geometry(map).frame);
++    for state in map.cursors.values() {
++        paint_cursor(pm, &state.core, origin, scale, main_geometry(map).frame);
++    }
+ }
+ 
+ fn finite_position(pos: (f64, f64)) -> bool {
+@@ -255,34 +257,25 @@ fn finite_position(pos: (f64, f64)) -> bool {
+ }
+ 
+ fn cursor_may_paint(state: &RenderState) -> bool {
+-    state.core.cfg.enabled
+-        && state.core.visible
+-        && state.core.placed
+-        && state.core.idle_alpha > 0.0
+-        && finite_position(state.core.pos)
++    state.core.cfg.enabled && state.core.is_revealed() && finite_position(state.core.pos)
+ }
+ 
+-/// Paint cursor art into a display tile at a global top-left origin.
+-/// Only the display containing the anchor paints the session badge.
+-fn paint_surface(
++fn paint_cursor(
+     pm: &mut tiny_skia::Pixmap,
+-    map: &RenderMap,
++    core: &RenderStateCore,
+     origin: (f64, f64),
+     backing_scale: f32,
+     frame: ScreenFrame,
+ ) {
+-    for rs in map.cursors.values() {
+-        if !finite_position(rs.core.pos) {
+-            continue;
+-        }
++    if finite_position(core.pos) {
+         cursor_overlay::render_state::paint_cursor_with_badge(
+             pm,
+-            &rs.core,
++            core,
+             origin.0,
+             origin.1,
+             None,
+             backing_scale,
+-            contains(frame, rs.core.pos),
++            contains(frame, core.pos),
+         );
+     }
+ }
+@@ -294,7 +287,7 @@ fn paint_surface(
+ /// nothing paints.
+ #[cfg(test)]
+ fn paint_bounds(map: &RenderMap) -> Option<[f64; 4]> {
+-    paint_bounds_for(map, main_geometry(map))
++    paint_bounds_for(map.cursors.values().map(|s| &s.core), main_geometry(map))
+ }
+ 
+ #[cfg(test)]
+@@ -305,7 +298,10 @@ fn main_geometry(map: &RenderMap) -> SurfaceGeometry {
+     )
+ }
+ 
+-fn paint_bounds_for(map: &RenderMap, geometry: SurfaceGeometry) -> Option<[f64; 4]> {
++fn paint_bounds_for<'a>(
++    cursors: impl Iterator<Item = &'a RenderStateCore>,
++    geometry: SurfaceGeometry,
++) -> Option<[f64; 4]> {
+     let mut bounds: Option<[f64; 4]> = None;
+     let mut add = |[x0, y0, x1, y1]: [f64; 4]| {
+         if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
+@@ -319,8 +315,7 @@ fn paint_bounds_for(map: &RenderMap, geometry: SurfaceGeometry) -> Option<[f64;
+     let f = geometry.frame;
+     let (ox, oy, w, h) = (f.x, f.y, f.width, f.height);
+     let scale = geometry.scale.max(1.0);
+-    for rs in map.cursors.values() {
+-        let core = &rs.core;
++    for core in cursors {
+         if !finite_position(core.pos) || !core.is_revealed() || core.pinned_target_off_workspace {
+             continue;
+         }
+@@ -383,14 +378,24 @@ fn paint_tile(map: &RenderMap) -> Option<PaintTile> {
+     paint_tile_for(map, main_geometry(map))
+ }
+ 
++#[cfg(test)]
+ fn paint_tile_for(map: &RenderMap, geometry: SurfaceGeometry) -> Option<PaintTile> {
+-    let [left, top, right, bottom] = paint_bounds_for(map, geometry)?;
++    paint_tile_from(|| map.cursors.values().map(|s| &s.core), geometry)
++}
++
++fn paint_tile_from<'a, I>(cursors: impl Fn() -> I, geometry: SurfaceGeometry) -> Option<PaintTile>
++where
++    I: Iterator<Item = &'a RenderStateCore>,
++{
++    let [left, top, right, bottom] = paint_bounds_for(cursors(), geometry)?;
+     let scale = geometry.scale.max(1.0);
+     let mut pixmap = tiny_skia::Pixmap::new(
+         ((right - left) * scale).ceil() as u32,
+         ((bottom - top) * scale).ceil() as u32,
+     )?;
+-    paint_surface(&mut pixmap, map, (left, top), scale as f32, geometry.frame);
++    for core in cursors() {
++        paint_cursor(&mut pixmap, core, (left, top), scale as f32, geometry.frame);
++    }
+     Some(PaintTile {
+         frame: [
+             left - geometry.frame.x,
+@@ -406,9 +411,7 @@ fn paint_tile_for(map: &RenderMap, geometry: SurfaceGeometry) -> Option<PaintTil
+ /// Screen-global geometry kept beside the shared keyed render map
+ /// ([`cursor_overlay::RenderMap`], which owns the per-session lifecycle:
+ /// lazy creation, stable z-order, tombstones, revival, and the default guard).
+-/// Written in `run_appkit`, then refitted by the render loop whenever the
+-/// display geometry is supplied separately to each surface. These dimensions
+-/// are retained for the full-frame reference renderer in tests.
++/// The test renderer uses these dimensions for its full-frame reference.
+ #[cfg_attr(not(test), allow(dead_code))]
+ struct MacScreen {
+     win_w: f64,
+@@ -424,13 +427,12 @@ struct MacScreen {
+ type RenderMap = cursor_overlay::RenderMap<RenderState, MacScreen>;
+ 
+ /// Drain one message into the shared map, releasing a removed session's
+-/// arrival waiter. Returns the commanded key for z-order pinning.
+-fn apply_msg(map: &mut RenderMap, msg: OverlayMsg) -> Option<CursorKey> {
++/// arrival waiter.
++fn apply_msg(map: &mut RenderMap, msg: OverlayMsg) {
+     let outcome = map.apply_msg(msg);
+     if let MsgOutcome::Removed { key, .. } = &outcome {
+         arrival_cancel(key);
+     }
+-    outcome.applied_key().cloned()
+ }
+ 
+ /// Initialise global overlay state (call once, before run_on_main_thread).
+@@ -806,12 +808,28 @@ pub fn run_on_main_thread() {
+ 
+ struct RenderState {
+     core: RenderStateCore,
++    /// Window origin when an action supplied its screen coordinates. The
++    /// animation stays in that coordinate system when the window moves.
++    target_origin: Option<(f64, f64)>,
++}
++
++fn bounds_origin(bounds: &WindowBounds) -> (f64, f64) {
++    (bounds.x, bounds.y)
++}
++
++fn own_bounds(wid: u32) -> Option<WindowBounds> {
++    crate::input::skylight::window_own_bounds(wid)
++}
++
++fn window_id(id: u64) -> Option<u32> {
++    u32::try_from(id).ok().filter(|&id| id != 0)
+ }
+ 
+ impl RenderEntry for RenderState {
+     fn from_config(cfg: CursorConfig) -> Self {
+         RenderState {
+             core: RenderStateCore::new(cfg),
++            target_origin: None,
+         }
+     }
+ 
+@@ -837,19 +855,20 @@ impl RenderEntry for RenderState {
+         //     from the current position so the animation is continuous).
+         //   - ClickPulse only updates `self.pos` if the cursor is still at
+         //     the sentinel (otherwise the animation already landed it there).
+-        match cmd {
+-            OverlayCommand::PinAbove(wid) => {
+-                // The overlay window joins every Space, so a target on another
+-                // Space would otherwise animate over the user's current one at
+-                // that window's coordinates. Unknown membership keeps painting.
+-                self.core.pinned_target_off_workspace = u32::try_from(wid)
+-                    .ok()
+-                    .and_then(crate::windows::window_on_current_space_by_id)
+-                    == Some(false);
+-                self.core.apply_command_base(cmd, true, true)
++        if let OverlayCommand::PinAbove(wid) = &cmd {
++            if self.core.pinned_wid != Some(*wid) {
++                if self.core.pinned_wid.is_some() {
++                    self.core.placed = false;
++                    self.core.cancel_motion();
++                    self.core.click_age = None;
++                }
++                self.target_origin = None;
+             }
+-            other => self.core.apply_command_base(other, true, true),
++        } else if matches!(&cmd, OverlayCommand::Unpin) {
++            self.target_origin = None;
+         }
++        let cmd = self.position_command(cmd);
++        self.core.apply_command_base(cmd, true, true)
+     }
+ 
+     /// The shared predicate (glide, spring, pulse, badge, resting motion,
+@@ -862,388 +881,337 @@ impl RenderEntry for RenderState {
+     }
+ }
+ 
+-// ── AppKit / CGImage plumbing ─────────────────────────────────────────────
+-
+-#[derive(Clone, Copy)]
+-struct DisplaySurface {
+-    geometry: SurfaceGeometry,
+-    win_ptr: usize,
+-    layer_ptr: usize,
+-    window_id: u32,
+-}
+-
+-/// AppKit window creation and disposal are confined to its main queue.
+-unsafe fn create_surface(
+-    d: super::display_layout::DisplayGeometry,
+-    primary_height: f64,
+-) -> Option<DisplaySurface> {
+-    use objc2::runtime::AnyObject;
+-    use objc2::{class, msg_send};
+-    let screen_frame = d.appkit_frame(primary_height);
+-    // ---- NSWindow: single alloc + initWithContentRect:... ----
+-    let win: *mut AnyObject = {
+-        let allocated: *mut AnyObject = msg_send![class!(NSWindow), alloc];
+-        // NSWindowStyleMaskBorderless = 0
+-        // NSBackingStoreBuffered = 2
+-        let w: *mut AnyObject = msg_send![allocated,
+-            initWithContentRect: screen_frame
+-            styleMask: 0u64
+-            backing: 2u64
+-            defer: false
+-        ];
+-        w
+-    };
+-    if win.is_null() {
+-        return None;
++impl RenderState {
++    fn position_command(&mut self, cmd: OverlayCommand) -> OverlayCommand {
++        let Some(wid) = self.core.pinned_wid.and_then(window_id) else {
++            return cmd;
++        };
++        if !matches!(
++            &cmd,
++            OverlayCommand::MoveTo { .. }
++                | OverlayCommand::SnapTo { .. }
++                | OverlayCommand::ClickPulse { .. }
++        ) {
++            return cmd;
++        }
++        let Some((x, y)) = own_bounds(wid).as_ref().map(bounds_origin) else {
++            return cmd;
++        };
++        let (base_x, base_y) = *self.target_origin.get_or_insert((x, y));
++        let (dx, dy) = (x - base_x, y - base_y);
++        match cmd {
++            OverlayCommand::MoveTo {
++                x,
++                y,
++                end_heading_radians,
++                target,
++            } => OverlayCommand::MoveTo {
++                x: x - dx,
++                y: y - dy,
++                end_heading_radians,
++                target: target.map(|[x, y, w, h]| [x - dx, y - dy, w, h]),
++            },
++            OverlayCommand::SnapTo {
++                x,
++                y,
++                heading_radians,
++            } => OverlayCommand::SnapTo {
++                x: x - dx,
++                y: y - dy,
++                heading_radians,
++            },
++            OverlayCommand::ClickPulse { x, y } => OverlayCommand::ClickPulse {
++                x: x - dx,
++                y: y - dy,
++            },
++            other => other,
++        }
+     }
+ 
+-    let _: () = msg_send![win, setOpaque: false];
+-    let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+-    let _: () = msg_send![win, setBackgroundColor: clear];
+-    let _: () = msg_send![win, setHasShadow: false];
+-    let _: () = msg_send![win, setIgnoresMouseEvents: true];
+-    // NSWindowSharingReadOnly = 1. AppKit documents this as the default, but
+-    // set it explicitly for the transparent agent overlay so ScreenCaptureKit
+-    // includes browser-session cursors in Cua Driver recordings. Tahoe can
+-    // otherwise show the overlay live while omitting it from an in-process
+-    // display recording.
+-    let _: () = msg_send![win, setSharingType: 1u64];
+-    // NSNormalWindowLevel = 0.  The overlay lives at the normal window level so
+-    // it appears in CGWindowList layer=0 results (which agents inspect via
+-    // list_windows).  Z-ordering above the target is managed dynamically via
+-    // orderWindow:relativeTo: (see dispatch_pin_above / render_loop repin).
+-    let _: () = msg_send![win, setLevel: 0i64];
+-    // NSWindowCollectionBehaviorCanJoinAllSpaces(1<<0) | FullScreenAuxiliary(1<<8) | Stationary(1<<4)
+-    let _: () = msg_send![win, setCollectionBehavior: (1u64 | (1<<8) | (1<<4))];
+-    let _: () = msg_send![win, setReleasedWhenClosed: false];
+-    let _: () = msg_send![win, setHidesOnDeactivate: false];
+-
+-    // ---- Layer-backed content view ----
+-    let content_view: *mut AnyObject = msg_send![win, contentView];
+-    let _: () = msg_send![content_view, setWantsLayer: true];
+-    let layer: *mut AnyObject = msg_send![content_view, layer];
+-
+-    let tile_layer: *mut AnyObject = msg_send![class!(CALayer), new];
+-    let _: () = msg_send![layer, addSublayer: tile_layer];
+-
+-    let number: isize = msg_send![win, windowNumber];
+-    let _: () = msg_send![tile_layer, release]; // owned by the root layer
+-    let _: () = msg_send![win, orderFrontRegardless];
+-    Some(DisplaySurface {
+-        geometry: d.surface_geometry(),
+-        win_ptr: win as usize,
+-        layer_ptr: tile_layer as usize,
+-        window_id: u32::try_from(number).ok()?,
+-    })
+-}
+-
+-fn on_appkit<T: Send, F: FnOnce() -> T + Send>(work: F) -> T {
+-    use std::ffi::c_void;
+-    #[link(name = "System", kind = "framework")]
+-    extern "C" {
+-        static _dispatch_main_q: u8;
+-        fn dispatch_sync_f(
+-            queue: *const c_void,
+-            context: *mut c_void,
+-            work: unsafe extern "C" fn(*mut c_void),
+-        );
++    fn target_offset(&self, scene: &Scene, wid: u32) -> Option<(f64, f64)> {
++        let (x, y) = self.target_origin?;
++        let own = scene.targets.get(&wid)?.as_ref()?;
++        Some((own.x - x, own.y - y))
+     }
+-    unsafe extern "C" fn invoke<F: FnOnce() -> T, T>(ctx: *mut c_void) {
+-        let (work, result) = &mut *(ctx as *mut (Option<F>, Option<T>));
+-        *result = Some(work.take().unwrap()());
+-    }
+-    let mut context = (Some(work), None);
+-    unsafe {
+-        dispatch_sync_f(
+-            &raw const _dispatch_main_q as *const c_void,
+-            &mut context as *mut _ as *mut c_void,
+-            invoke::<F, T>,
++
++    fn frame(&self, layout: &DisplayLayout, scene: &Scene) -> Option<CursorFrame> {
++        if !cursor_may_paint(self) {
++            return None;
++        }
++        let (x, y) =
++            cursor_overlay::pointer_for_anchor(self.core.pos.0, self.core.pos.1, self.core.heading);
++        // The desktop cursor describes work in a window. A point without
++        // a target has no safe position in the compositor stack.
++        let wid = self.core.pinned_wid.and_then(window_id)?;
++        let index = scene
++            .windows
++            .iter()
++            .position(|window| window.window_id == wid)?;
++        let target = &scene.windows[index];
++        let (dx, dy) = self.target_offset(scene, wid)?;
++        if !hotspot_visible(target, &scene.windows[..index], (x + dx, y + dy)) {
++            return None;
++        }
++        let pin = WindowPin {
++            wid,
++            level: target.layer,
++        };
++        let display = layout.display_at(x + dx, y + dy)?;
++        let screen = display.surface_geometry();
++        // Painting in the animation's coordinate system moves the whole
++        // result (including action effects and the name tag) with the target.
++        let f = screen.frame;
++        let geometry = SurfaceGeometry::new(
++            ScreenFrame::new(f.x - dx, f.y - dy, f.width, f.height),
++            screen.scale,
+         );
++        let tile = paint_tile_from(|| std::iter::once(&self.core), geometry)?;
++        let [left, top, w, h] = tile.frame;
++        Some(CursorFrame {
++            pin,
++            x: f.x + left,
++            y: layout.primary_height()? - f.y - top - h,
++            w,
++            h,
++            scale: tile.scale,
++            pixels: tile.pixmap,
++        })
+     }
+-    context.1.unwrap()
+ }
+ 
+-unsafe fn dispose_surface(surface: DisplaySurface) {
+-    use objc2::msg_send;
+-    let win = surface.win_ptr as *mut objc2::runtime::AnyObject;
+-    let _: () = msg_send![win, orderOut: std::ptr::null::<objc2::runtime::AnyObject>()];
+-    let _: () = msg_send![win, close];
+-    let _: () = msg_send![win, release];
++#[derive(Default)]
++struct Scene {
++    windows: Vec<WindowDescription>,
++    targets: HashMap<u32, Option<WindowBounds>>,
+ }
+ 
+-unsafe fn rebuild_surfaces(
+-    layout: &super::display_layout::DisplayLayout,
+-    old: Vec<DisplaySurface>,
+-) -> Vec<DisplaySurface> {
+-    // Build the replacement before touching the live set. A transient display
+-    // reconfiguration or allocation failure must not remove working overlays.
+-    let mut surfaces = Vec::new();
+-    for d in &layout.displays {
+-        let Some(surface) = create_surface(*d, layout.primary_height().unwrap_or(0.0)) else {
+-            for surface in surfaces {
+-                dispose_surface(surface);
++impl Scene {
++    fn read(map: &RenderMap) -> Self {
++        let windows = crate::windows::on_screen_descriptions();
++        let mut targets = HashMap::new();
++        for state in map.cursors.values().filter(|s| cursor_may_paint(s)) {
++            if let Some(wid) = state.core.pinned_wid.and_then(window_id) {
++                targets.entry(wid).or_insert_with(|| {
++                    let listed = windows.iter().find(|window| window.window_id == wid)?;
++                    let own = own_bounds(wid)?;
++                    if crate::windows::presented_scaled(&listed.bounds, &own)
++                        || crate::windows::window_on_current_space_by_id(wid) == Some(false)
++                    {
++                        return None;
++                    }
++                    Some(own)
++                });
+             }
+-            return old;
+-        };
+-        surfaces.push(surface);
+-    }
+-    // Main queue is FIFO: pending old-layer presentations finish before disposal.
+-    for surface in old {
+-        dispose_surface(surface);
++        }
++        Self { windows, targets }
+     }
+-    *OVERLAY_WINDOW_IDS.lock().unwrap() = surfaces.iter().map(|s| s.window_id).collect();
+-    *DISPLAY_LAYOUT.lock().unwrap() = Some(layout.clone());
+-    surfaces
++}
++
++fn hotspot_visible(
++    target: &WindowDescription,
++    above: &[WindowDescription],
++    point: (f64, f64),
++) -> bool {
++    let has_point = |bounds: &WindowBounds| {
++        contains(
++            ScreenFrame::new(bounds.x, bounds.y, bounds.width, bounds.height),
++            point,
++        )
++    };
++    target.is_on_screen
++        && target.alpha > 0.0
++        && has_point(&target.bounds)
++        && !above.iter().any(|window| {
++            // Transparent utility surfaces at higher levels cannot be
++            // classified by their rectangular bounds. The compositor
++            // handles those via the actual window order.
++            window.layer == target.layer
++                && window.is_on_screen
++                && window.alpha > 0.05
++                && window.pid != std::process::id() as i32
++                && has_point(&window.bounds)
++        })
+ }
+ 
+ unsafe fn run_appkit(_cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMsg>) {
+     use objc2::runtime::AnyObject;
+     use objc2::{class, msg_send};
+ 
+-    // ---- NSApplication ----
+-    // Verify main thread (MainThreadMarker is a zero-size compile-time token).
+     let _mtm = objc2_foundation::MainThreadMarker::new()
+         .expect("run_appkit must be called from the main thread");
+-
+-    // AppKit uses Text Input Sources on this thread from here on.
+     crate::input::input_source::main_thread_runs_event_loop();
+     let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+-    // NSApplicationActivationPolicyProhibited = 2 (no Dock icon, no menu bar, never active)
+-    // setActivationPolicy: returns BOOL (success), not void.
+     let _: bool = msg_send![app, setActivationPolicy: 2i64];
+-    // Finish launching without presenting a UI (needed for NSApp.run())
++    let policy: i64 = msg_send![app, activationPolicy];
++    if policy != 2 {
++        // The input process can still run when AppKit will not guarantee
++        // that its visual feedback is non-activating.
++        tracing::warn!("cursor overlay requires prohibited activation policy");
++        loop {
++            std::thread::park();
++        }
++    }
+     let _: () = msg_send![app, finishLaunching];
+ 
+     let Ok(layout) = super::display_layout::active_layout(0) else {
+         return;
+     };
+-    let surfaces = rebuild_surfaces(&layout, Vec::new());
++    *DISPLAY_LAYOUT.lock().unwrap() = Some(layout.clone());
+     RENDER_LOOP_RUNNING.store(true, Ordering::Release);
+     std::thread::spawn(move || {
+-        render_loop(surfaces, layout, rx);
++        render_loop(layout, rx);
+         RENDER_LOOP_RUNNING.store(false, Ordering::Release);
+     });
+ 
+     install_activation_repin_observer();
+-
+-    // ---- NSApplication run loop (blocks until process exits) ----
+     let _: () = msg_send![app, run];
+     OVERLAY_WINDOW_IDS.lock().unwrap().clear();
+ }
+ 
+-fn render_loop(
+-    mut surfaces: Vec<DisplaySurface>,
+-    mut layout: super::display_layout::DisplayLayout,
+-    rx: std::sync::mpsc::Receiver<OverlayMsg>,
+-) {
+-    let target_frame_ms = Duration::from_millis(16); // ~60 fps while pixels can change
+-    let hover_poll_ms = Duration::from_millis(80);
++fn render_loop(mut layout: DisplayLayout, rx: std::sync::mpsc::Receiver<OverlayMsg>) {
++    const FRAME: Duration = Duration::from_millis(16);
++    const SCENE_REFRESH: Duration = Duration::from_millis(50);
++    const DISPLAY_REFRESH: Duration = Duration::from_millis(250);
++    let mut surfaces: HashMap<CursorKey, CursorSurface> = HashMap::new();
++    let mut scene = Scene::default();
++    let mut last_scene: Option<Instant> = None;
+     let mut last_tick = Instant::now();
+-    let mut frame_tick_needed = false;
+-    let mut hover_poll_needed = false;
+-    // Repin bookkeeping: track last pinned wid and a frame counter for
+-    // the periodic defensive-repin (every ~60 active frames ≈ 1 s).
+-    let mut last_pinned: Option<u64> = None;
+-    let mut repin_frames: u32 = 0;
+-    let mut last_display_check = Instant::now();
++    let mut last_display_check = last_tick;
++    let mut animating = false;
++    let mut watching = false;
+ 
+     loop {
+-        // When no cursor animation/fade is active, block until the MCP side
+-        // sends a command. This is the idle-server fast path: no fullscreen
+-        // pixmap allocation, no CGImage conversion, no 60fps wakeup.
+-        let (first_msg, hover_poll_tick) = if frame_tick_needed {
+-            (None, hover_poll_needed)
+-        } else if hover_poll_needed {
+-            match rx.recv_timeout(hover_poll_ms) {
+-                Ok(msg) => (Some(msg), true),
+-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (None, true),
+-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+-            }
++        let first_msg = if animating {
++            None
+         } else {
+-            match rx.recv_timeout(Duration::from_millis(250)) {
+-                Ok(msg) => (Some(msg), false),
+-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (None, false),
+-                Err(_) => break,
++            let wait = if watching {
++                SCENE_REFRESH
++            } else {
++                DISPLAY_REFRESH
++            };
++            match rx.recv_timeout(wait) {
++                Ok(msg) => Some(msg),
++                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
++                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+             }
+         };
+ 
+-        let woke_from_idle = first_msg.is_some();
+         let now = Instant::now();
+-        let dt = if woke_from_idle {
+-            // The blocking recv() above can span an arbitrarily long idle period.
+-            // Do not charge that time to the first animation tick after a command;
+-            // let the wake-up frame render the newly-applied state at t=0.
++        let dt = if !animating && first_msg.is_some() {
+             0.0
+         } else {
+             now.duration_since(last_tick).as_secs_f64().min(0.05)
+         };
+         last_tick = now;
+-
+         let mut refit = false;
+-        if last_display_check.elapsed() >= Duration::from_millis(250) {
++        if now.duration_since(last_display_check) >= DISPLAY_REFRESH {
+             last_display_check = now;
+             if let Ok(reading) = super::display_layout::active_layout(layout.generation) {
+-                if surfaces.is_empty() || reading != layout {
+-                    surfaces = on_appkit(move || unsafe { rebuild_surfaces(&reading, surfaces) });
+-                    if let Some(applied) = DISPLAY_LAYOUT.lock().unwrap().clone() {
+-                        layout = applied;
+-                    }
++                if reading != layout {
++                    *DISPLAY_LAYOUT.lock().unwrap() = Some(reading.clone());
++                    layout = reading;
+                     refit = true;
+                 }
+             }
+         }
+ 
+-        // ── Phase 1: drain + tick all cursors (one lock acquisition) ──────
+-        // `pinned_wid` follows the most-recently-updated cursor: a single
+-        // NSWindow can occupy only one z-band, so the last-active cursor's
+-        // target wins. `arrived` collects the keys whose path just ended.
+-        let (
+-            pinned_wid,
+-            raise_unpinned,
+-            arrived,
+-            had_msg,
+-            hover_changed,
+-            next_frame_tick_needed,
+-            next_hover_poll_needed,
+-        ) = {
+-            let mut guard = RENDER.lock().unwrap();
+-            match guard.as_mut() {
+-                Some(map) => {
+-                    // Drain via get-or-create; track the last-touched key so we
+-                    // can read its pinned_wid after ticking.
+-                    let mut last_key: Option<CursorKey> = None;
+-                    let mut had_msg = false;
+-                    if let Some(msg) = first_msg {
+-                        had_msg = true;
+-                        if let Some(k) = apply_msg(map, msg) {
+-                            last_key = Some(k);
+-                        }
+-                    }
+-                    while let Ok(msg) = rx.try_recv() {
+-                        had_msg = true;
+-                        if let Some(k) = apply_msg(map, msg) {
+-                            last_key = Some(k);
+-                        }
+-                    }
+-                    // Tick every cursor while an animation/fade is in progress
+-                    // or immediately after a command changed render state. The
+-                    // latter lets a just-created path/click/focus rect start on
+-                    // this frame without waiting for the next 16ms tick.
+-                    let mut arrived: Vec<CursorKey> = Vec::new();
+-                    if frame_tick_needed || had_msg {
+-                        arrived = map.tick_all(dt);
+-                    }
+-                    let pointer = if hover_poll_tick
+-                        || map
+-                            .cursors
+-                            .values()
+-                            .any(|rs| rs.core.session_badge_needs_hover_poll())
+-                    {
+-                        hardware_cursor_position()
+-                    } else {
+-                        None
+-                    };
+-                    let mut hover_changed = false;
+-                    if pointer.is_some() || hover_poll_tick {
+-                        for rs in map.cursors.values_mut() {
+-                            hover_changed |= rs.core.update_session_badge_hover(pointer);
+-                        }
+-                    }
+-                    let pinned = last_key
+-                        .as_ref()
+-                        .and_then(|k| map.cursors.get(k))
+-                        .map(|rs| rs.core.pinned_wid)
+-                        .unwrap_or(last_pinned);
+-                    let raise_unpinned = last_key
+-                        .as_ref()
+-                        .and_then(|k| map.cursors.get(k))
+-                        .is_some_and(cursor_is_externally_visible)
+-                        && pinned.is_none();
+-                    let next_frame_tick_needed = map.needs_frame_tick();
+-                    let next_hover_poll_needed = map
+-                        .cursors
+-                        .values()
+-                        .any(|rs| rs.core.session_badge_needs_hover_poll());
+-                    (
+-                        pinned,
+-                        raise_unpinned,
+-                        arrived,
+-                        had_msg,
+-                        hover_changed,
+-                        next_frame_tick_needed,
+-                        next_hover_poll_needed,
+-                    )
+-                }
+-                None => break,
+-            }
++        let mut guard = RENDER.lock().unwrap();
++        let Some(map) = guard.as_mut() else {
++            break;
+         };
+-
+-        // Fire arrival signals so each session's animate_cursor_to() unblocks.
+-        for k in &arrived {
+-            arrival_fire(k);
++        let had_msg = first_msg.is_some();
++        if let Some(msg) = first_msg {
++            apply_msg(map, msg);
+         }
+-
+-        // Repin: immediately on target change, then defensive every ~1 s while
+-        // the render loop is active. When quiescent, z-order is left unchanged
+-        // until the next command wakes the loop.
+-        if frame_tick_needed || had_msg {
+-            repin_frames += 1;
+-            let pin_changed = pinned_wid != last_pinned;
+-            last_pinned = pinned_wid;
+-            let requested = REPIN_REQUESTED.swap(false, Ordering::AcqRel);
+-            if should_repin(pinned_wid, pin_changed || refit, requested, repin_frames) {
+-                for surface in &surfaces {
+-                    MacZOrderEnforcer {
+-                        win_ptr: surface.win_ptr,
+-                    }
+-                    .reassert(pinned_wid);
+-                }
+-                repin_frames = 0;
+-            } else if raise_unpinned {
+-                // A direct move_cursor has no target window to pin against.
+-                // Raise the normal-level, click-through overlay without
+-                // activating the driver so a later foreground application
+-                // cannot cover a standalone session cursor.
+-                for surface in &surfaces {
+-                    dispatch_order_front(surface.win_ptr);
+-                }
+-                repin_frames = 0;
+-            } else if repin_frames >= 60 {
+-                repin_frames = 0;
++        let mut drained = false;
++        while let Ok(msg) = rx.try_recv() {
++            drained = true;
++            apply_msg(map, msg);
++        }
++        let dirty = had_msg || drained;
++        if dirty || animating {
++            for key in map.tick_all(dt) {
++                arrival_fire(&key);
+             }
+         }
++        let next_animating = map.needs_frame_tick();
++        watching = map
++            .cursors
++            .values()
++            .any(|state| state.core.pinned_wid.is_some() && cursor_may_paint(state));
++        let repin = REPIN_REQUESTED.swap(false, Ordering::AcqRel);
++        let refresh = watching
++            && (repin
++                || refit
++                || dirty
++                || last_scene.is_none_or(|last| now.duration_since(last) >= SCENE_REFRESH));
++        if refresh {
++            scene = Scene::read(map);
++            last_scene = Some(now);
++        } else if !watching {
++            last_scene = None;
++        }
+ 
+-        // ── Phase 2: composite one tile per display ─────────────────
+-        // Render only when a command arrived or the previous/next tick can
+-        // change pixels. A final frame is emitted as animations/fades finish so
+-        // the layer is left in the completed/cleared state before blocking.
+-        if had_msg || refit || hover_changed || frame_tick_needed || next_frame_tick_needed {
+-            let tiles = {
+-                let guard = RENDER.lock().unwrap();
+-                let Some(map) = guard.as_ref() else {
+-                    break;
+-                };
+-                note_overlay_frame(map.cursors.values().any(cursor_may_paint));
+-                surfaces
+-                    .iter()
+-                    .map(|surface| (surface.layer_ptr, paint_tile_for(map, surface.geometry)))
+-                    .collect::<Vec<_>>()
+-            };
+-            for (layer, tile) in tiles {
+-                dispatch_set_layer_contents(layer, tile);
++        if dirty
++            || refit
++            || refresh
++            || animating
++            || next_animating
++            || (!watching && !surfaces.is_empty())
++        {
++            let pointer = map
++                .cursors
++                .values()
++                .any(|state| state.core.session_badge_needs_hover_poll())
++                .then(hardware_cursor_position)
++                .flatten();
++            let mut frames = Vec::new();
++            for (key, state) in map.cursors.iter_mut() {
++                let (dx, dy) = state
++                    .core
++                    .pinned_wid
++                    .and_then(window_id)
++                    .and_then(|id| state.target_offset(&scene, id))
++                    .unwrap_or_default();
++                state
++                    .core
++                    .update_session_badge_hover(pointer.map(|(x, y)| (x - dx, y - dy)));
++                let frame = state.frame(&layout, &scene);
++                if let Some(frame) = frame {
++                    frames.push((key.clone(), frame));
++                }
+             }
++            let stack = refresh.then(|| scene.windows.clone());
++            drop(guard);
++            surfaces = super::surface::on_appkit(move || {
++                let mut current = HashMap::new();
++                for (key, frame) in frames {
++                    let surface = surfaces.remove(&key).or_else(CursorSurface::new);
++                    if let Some(mut surface) = surface {
++                        surface.present(frame, stack.as_deref());
++                        current.insert(key, surface);
++                    }
++                }
++                drop(surfaces);
++                *OVERLAY_WINDOW_IDS.lock().unwrap() =
++                    current.values().map(CursorSurface::id).collect();
++                note_overlay_frame(current.values().any(CursorSurface::is_shown));
++                current
++            });
+         }
+ 
+-        frame_tick_needed = next_frame_tick_needed;
+-        hover_poll_needed = next_hover_poll_needed;
+-        if frame_tick_needed {
+-            // Sleep remainder of frame budget.
+-            let elapsed = Instant::now().duration_since(last_tick);
+-            if let Some(remaining) = target_frame_ms.checked_sub(elapsed) {
++        animating = next_animating;
++        if animating {
++            if let Some(remaining) = FRAME.checked_sub(last_tick.elapsed()) {
+                 std::thread::sleep(remaining);
+             }
+         }
+     }
++    super::surface::on_appkit(move || {
++        drop(surfaces);
++        OVERLAY_WINDOW_IDS.lock().unwrap().clear();
++        note_overlay_frame(false);
++    });
+ }
+ 
+ fn hardware_cursor_position() -> Option<(f64, f64)> {
+@@ -1266,243 +1234,9 @@ fn cursor_is_externally_visible(state: &RenderState) -> bool {
+         && state.core.idle_alpha >= 0.004
+ }
+ 
+-/// Place `tile` on the tile `CALayer` via `dispatch_async(main_queue, ...)`;
+-/// `None` clears it.
+-fn dispatch_set_layer_contents(layer_ptr: usize, tile: Option<PaintTile>) {
+-    let (cg_image_ptr, frame, scale) = match tile {
+-        Some(tile) => match pixmap_to_cgimage(&tile.pixmap) {
+-            Some(p) => (p, tile.frame, tile.scale),
+-            None => return,
+-        },
+-        None => (0, [0.0; 4], 1.0),
+-    };
+-
+-    // Box the payload for the C callback.
+-    let payload = Box::new((layer_ptr, cg_image_ptr, frame, scale));
+-
+-    // GCD symbols from libdispatch (part of the macOS system library stubs).
+-    // `dispatch_get_main_queue()` is an inline C function; the underlying
+-    // symbol is `_dispatch_main_q`, a *struct* (not a pointer).
+-    // We declare it as `u8` (opaque placeholder) and take its ADDRESS to
+-    // obtain the `dispatch_queue_t` (pointer to the struct).
+-    #[link(name = "System", kind = "framework")]
+-    extern "C" {
+-        // Opaque placeholder — we only ever take &_dispatch_main_q, never read it.
+-        static _dispatch_main_q: u8;
+-        fn dispatch_async_f(
+-            queue: *const c_void,
+-            context: *mut c_void,
+-            work: unsafe extern "C" fn(*mut c_void),
+-        );
+-    }
+-
+-    unsafe extern "C" fn set_contents_cb(ctx: *mut c_void) {
+-        use objc2::runtime::AnyObject;
+-        use objc2::{class, msg_send};
+-        use objc2_foundation::{NSPoint, NSRect, NSSize};
+-
+-        let (layer_ptr, cg_image_ptr, [x, top, w, h], scale): (usize, usize, [f64; 4], f64) =
+-            *Box::from_raw(ctx as *mut _);
+-        let layer = layer_ptr as *mut AnyObject;
+-        // A standalone layer animates frame and contents changes by default.
+-        let _: () = msg_send![class!(CATransaction), begin];
+-        let _: () = msg_send![class!(CATransaction), setDisableActions: true];
+-        if cg_image_ptr != 0 {
+-            let root: *mut AnyObject = msg_send![layer, superlayer];
+-            let flipped: bool = msg_send![root, isGeometryFlipped];
+-            let bounds: NSRect = msg_send![root, bounds];
+-            let y = if flipped {
+-                top
+-            } else {
+-                bounds.size.height - top - h
+-            };
+-            let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
+-            let _: () = msg_send![layer, setContentsScale: scale];
+-            let _: () = msg_send![layer, setFrame: frame];
+-        }
+-        // setContents: expects an `id` (type '@'), not a raw void pointer.
+-        // CGImageRef is toll-free bridged to NSObject, so we cast it to *mut AnyObject.
+-        let cg_id = cg_image_ptr as *mut AnyObject;
+-        let _: () = msg_send![layer, setContents: cg_id];
+-        let _: () = msg_send![class!(CATransaction), commit];
+-        if cg_image_ptr != 0 {
+-            // Release the CGImage ref we retained in pixmap_to_cgimage.
+-            CGImageRelease(cg_image_ptr as *mut c_void);
+-        }
+-    }
+-
+-    extern "C" {
+-        fn CGImageRelease(image: *mut c_void);
+-    }
+-
+-    unsafe {
+-        // &_dispatch_main_q is the queue pointer (same as dispatch_get_main_queue()).
+-        let main_queue = &raw const _dispatch_main_q as *const c_void;
+-        dispatch_async_f(
+-            main_queue,
+-            Box::into_raw(payload) as *mut c_void,
+-            set_contents_cb,
+-        );
+-    }
+-}
+-
+-/// Raise the normal-level overlay without activating the driver application.
+-///
+-/// This is used only for an externally visible cursor with no target window.
+-/// Target-bound actions continue to use [`dispatch_pin_above`] so background
+-/// delivery remains below unrelated foreground applications.
+-fn dispatch_order_front(win_ptr: usize) {
+-    use std::ffi::c_void;
+-
+-    #[link(name = "System", kind = "framework")]
+-    extern "C" {
+-        static _dispatch_main_q: u8;
+-        fn dispatch_async_f(
+-            queue: *const c_void,
+-            context: *mut c_void,
+-            work: unsafe extern "C" fn(*mut c_void),
+-        );
+-    }
+-
+-    unsafe extern "C" fn order_front_cb(ctx: *mut c_void) {
+-        let win_ptr = *Box::from_raw(ctx as *mut usize);
+-        let win = win_ptr as *mut objc2::runtime::AnyObject;
+-        let _: () = objc2::msg_send![win, orderFrontRegardless];
+-    }
+-
+-    let payload = Box::new(win_ptr);
+-    unsafe {
+-        let main_queue = &raw const _dispatch_main_q as *const c_void;
+-        dispatch_async_f(
+-            main_queue,
+-            Box::into_raw(payload) as *mut c_void,
+-            order_front_cb,
+-        );
+-    }
+-}
+-
+-/// Order the overlay NSWindow just above `target_wid` in the global window
+-/// server list.  Called from the render thread; dispatches to the main queue
+-/// (AppKit must be used on the main thread).
+-///
+-/// `NSWindowAbove = 1`; `orderWindow:relativeTo:` accepts any CGWindowID as
+-/// the `relativeTo` argument — it works cross-application via CGS.
+-fn target_is_frontmost_visible_window(
+-    target_wid: u64,
+-    frontmost_pid: Option<i32>,
+-    windows: &[crate::windows::WindowInfo],
+-) -> bool {
+-    let Some(target) = windows
+-        .iter()
+-        .find(|window| u64::from(window.window_id) == target_wid)
+-    else {
+-        return false;
+-    };
+-    if !target.is_on_screen || target.layer != 0 || frontmost_pid != Some(target.pid) {
+-        return false;
+-    }
+-
+-    // NSWorkspace can report the target app active while its window stays
+-    // behind another app's: a background click's focus-without-raise prologue
+-    // does exactly that. Only the live stack says whether the overlay would
+-    // paint over a window covering the target.
+-    let covered = windows.iter().any(|window| {
+-        window.pid != target.pid
+-            && window.is_on_screen
+-            && window.layer == 0
+-            && window.z_index > target.z_index
+-            && crate::windows::overlap_area(&window.bounds, &target.bounds) > 0.0
+-    });
+-    if covered {
+-        return false;
+-    }
+-
+-    windows
+-        .iter()
+-        .filter(|window| {
+-            window.is_on_screen
+-                && window.layer == 0
+-                && window.pid == target.pid
+-                && window.bounds.width > 1.0
+-                && window.bounds.height > 1.0
+-        })
+-        .max_by_key(|window| window.z_index)
+-        .is_some_and(|window| u64::from(window.window_id) == target_wid)
+-}
+-
+-fn dispatch_pin_above(win_ptr: usize, target_wid: u64) {
+-    use std::ffi::c_void;
+-
+-    #[link(name = "System", kind = "framework")]
+-    extern "C" {
+-        static _dispatch_main_q: u8;
+-        fn dispatch_async_f(
+-            queue: *const c_void,
+-            context: *mut c_void,
+-            work: unsafe extern "C" fn(*mut c_void),
+-        );
+-    }
+-
+-    unsafe extern "C" fn reorder_cb(ctx: *mut c_void) {
+-        let (win_ptr, target_wid, raise_front): (usize, u64, bool) =
+-            *Box::from_raw(ctx as *mut (usize, u64, bool));
+-        let win = win_ptr as *mut objc2::runtime::AnyObject;
+-        // NSWindowAbove = 1; relativeTo: takes NSInteger (i64 on 64-bit)
+-        let _: () = objc2::msg_send![win, orderWindow: 1i64 relativeTo: target_wid as i64];
+-
+-        // Tahoe can leave a normal-level transparent window behind an
+-        // already-frontmost cross-process target even after the relative
+-        // ordering request. `orderFrontRegardless` does not activate the
+-        // driver app. Use it only when the exact target is already the
+-        // frontmost visible normal window, so background browser actions do
+-        // not put the overlay above the user's foreground app.
+-        if raise_front {
+-            let _: () = objc2::msg_send![win, orderFrontRegardless];
+-        }
+-    }
+-
+-    let mut windows = crate::windows::visible_windows();
+-    windows.retain(|window| !is_overlay_window(window.window_id));
+-    let raise_front =
+-        target_is_frontmost_visible_window(target_wid, crate::apps::frontmost_pid(), &windows);
+-    let payload = Box::new((win_ptr, target_wid, raise_front));
+-    unsafe {
+-        let main_queue = &raw const _dispatch_main_q as *const c_void;
+-        dispatch_async_f(
+-            main_queue,
+-            Box::into_raw(payload) as *mut c_void,
+-            reorder_cb,
+-        );
+-    }
+-}
+-
+-// ── Z-order enforcer (macOS impl of cursor_overlay::ZOrderEnforcer) ──────
+-
+-/// macOS implementation of [`cursor_overlay::ZOrderEnforcer`].
+-///
+-/// Holds the NSWindow pointer as a `usize` and dispatches the
+-/// `orderWindow:relativeTo:` call to the main queue (AppKit must run on
+-/// the main thread).
+-///
+-/// `target = None` is treated as a no-op here. Direct unpinned cursor commands
+-/// raise the overlay once in the render loop, while this enforcer remains
+-/// responsible only for target-relative ordering.
+-struct MacZOrderEnforcer {
+-    win_ptr: usize,
+-}
+-
+-impl ZOrderEnforcer for MacZOrderEnforcer {
+-    fn reassert(&self, target: Option<u64>) {
+-        if let Some(wid) = target {
+-            dispatch_pin_above(self.win_ptr, wid);
+-        }
+-        // target = None → no-op; see struct doc comment.
+-    }
+-}
+-
+ /// Create a `CGImage` from a `tiny_skia::Pixmap` (premultiplied RGBA).
+ /// Returns a `+1` retained pointer that the caller must release.
+-fn pixmap_to_cgimage(pixmap: &tiny_skia::Pixmap) -> Option<usize> {
++pub(super) fn pixmap_to_cgimage(pixmap: &tiny_skia::Pixmap) -> Option<usize> {
+     let w = pixmap.width() as usize;
+     let h = pixmap.height() as usize;
+     if w == 0 || h == 0 {
+@@ -1620,15 +1354,6 @@ mod tests {
+         assert!(REPIN_REQUESTED.swap(false, Ordering::AcqRel));
+     }
+ 
+-    #[test]
+-    fn a_requested_repin_reorders_the_overlay_above_its_target() {
+-        assert!(should_repin(Some(7), false, true, 0));
+-        assert!(should_repin(Some(7), true, false, 0));
+-        assert!(should_repin(Some(7), false, false, 60));
+-        assert!(!should_repin(Some(7), false, false, 1));
+-        assert!(!should_repin(None, false, true, 60));
+-    }
+-
+     /// A human-origin session (a Cua Spaces viewer's relayed input) never
+     /// reaches the renderer; an agent's session does. The rule itself lives
+     /// in `cua_driver_core::agent_cursor`.
+@@ -1750,27 +1475,6 @@ mod tests {
+         assert!(rt.block_on(wait_for_arrival_briefly(rx, true, BATCH_GLIDE_WAIT)));
+     }
+ 
+-    fn window(window_id: u32, pid: i32, z_index: usize) -> crate::windows::WindowInfo {
+-        crate::windows::WindowInfo {
+-            window_id,
+-            pid,
+-            app_name: format!("app-{pid}"),
+-            title: String::new(),
+-            bounds: crate::windows::WindowBounds {
+-                x: 0.0,
+-                y: 0.0,
+-                width: 800.0,
+-                height: 600.0,
+-            },
+-            layer: 0,
+-            z_index: Some(z_index),
+-            is_on_screen: true,
+-            current_space_id: None,
+-            on_current_space: None,
+-            space_ids: None,
+-        }
+-    }
+-
+     fn empty_map() -> RenderMap {
+         RenderMap::new(
+             CursorConfig::default(),
+@@ -1788,6 +1492,80 @@ mod tests {
+         map.cursors.get_mut(key).unwrap()
+     }
+ 
++    #[test]
++    fn hiding_one_target_does_not_unpin_another_and_moving_it_follows() {
++        use crate::cursor::display_layout::DisplayGeometry;
++
++        let layout = DisplayLayout {
++            generation: 0,
++            displays: vec![
++                DisplayGeometry {
++                    id: 1,
++                    x: 0.0,
++                    y: 0.0,
++                    width: 500.0,
++                    height: 500.0,
++                    backing_scale: 1.0,
++                    is_primary: true,
++                },
++                DisplayGeometry {
++                    id: 2,
++                    x: -500.0,
++                    y: 0.0,
++                    width: 500.0,
++                    height: 500.0,
++                    backing_scale: 2.0,
++                    is_primary: false,
++                },
++            ],
++        };
++        let window = |id, x| WindowDescription {
++            window_id: id,
++            pid: id as i32,
++            app_name: String::new(),
++            title: String::new(),
++            bounds: WindowBounds {
++                x,
++                y: 0.0,
++                width: 300.0,
++                height: 300.0,
++            },
++            layer: 0,
++            is_on_screen: true,
++            alpha: 1.0,
++        };
++        let a = window(801, 0.0);
++        let b = window(802, -400.0);
++        let cover = window(803, 0.0);
++        let mut scene = Scene {
++            windows: vec![cover, a.clone(), b.clone()],
++            targets: HashMap::from([(801, Some(a.bounds)), (802, Some(b.bounds))]),
++        };
++        let mut map = empty_map();
++        for (key, id, x) in [("a", 801, 0.0), ("b", 802, -400.0)] {
++            let state = placed(&mut map, key);
++            state.target_origin = Some((x, 0.0));
++            state.core.pinned_wid = Some(id);
++            state.core.pos =
++                cursor_overlay::anchor_for_pointer(x + 120.0, 120.0, state.core.heading);
++        }
++        assert!(map.cursors["a"].frame(&layout, &scene).is_none());
++        let b = map.cursors["b"].frame(&layout, &scene).unwrap();
++        assert_eq!(b.pin.wid, 802);
++        assert_eq!(b.scale, 2.0);
++        assert!(b.x + b.w <= 0.0);
++        scene.windows.remove(0);
++        let a = map.cursors["a"].frame(&layout, &scene).unwrap();
++        assert_eq!(a.pin.wid, 801);
++        scene.windows[0].bounds.x += 100.0;
++        scene.targets.get_mut(&801).unwrap().as_mut().unwrap().x += 100.0;
++        let moved = map.cursors["a"].frame(&layout, &scene).unwrap();
++        assert_eq!(moved.x, a.x + 100.0);
++        scene.targets.insert(801, None);
++        assert!(map.cursors["a"].frame(&layout, &scene).is_none());
++        assert!(map.cursors["b"].frame(&layout, &scene).is_some());
++    }
++
+     #[test]
+     fn tiles_render_on_negative_and_lower_displays_at_each_backing_scale() {
+         for (x, y) in [(-400.0, 0.0), (0.0, -300.0), (0.0, 820.0), (1180.0, 0.0)] {
+@@ -1967,48 +1745,6 @@ mod tests {
+         }
+     }
+ 
+-    #[test]
+-    fn frontmost_target_can_raise_overlay_without_covering_another_app() {
+-        let target_pid = 100;
+-        let mut windows = vec![window(10, target_pid, 20), window(11, 200, 10)];
+-        assert!(target_is_frontmost_visible_window(
+-            10,
+-            Some(target_pid),
+-            &windows,
+-        ));
+-
+-        // A background click's focus-without-raise prologue makes NSWorkspace
+-        // report the target app active while another app's window still
+-        // covers the target (#3332). Raising the overlay then paints the agent
+-        // cursor over the user's foreground window.
+-        windows[1].z_index = Some(30);
+-        assert!(!target_is_frontmost_visible_window(
+-            10,
+-            Some(target_pid),
+-            &windows,
+-        ));
+-
+-        // Another app's window ahead that does not overlap the target leaves
+-        // nothing for the overlay to paint over.
+-        windows[1].bounds.x = 900.0;
+-        assert!(target_is_frontmost_visible_window(
+-            10,
+-            Some(target_pid),
+-            &windows,
+-        ));
+-
+-        // A different foreground app blocks the fallback raise.
+-        assert!(!target_is_frontmost_visible_window(10, Some(200), &windows,));
+-
+-        // So does another visible window belonging to the active target app.
+-        windows.push(window(13, target_pid, 40));
+-        assert!(!target_is_frontmost_visible_window(
+-            10,
+-            Some(target_pid),
+-            &windows,
+-        ));
+-    }
+-
+     #[test]
+     fn only_enabled_on_screen_cursor_is_externally_visible() {
+         let mut map = empty_map();
+@@ -2169,23 +1905,10 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn removal_through_the_adapter_releases_only_that_arrival_waiter() {
++    fn removal_through_the_adapter_removes_the_cursor() {
+         let mut map = empty_map();
+-        assert_eq!(
+-            apply_msg(
+-                &mut map,
+-                OverlayMsg::Cmd(KeyedOverlayCommand {
+-                    key: "sessA".to_owned(),
+-                    cmd: OverlayCommand::SetEnabled(true),
+-                }),
+-            )
+-            .as_deref(),
+-            Some("sessA")
+-        );
+-        assert_eq!(
+-            apply_msg(&mut map, OverlayMsg::Remove("sessA".to_owned())),
+-            None
+-        );
++        placed(&mut map, "sessA");
++        apply_msg(&mut map, OverlayMsg::Remove("sessA".to_owned()));
+         assert!(!map.cursors.contains_key("sessA"));
+     }
+ 
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
+new file mode 100644
+index 0000000..b0e6043
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
+@@ -0,0 +1,213 @@
++// SPDX-License-Identifier: MIT
++
++//! Native window ordering for one cursor. AppKit work stays on the main queue.
++
++use std::ffi::c_void;
++use std::ptr;
++
++use objc2::runtime::AnyObject;
++use objc2::{class, msg_send};
++use objc2_foundation::{NSPoint, NSRect, NSSize};
++
++use crate::windows::WindowDescription;
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub(super) struct WindowPin {
++    pub wid: u32,
++    pub level: i32,
++}
++
++pub(super) struct CursorFrame {
++    pub pin: WindowPin,
++    pub x: f64,
++    pub y: f64,
++    pub w: f64,
++    pub h: f64,
++    pub scale: f64,
++    pub pixels: tiny_skia::Pixmap,
++}
++
++// The integer handles travel with the render loop. Only the main queue
++// dereferences, creates, or closes the AppKit objects.
++pub(super) struct CursorSurface {
++    window: usize,
++    layer: usize,
++    id: u32,
++    pin: Option<WindowPin>,
++    shown: bool,
++    frame: NSRect,
++}
++
++impl CursorSurface {
++    pub fn new() -> Option<Self> {
++        unsafe {
++            let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
++            let allocated: *mut AnyObject = msg_send![class!(NSWindow), alloc];
++            let window: *mut AnyObject = msg_send![
++                allocated, initWithContentRect: rect styleMask: 0u64 backing: 2u64 defer: false
++            ];
++            if window.is_null() {
++                return None;
++            }
++            let _: () = msg_send![window, setReleasedWhenClosed: false];
++            let _: () = msg_send![window, setOpaque: false];
++            let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
++            let _: () = msg_send![window, setBackgroundColor: clear];
++            let _: () = msg_send![window, setHasShadow: false];
++            let _: () = msg_send![window, setIgnoresMouseEvents: true];
++            let _: () = msg_send![window, setHidesOnDeactivate: false];
++            let _: () = msg_send![window, setSharingType: 1u64];
++            // Transient, excluded from cycling, and eligible to join another
++            // app's stage or full-screen Space. No all-Spaces membership.
++            let _: () =
++                msg_send![window, setCollectionBehavior: ((1u64 << 3) | (1 << 6) | (1 << 18))];
++
++            let view: *mut AnyObject = msg_send![window, contentView];
++            let _: () = msg_send![view, setWantsLayer: true];
++            let root: *mut AnyObject = msg_send![view, layer];
++            let layer: *mut AnyObject = msg_send![class!(CALayer), new];
++            let _: () = msg_send![root, addSublayer: layer];
++            let _: () = msg_send![layer, release];
++            let number: isize = msg_send![window, windowNumber];
++            let can_be_key: bool = msg_send![window, canBecomeKeyWindow];
++            let can_be_main: bool = msg_send![window, canBecomeMainWindow];
++            if number <= 0 || u32::try_from(number).is_err() || can_be_key || can_be_main {
++                // A cursor must never become key, even if AppKit changes
++                // the default eligibility of borderless windows.
++
++                let _: () = msg_send![window, close];
++                let _: () = msg_send![window, release];
++                return None;
++            }
++            Some(Self {
++                window: window as usize,
++                layer: layer as usize,
++                id: u32::try_from(number).ok()?,
++                pin: None,
++                shown: false,
++                frame: rect,
++            })
++        }
++    }
++
++    pub fn id(&self) -> u32 {
++        self.id
++    }
++
++    pub fn is_shown(&self) -> bool {
++        self.shown
++    }
++
++    pub fn present(&mut self, frame: CursorFrame, stack: Option<&[WindowDescription]>) {
++        let window = self.window as *mut AnyObject;
++        let layer = self.layer as *mut AnyObject;
++        let rect = NSRect::new(
++            NSPoint::new(frame.x, frame.y),
++            NSSize::new(frame.w, frame.h),
++        );
++
++        unsafe {
++            if self.frame != rect {
++                let _: () = msg_send![window, setFrame: rect display: false];
++                self.frame = rect;
++            }
++
++            let pin = frame.pin;
++            if self.pin != Some(pin) || stack.is_some_and(|stack| !pin_holds(self.id, pin, stack)) {
++                // A WindowServer order is only observable after AppKit has
++                // returned to its run loop. Keep the surface clear until an
++                // on-screen snapshot confirms it. Alpha zero would exclude it
++                // from that snapshot on some versions of macOS.
++                let _: () = msg_send![layer, setContents: ptr::null::<AnyObject>()];
++                let _: () = msg_send![window, setLevel: i64::from(pin.level)];
++                let _: () = msg_send![window, orderWindow: 1i64 relativeTo: i64::from(pin.wid)];
++                self.pin = Some(pin);
++                self.shown = false;
++                return;
++            }
++            if !self.shown && stack.is_none() {
++                return;
++            }
++
++            let Some(image) = super::overlay::pixmap_to_cgimage(&frame.pixels) else {
++                self.hide();
++                return;
++            };
++            let content_rect = NSRect::new(NSPoint::new(0.0, 0.0), rect.size);
++            let _: () = msg_send![class!(CATransaction), begin];
++            let _: () = msg_send![class!(CATransaction), setDisableActions: true];
++            let _: () = msg_send![layer, setContentsScale: frame.scale];
++            let _: () = msg_send![layer, setFrame: content_rect];
++            let _: () = msg_send![layer, setContents: image as *mut AnyObject];
++            let _: () = msg_send![class!(CATransaction), commit];
++            CGImageRelease(image as *mut c_void);
++        }
++        self.shown = true;
++    }
++
++    unsafe fn hide(&mut self) {
++        let window = self.window as *mut AnyObject;
++        let _: () = msg_send![window, orderOut: ptr::null::<AnyObject>()];
++        self.shown = false;
++        self.pin = None;
++    }
++}
++
++impl Drop for CursorSurface {
++    fn drop(&mut self) {
++        unsafe {
++            self.hide();
++            let window = self.window as *mut AnyObject;
++            let _: () = msg_send![window, close];
++            let _: () = msg_send![window, release];
++        }
++    }
++}
++
++/// Two cursors can be directly above the same target as a contiguous group.
++fn pin_holds(cursor_id: u32, pin: WindowPin, stack: &[WindowDescription]) -> bool {
++    let Some(cursor) = stack
++        .iter()
++        .position(|window| window.window_id == cursor_id)
++    else {
++        return false;
++    };
++    stack[cursor].layer == pin.level
++        && stack[cursor + 1..]
++            .iter()
++            .find(|window| window.pid != std::process::id() as i32)
++            .is_some_and(|window| window.window_id == pin.wid && window.layer == pin.level)
++}
++
++extern "C" {
++    fn CGImageRelease(image: *mut c_void);
++}
++
++/// Synchronous presentation leaves at most one frame in flight, so a
++/// queued frame for yesterday's target cannot be replayed after a retarget.
++pub(super) fn on_appkit<T: Send, F: FnOnce() -> T + Send>(work: F) -> T {
++    #[link(name = "System", kind = "framework")]
++    extern "C" {
++        static _dispatch_main_q: u8;
++        fn dispatch_sync_f(
++            queue: *const c_void,
++            context: *mut c_void,
++            work: unsafe extern "C" fn(*mut c_void),
++        );
++    }
++
++    unsafe extern "C" fn invoke<F: FnOnce() -> T, T>(ctx: *mut c_void) {
++        let (work, result) = &mut *ctx.cast::<(Option<F>, Option<T>)>();
++        *result = work.take().map(|work| work());
++    }
++
++    let mut state = (Some(work), None);
++    unsafe {
++        dispatch_sync_f(
++            &raw const _dispatch_main_q as *const c_void,
++            (&mut state as *mut (Option<F>, Option<T>)).cast(),
++            invoke::<F, T>,
++        );
++    }
++    state.1.expect("AppKit did not run the frame")
++}
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/windows.rs b/libs/cua-driver/rust/crates/platform-macos/src/windows.rs
+index 443286d..a3e2e22 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/windows.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/windows.rs
+@@ -242,7 +242,7 @@ pub(crate) fn same_app_surface_over(
+ }
+ 
+ /// Every on-screen window, front to back, as WindowServer describes it.
+-fn on_screen_descriptions() -> Vec<WindowDescription> {
++pub(crate) fn on_screen_descriptions() -> Vec<WindowDescription> {
+     use core_foundation::{
+         array::CFArray,
+         base::{CFTypeRef, TCFType},
+-- 
+2.39.5 (Apple Git-154)
+

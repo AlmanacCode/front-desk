@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 16:22:32 -0800
+Subject: [PATCH] feat(driver): `telemetry` feature so a build can leave the
+ sender out
+
+Why: a host that embeds the driver must be able to prove its build cannot
+send usage data. Today the PostHog sender and its endpoint are compiled in
+unconditionally and only switched off at run time, so a stray environment
+or config change re-enables it, and the binary still names the endpoint.
+
+What: a default-on `telemetry` Cargo feature. Without it
+(`--no-default-features`) the capture URL and the HTTP send are not
+compiled, every send fails before any network code, and telemetry reports
+`enabled: false, source: "compiled_out"` whatever the environment or saved
+setting says. Default builds are unchanged.
+---
+ .../rust/crates/cua-driver/Cargo.toml         |  6 ++++-
+ .../rust/crates/cua-driver/src/telemetry.rs   | 27 ++++++++++++++++++-
+ 2 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver/Cargo.toml b/libs/cua-driver/rust/crates/cua-driver/Cargo.toml
+index f7fbac1ba..9f328959f 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/Cargo.toml
++++ b/libs/cua-driver/rust/crates/cua-driver/Cargo.toml
+@@ -87,7 +87,11 @@ windows = { version = "0.61", features = [
+ platform-linux = { path = "../platform-linux" }
+ 
+ [features]
+-default = []
++default = ["telemetry"]
++# The PostHog usage sender. A build without it (`--no-default-features`)
++# contains no analytics endpoint and reports telemetry as `compiled_out`;
++# no setting or variable can turn it on.
++telemetry = []
+ # Local review builds may replace the production extension trust root with an
+ # explicitly supplied Ed25519 public key. The build script rejects release
+ # profiles and missing/invalid overrides; ordinary artifacts never enable it.
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/telemetry.rs b/libs/cua-driver/rust/crates/cua-driver/src/telemetry.rs
+index 1e6803700..bf2ff1232 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/src/telemetry.rs
++++ b/libs/cua-driver/rust/crates/cua-driver/src/telemetry.rs
+@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
+ use std::sync::{Arc, Condvar, Mutex, OnceLock};
+ use std::time::{Duration, Instant};
+ 
++#[cfg(feature = "telemetry")]
+ const POSTHOG_CAPTURE_URL: &str = "https://eu.i.posthog.com/capture/";
+ const POSTHOG_API_KEY: &str = "phc_eSkLnbLxsnYFaXksif1ksbrNzYlJShr35miFLDppF14";
+ const POSTHOG_TIMEOUT_SECS: u64 = 3;
+@@ -217,6 +218,11 @@ pub fn is_enabled() -> bool {
+ }
+ 
+ fn effective_enabled() -> (bool, &'static str) {
++    // A build without the `telemetry` feature has no sender; nothing turns
++    // it on.
++    if !cfg!(feature = "telemetry") {
++        return (false, "compiled_out");
++    }
+     // The cross-tool opt-out wins over everything.
+     if crate::env_vars::var("DO_NOT_TRACK").is_some_and(|v| {
+         let v = v.trim();
+@@ -2207,6 +2213,12 @@ fn post_to_posthog(payload: &Value) -> Result<u16, String> {
+     post_to_posthog_with_timeout(payload, Duration::from_secs(POSTHOG_TIMEOUT_SECS))
+ }
+ 
++#[cfg(not(feature = "telemetry"))]
++fn post_to_posthog_with_timeout(_payload: &Value, _timeout: Duration) -> Result<u16, String> {
++    Err("telemetry is compiled out of this build".to_owned())
++}
++
++#[cfg(feature = "telemetry")]
+ fn post_to_posthog_with_timeout(payload: &Value, timeout: Duration) -> Result<u16, String> {
+     // Unit tests drive the real capture paths; none of them may reach the
+     // network, whatever the developer's or runner's opt-out variables say.
+@@ -2650,7 +2662,20 @@ fn is_ci() -> bool {
+         .any(|name| crate::env_vars::var_os(name).is_some())
+ }
+ 
+-#[cfg(test)]
++#[cfg(all(test, not(feature = "telemetry")))]
++mod compiled_out_tests {
++    use super::*;
++
++    #[test]
++    fn a_build_without_the_feature_never_enables_or_sends() {
++        let mut env = crate::env_vars::Overrides::new();
++        env.set(ENV_TELEMETRY_ENABLED, "1").unset("DO_NOT_TRACK");
++        assert_eq!(effective_enabled(), (false, "compiled_out"));
++        assert!(post_to_posthog(&serde_json::json!({})).is_err());
++    }
++}
++
++#[cfg(all(test, feature = "telemetry"))]
+ mod tests {
+     use super::*;
+     use std::process::{Child, Command};

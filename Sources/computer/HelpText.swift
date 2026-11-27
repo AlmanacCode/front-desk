@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+/// The whole reference an agent needs, in one screen. Commands appear here only once they work.
+enum HelpText {
+    static let text = """
+        computer: see and operate apps on this Mac. Part of Front Desk, computer use for every agent.
+
+        Usage
+          computer <command> [arguments]     run one command
+          computer <<'EOF'                   run several commands, one per line. Stops at the first
+          <command>                          line that fails. What changed is printed once, at the end.
+          EOF
+          computer js <<'JS'                 run JavaScript (code mode, below)
+          <code>
+          JS
+
+        Pick an app (prints its window)
+          app <name>               TextEdit, "Google Chrome", a bundle ID or an .app path.
+                                   Opens it in the background if needed.
+          apps                     running and installed apps, with their windows. Agents are
+                                   kept out of apps marked (protected)
+          window <title>           switch to another window of the current app
+
+        Read
+          state                    what changed since your last output
+          state --full             the whole tree again (IDs stay the same) and the app's
+                                   instructions; run it after your context was summarised
+          state --screenshot       what changed, plus a screenshot of the same moment
+          find <words>             elements whose line has all the words (any order or case),
+                                   with their parents and children; up to 50 matches
+          screenshot [--out file]  save a picture of the window; --out copies it to a new file
+
+        Act (each prints what changed)
+          click <id|x,y>           options: --right  --middle  --double  --count <n>  --with super|shift|alt|ctrl
+          set <id> <text>          write the value of a (settable) element directly
+          type <text>              send keystrokes to the focused element. The app's own
+                                   substitutions apply (smart quotes, autocorrect): for code,
+                                   quotes and exact text, use paste or set
+          paste <text>             insert the text exactly at the caret; best for long or
+                                   multi-line text. Never uses the user's clipboard
+          key <keys>               Return, Tab, Escape, Down, super+s, ctrl+shift+Tab
+                                   (xdotool names; cmd and option also work; several keys,
+                                   separated by spaces, are pressed in turn)
+          scroll <id|x,y> <up|down|left|right> [pages]
+          drag <x,y> <x,y>
+          select <id> <text>       select text inside a text element
+                                   options: --before  --after  --prefix <text>  --suffix <text>
+          action <id> <name>       run one of the element's "Secondary Actions", e.g. action 7 Raise
+          menu <item> > <item>     choose from the app's menu bar, e.g. menu File > Save As…
+
+        Arguments
+          <id>     the number that starts an element line. IDs never repeat in a conversation, so
+                   an ID also says which app it belongs to.
+          x,y      pixels in the latest screenshot, from its top left
+          <text>   everything after one space, exactly. \\n is a line break, \\\\ a backslash.
+                   In a one-line command, quote it for your shell: computer set 4 'a\\nb'
+          type, key, paste, menu and x,y go to the app you used last.
+
+        When the user is using the app
+          A command waits until they pause. If they keep going, it stops with [user_acting]:
+          run it again, and don't end your turn. If they changed the app since your last
+          output, it stops with [app_changed] and prints the state: decide again from it.
+          Front Desk never brings an app forward: a command only the front takes ends with
+          [needs_front].
+          After a pause or end, look again before you act: app <name>, then act in the next
+          command.
+
+        Output limits
+          A tree larger than about 5,000 tokens is cut short; the whole tree is saved to a file
+          whose path is printed. Values longer than 1,000 characters are cut the same way.
+
+        Code mode: JavaScript, variables kept for this conversation
+          mcp                      serve the same code mode to an MCP client over stdio
+          js <code>                run code: computer js 'computer.app("Notes").click(12)'
+          js <<'JS' … JS           read the code from stdin
+          js --reset               forget your variables (apps and windows stay as they are)
+          computer.app(name)       print the window like `app`; return an app
+          computer.apps()          return [{name, bundleId, running, windows, protected}]
+          app.state()              print what changed and return it ({full: true},
+                                   {screenshot: true}; {emit: false} returns without printing)
+          app.find(words)          return every matching element; app.elements(): all of them.
+                                   Element: {id, role, title, description, value, placeholder,
+                                   help, settable, states, actions, parent, depth, line}
+          app.screenshot()         print the file path; return {path, width, height}
+          app.click(target, {mouseButton: "right", clickCount: 2, key: "super"})
+          app.set(target, text)    app.type(text)   app.paste(text)   app.key(keys)
+          app.scroll(target, "down", pages)   app.drag([x, y], [x, y])   app.action(target, name)
+          app.select(target, text, {prefix, suffix,
+                     selectionType: "text" | "cursor_before" | "cursor_after"})
+          app.menu("File > Save As…")         app.windows(): the app's window titles
+          app.window(title)        switch to that window and print it
+                                   target: an ID or an element; click and scroll also [x, y]
+          Calls are synchronous (await works, not needed); no timers, files or network.
+          console.log prints. After your last action, what changed is printed for you.
+          Failures are thrown with .type ("element_gone"); uncaught, the code stops and the
+          output shows the state, the failed line and the actions that ran.
+          Codex names: computer.getApp, computer.listApps; app.getAXState, getScreenshot,
+          setValue, typeText, pressKey, selectText, performSecondaryAction
+
+        Other
+          end              release your apps now (optional; happens after a minute without
+                           commands). Windows stay open.
+          setup            open the one-time setup for the user (only when they said yes)
+          doctor           check setup and print what is wrong
+          --json           print results and errors as JSON (put it before the command)
+          --help           this text
+
+        Exit status: 0 done · 64 fix the command · 69 not available now · 75 run it again ·
+        77 the user must act · 80 read the printed state and decide · 81 the user stopped you;
+        end the task · 82 it may have run; check before repeating.
+        """
+}

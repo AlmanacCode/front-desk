@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: MIT
+# Builds the engine (cua-driver) from the commit pinned in vendor/cua-driver/pin.env, with our
+# patches applied, as one universal binary. scripts/fetch-engine downloads the artifact by the name
+# scripts/engine-id gives and checks it against vendor/cua-driver/engine.sha256.
+#
+# Each architecture builds in its own job, in parallel with the patched crates' tests; the join
+# publishes only when both builds and the tests pass.
+name: Engine
+
+on:
+  push:
+    branches: [main]
+    # Not engine.sha256: recording a build's checksum must not start another build.
+    paths:
+      - vendor/cua-driver/pin.env
+      - vendor/cua-driver/patches/**
+      - scripts/engine-id
+      - .github/workflows/engine.yml
+      - .github/actions/engine-source/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Nothing built or run here may send usage data or check for updates.
+  CUA_TELEMETRY: "0"
+  CUA_DRIVER_RS_TELEMETRY_ENABLED: "0"
+  CUA_DRIVER_RS_UPDATE_CHECK: "0"
+  DO_NOT_TRACK: "1"
+  # Our minimum macOS; without it the binary would require the runner's own macOS version.
+  MACOSX_DEPLOYMENT_TARGET: "14.0"
+  CARGO_TERM_COLOR: never
+  # No incremental state: CI never rebuilds the same sources twice, and it bloats the cache.
+  CARGO_INCREMENTAL: "0"
+  # Our build leaves the usage sender out (patch 0002) and starts only as the app's own child
+  # (patch 0014: macOS would otherwise lend the app's switches to whoever runs the binary); tests
+  # run the same way.
+  ENGINE_FEATURES: --no-default-features --features host-only
+
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    outputs:
+      repository: ${{ steps.pin.outputs.repository }}
+      commit: ${{ steps.pin.outputs.commit }}
+      version: ${{ steps.pin.outputs.version }}
+      name: ${{ steps.pin.outputs.name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Read the pin
+        id: pin
+        env:
+          # scripts/engine-id sorts patch names; sort them as macOS does.
+          LC_ALL: C
+        run: |
+          source vendor/cua-driver/pin.env
+          {
+            echo "repository=$UPSTREAM_REPOSITORY"
+            echo "commit=$UPSTREAM_COMMIT"
+            echo "version=$UPSTREAM_VERSION"
+            echo "name=$(scripts/engine-id)"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: pin
+    # The engine's ScreenCaptureKit dependency uses macOS 26 SDK symbols.
+    runs-on: macos-26
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: source
+        uses: ./.github/actions/engine-source
+        with:
+          repository: ${{ needs.pin.outputs.repository }}
+          commit: ${{ needs.pin.outputs.commit }}
+          cache: build-${{ matrix.target }}
+      - name: Build
+        working-directory: upstream/libs/cua-driver/rust
+        run: |
+          cargo build --locked --release -p cua-driver $ENGINE_FEATURES --target ${{ matrix.target }}
+          mkdir -p "$RUNNER_TEMP/out"
+          cp target/${{ matrix.target }}/release/cua-driver "$RUNNER_TEMP/out/cua-driver"
+      - if: always() && steps.source.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            upstream/libs/cua-driver/rust/target
+          key: ${{ steps.source.outputs.cache-key }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: engine-part-${{ matrix.target }}
+          path: ${{ runner.temp }}/out/cua-driver
+          retention-days: 1
+          if-no-files-found: error
+
+  test:
+    needs: pin
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: source
+        uses: ./.github/actions/engine-source
+        with:
+          repository: ${{ needs.pin.outputs.repository }}
+          commit: ${{ needs.pin.outputs.commit }}
+          cache: test
+      # The crates our patches touch. Unit tests only: they need no permissions or GUI session.
+      - name: Test the patched crates
+        working-directory: upstream/libs/cua-driver/rust
+        run: |
+          cargo test --locked -p cua-driver-contract --lib
+          cargo test --locked -p cua-driver-core --lib
+          cargo test --locked -p platform-macos --lib
+          cargo test --locked -p cua-driver $ENGINE_FEATURES --bin cua-driver telemetry::compiled_out
+          cargo test --locked -p cua-driver $ENGINE_FEATURES --bin cua-driver host_peers::
+          cargo test --locked -p cua-driver $ENGINE_FEATURES --bin cua-driver host_only::
+      - if: always() && steps.source.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            upstream/libs/cua-driver/rust/target
+          key: ${{ steps.source.outputs.cache-key }}
+
+  join:
+    needs: [pin, build, test]
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: engine-part-*
+          path: parts
+      - name: Join, check and describe
+        env:
+          NAME: ${{ needs.pin.outputs.name }}
+          COMMIT: ${{ needs.pin.outputs.commit }}
+          VERSION: ${{ needs.pin.outputs.version }}
+        run: |
+          mkdir -p dist
+          lipo -create parts/engine-part-aarch64-apple-darwin/cua-driver \
+            parts/engine-part-x86_64-apple-darwin/cua-driver -output dist/computer-use-engine
+          chmod 0755 dist/computer-use-engine
+          lipo -info dist/computer-use-engine
+
+          for arch in arm64 x86_64; do
+            minos=$(vtool -arch "$arch" -show-build dist/computer-use-engine | awk '/minos/ {print $2; exit}')
+            echo "$arch minimum macOS: $minos"
+            test "$minos" = "$MACOSX_DEPLOYMENT_TARGET"
+          done
+
+          reported=$(env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" CUA_DRIVER_RS_TELEMETRY_ENABLED=0 \
+            CUA_TELEMETRY=0 DO_NOT_TRACK=1 CUA_DRIVER_RS_UPDATE_CHECK=0 \
+            dist/computer-use-engine --version | awk '{print $NF}')
+          echo "reports version $reported"
+          test "$reported" = "$VERSION"
+
+          # Started from a shell, the engine must refuse before doing anything (patch 0014).
+          set +e
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" dist/computer-use-engine list-tools
+          status=$?
+          set -e
+          if [ "$status" != 78 ]; then
+            echo "::error title=Engine runs outside its app::A shell start exited $status, not 78."
+            exit 1
+          fi
+
+          # The usage sender is compiled out (patch 0002); its endpoint must not be in the binary.
+          if strings - dist/computer-use-engine | grep -q 'posthog.com'; then
+            echo "::error title=Telemetry sender compiled in::The engine contains an analytics endpoint."
+            exit 1
+          fi
+
+          sha=$(shasum -a 256 dist/computer-use-engine | cut -d' ' -f1)
+          echo "$sha  $NAME" | tee dist/computer-use-engine.sha256
+          cat > dist/engine.json <<JSON
+          {
+            "commit": "$COMMIT",
+            "name": "$NAME",
+            "run": "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID",
+            "sha256": "$sha",
+            "version": "$VERSION"
+          }
+          JSON
+          {
+            echo "### $NAME"
+            echo
+            echo "sha256 \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ needs.pin.outputs.name }}
+          path: dist/
+          retention-days: 90
+          if-no-files-found: error

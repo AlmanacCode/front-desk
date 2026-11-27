@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 19:46:23 -0800
+Subject: [PATCH] fix(macos): a background menu shortcut that macOS keeps
+ disabled is refused, not sent as keys
+
+Why: a background hotkey whose combo is a native app's menu key equivalent
+runs the menu item through accessibility. When macOS keeps that item
+disabled in the background (TextEdit's File > Close for cmd+w), the tool
+fell back to posting the combo as key events. A disabled item ignores its
+shortcut too, so the app only beeped, and the tool reported the combo as
+delivered (effect unverifiable): a silent no-op.
+
+What: the menu route returns the menu's result as it is: a disabled item is
+refused with background_unavailable, whose message already says to send the
+shortcut in the foreground. Paste keeps the key fallback: with the window
+made key, the text view takes cmd+v itself (TextEdit, verified).
+---
+ .../crates/platform-macos/src/tools/hotkey.rs | 21 ++++++++++++++-----
+ 1 file changed, 16 insertions(+), 5 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
+index 33bd75909..b919f3310 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
+@@ -438,9 +438,13 @@ impl Tool for HotkeyTool {
+                         super::invoke_menu::MenuRequest::KeyEquivalent(key_display.clone()),
+                     )
+                     .await;
+-                    // Only unavailable background menus may fall back to keys;
+-                    // target-safety refusals must survive this route unchanged.
+-                    if !menu_allows_key_fallback(&menu_result) {
++                    // A menu item macOS keeps disabled in the background
++                    // ignores its shortcut too: sent as keys, cmd+w only made
++                    // TextEdit beep and was reported as delivered. So the
++                    // menu's result stands, a refusal included. Paste is the
++                    // exception: with the window made key above, the text
++                    // view takes cmd+v itself, without the menu.
++                    if !(is_paste_combo(&modifiers, &key) && menu_allows_key_fallback(&menu_result)) {
+                         return menu_result;
+                     }
+                 }
+@@ -748,8 +752,12 @@ mod tests {
+         }
+     }
+ 
++    /// A background cmd+w to TextEdit found File > Close disabled, fell
++    /// back to key events that no menu receives, beeped, and reported the
++    /// combo as delivered. Only a paste may still go as keys, and only after
++    /// a disabled (`background_unavailable`) menu item.
+     #[test]
+-    fn menu_safety_refusals_do_not_fall_back_to_keys() {
++    fn only_a_paste_falls_back_to_keys_after_a_disabled_menu_item() {
+         for code in [
+             "window_not_key",
+             "background_unavailable",
+@@ -762,8 +770,11 @@ mod tests {
+                 code == "background_unavailable"
+             );
+         }
+-        assert!(!menu_allows_key_fallback(&ToolResult::error("unknown")));
+         assert!(!menu_allows_key_fallback(&ToolResult::text("done")));
++        let source = include_str!("hotkey.rs");
++        let route = &source[source.find("// ── Menu key equivalents in a background app ──").unwrap()
++            ..source.find("// ── Paste must not land in browser chrome ──").unwrap()];
++        assert!(route.contains("if !(is_paste_combo(&modifiers, &key) && menu_allows_key_fallback(&menu_result))"));
+     }
+ 
+     #[test]

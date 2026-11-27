@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+public import Wire
+
+/// Why a line of a call did not run, for the apps, windows and elements it names. Each case is one
+/// Problem type; the details tell the agent whether anything ran and what to do next. `line` is
+/// the 1-based batch line, absent for a single command.
+public enum CallError: Error, Sendable, Equatable {
+    case appNotFound(name: String)
+    case appAmbiguous(name: String, choices: [String])
+    case appNotChosen
+    case appQuit(app: String)
+    case windowNotOpen(app: String)
+    case windowNotFound(app: String, title: String, titles: [String])
+    case elementGone(id: ElementID, app: String, line: Int?)
+    /// A sheet attached to the element's window covers it. `sheet` is the sheet's name, when it has one.
+    case elementCovered(id: ElementID, app: String, sheet: String?, line: Int?)
+    case elementUnknown(id: ElementID)
+    case elementNotSettable(id: ElementID, text: String)
+    /// A line with nothing to act on: text or an image the app shows but does not let anyone press.
+    case elementInert(id: ElementID, text: String)
+    case actionNotFound(id: ElementID, name: String, available: [String])
+    case textNotFound(id: ElementID, text: String)
+    case textAmbiguous(id: ElementID, text: String, count: Int)
+    case menuNotFound(app: String, path: [String])
+    /// The input works only with its app in front, which Front Desk never does (D28).
+    case needsFront(app: String, line: Int?)
+    /// Pixel input to a window whose screenshot points do not reach it where it is drawn.
+    case pointsMiss(app: String, why: PointsMiss)
+    /// The app is hidden (⌘H, or opened hidden) or the window minimised, and the input would have
+    /// to show it. Only the user shows it.
+    case appHidden(app: String, line: Int?)
+    case deadlineReached(shell: AgentShell, ran: Int, total: Int)
+
+    public var problem: Problem {
+        switch self {
+        case .appNotFound(let name):
+            Problem(
+                .appNotFound,
+                detail: "No app named “\(name)” is installed, so nothing ran. Run `computer apps` and use a name "
+                    + "from that list.")
+        case .appAmbiguous(let name, let choices):
+            Problem(
+                .appAmbiguous,
+                detail: "Several apps are named “\(name)”, so nothing ran. Use one of these instead: "
+                    + choices.joined(separator: ", ") + ".")
+        case .appNotChosen:
+            Problem(.appNotChosen, detail: "No app is chosen yet, so nothing ran. Run `computer app <name>` first.")
+        case .appQuit(let app):
+            Problem(
+                .appQuit,
+                detail: "\(app) quit, so nothing ran. Run `computer app \(app)` to open it again if you still need it.")
+        case .windowNotOpen(let app):
+            Problem(
+                .windowNotOpen,
+                detail: "\(app) has no open window, so nothing ran. Open one with `computer menu File > New` or "
+                    + "`computer key super+n`, then act in it.")
+        case .windowNotFound(let app, let title, let titles):
+            Problem(
+                .windowNotFound,
+                detail: "\(app) has no window titled “\(title)”, so nothing ran. "
+                    + (titles.isEmpty
+                        ? "It has no other windows."
+                        : "Its windows are " + titles.map { "“\($0)”" }.joined(separator: ", ") + "."))
+        case .elementGone(let id, let app, let line):
+            Problem(
+                .elementGone,
+                detail: "Element \(id) no longer exists in \(app), so \(Self.what(line)) did not run. Find what you "
+                    + "need in the state below.")
+        case .elementCovered(let id, let app, let sheet, let line):
+            Problem(
+                .elementCovered,
+                detail: "Element \(id) is behind \(sheet.map { "the sheet “\($0)”" } ?? "a sheet") in \(app), so "
+                    + "\(Self.what(line)) did not run. Deal with the sheet first; its elements are in the state below.")
+        case .elementUnknown(let id):
+            Problem(
+                .elementUnknown,
+                detail: "There is no element \(id) in this conversation, so nothing ran. Use an ID from your latest "
+                    + "output.")
+        case .elementNotSettable(let id, let text):
+            Problem(
+                .elementNotSettable,
+                detail: "Element \(id) (\(text)) cannot take a value, so nothing ran. Click it, or use `type` on a "
+                    + "text element.")
+        case .elementInert(let id, let text):
+            Problem(
+                .actionNotFound,
+                detail: "Element \(id) (\(text)) only shows something and takes no action, so nothing ran. Use the "
+                    + "element that contains it, or click its position in a screenshot.")
+        case .actionNotFound(let id, let name, let available):
+            Problem(
+                .actionNotFound,
+                detail: "Element \(id) has no action “\(name)”, so nothing ran. "
+                    + (available.isEmpty
+                        ? "It has no secondary actions; click it instead."
+                        : "Use one listed after “Secondary Actions:” on its line: "
+                            + available.joined(separator: ", ") + "."))
+        case .textNotFound(let id, let text):
+            Problem(
+                .textNotFound,
+                detail:
+                    "“\(text)” is not in element \(id), so nothing was selected. Check its Value for the exact text.")
+        case .textAmbiguous(let id, let text, let count):
+            Problem(
+                .textNotFound,
+                detail: "“\(text)” is in element \(id) \(count) times, so nothing was selected. Add --prefix or "
+                    + "--suffix with the text around the one you mean.")
+        case .menuNotFound(let app, let path):
+            Problem(
+                .menuNotFound,
+                detail: "\(app) has no menu item “\(path.joined(separator: " > "))” that can be chosen now, so nothing "
+                    + "ran. Menu titles must match exactly, including “…”; check them with `computer find`, or use "
+                    + "the item's shortcut with `computer key`.")
+        case .needsFront(let app, let line):
+            Problem(
+                .needsFront,
+                detail: "This needs \(app) in front, so \(Self.what(line)) did not run: Front Desk never brings an "
+                    + "app forward. Use element IDs (click, set, select, action) or `menu` instead, or ask the user "
+                    + "to bring \(app) forward or to do this step.")
+        case .pointsMiss(let app, let why):
+            Problem(
+                .needsFront,
+                detail: Self.placement(why, app: app)
+                    + ", so the point was not sent. Use element IDs or ask the user to show the window.")
+        case .appHidden(let app, let line):
+            Problem(
+                .windowNotVisible,
+                detail: "\(app) is hidden or its window is minimised, so \(Self.what(line)) did not run: typing, keys, "
+                    + "menus and clicks at a point would have to show it. Use element IDs (click, set, select, action), "
+                    + "or ask the user to show \(app).")
+        case .deadlineReached(let shell, let ran, let total):
+            Problem(
+                .deadlineReached,
+                detail: "This shell allows about \(Self.seconds(shell)) seconds per command, so the batch stopped "
+                    + "after line \(ran); lines \(ran + 1)–\(total) did not run. The state is below; send the "
+                    + "remaining lines again.",
+                effect: ran > 0 ? .partial : .none)
+        }
+    }
+
+    private static func placement(_ why: PointsMiss, app: String) -> String {
+        switch why {
+        case .stageStrip: "Stage Manager shows \(app)'s window only as a small picture"
+        case .notOnScreen: "\(app)'s window is outside the visible desktop"
+        case .minimized: "\(app)'s window is minimised"
+        case .unresolved: "Front Desk could not verify where \(app)'s window is drawn"
+        }
+    }
+
+    private static func what(_ line: Int?) -> String {
+        line.map { "line \($0)" } ?? "your command"
+    }
+
+    static func seconds(_ shell: AgentShell) -> Int {
+        switch shell {
+        case .codex, .other: 10
+        case .claudeCode: 120
+        }
+    }
+}

@@ -1,0 +1,315 @@
+From 1744ad1ae289b28b9e1175ee35eaa9458cb2c66d Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 01:44:15 -0800
+Subject: [PATCH] Enable direct Accessibility actions in remote file panels
+
+---
+ .../crates/platform-macos/src/tools/click.rs  |  13 ++
+ .../platform-macos/src/tools/double_click.rs  |  10 +
+ .../crates/platform-macos/src/tools/mod.rs    |  13 +-
+ .../platform-macos/src/tools/panel_ax.rs      | 176 ++++++++++++++++++
+ .../platform-macos/src/tools/set_value.rs     |   8 +
+ 5 files changed, 216 insertions(+), 4 deletions(-)
+ create mode 100644 libs/cua-driver/rust/crates/platform-macos/src/tools/panel_ax.rs
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+index a4ca93f..bfd3581 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -894,6 +894,18 @@ impl ClickTool {
+         {
+             let element_ptr = element_guard.as_ptr();
+ 
++            if !delivery_mode.is_foreground() && button_str == "left" && count == 1
++                && modifiers.is_empty()
++            {
++                if let Some(result) = super::panel_ax::dispatch(
++                    pid, wid, &element_guard, super::panel_ax::Input::Action(&action),
++                )
++                .await
++                {
++                    return result;
++                }
++            }
++
+             // ── Exact-target background gate (macOS background input v1) ──
+             // The element branch is semantic AX delivery, except button=middle
+             // which falls back to a routed pixel click at the element's center
+@@ -2087,6 +2099,7 @@ fn prime_key_window_for_background_press(pid: i32, window_id: u32, action: &str)
+     let native = !super::type_text::is_browser_pid(pid)
+         && !crate::browser::electron_js::ElectronJs::is_electron(pid);
+     if press_needs_key_window(action, apps::frontmost_pid(), pid, native)
++        && !crate::person_keyboard::keys_reach_remote(pid, window_id)
+         && crate::input::skylight::activate_without_raise_with(pid, window_id, false)
+     {
+         std::thread::sleep(std::time::Duration::from_millis(80));
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/double_click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/double_click.rs
+index 3c98c95..8393f90 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/double_click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/double_click.rs
+@@ -100,6 +100,16 @@ impl Tool for DoubleClickTool {
+         if let (Some(idx), Some(wid), Some(element_guard)) =
+             (element_index, window_id, element_guard)
+         {
++            if !delivery_mode.is_foreground() {
++                if let Some(result) = super::panel_ax::dispatch(
++                    pid, wid, &element_guard, super::panel_ax::Input::Action("open"),
++                )
++                .await
++                {
++                    return result;
++                }
++            }
++
+             let element_ptr = element_guard.as_ptr();
+ 
+             // Choose one background actuator before dispatch. An element that
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+index 0ad4f85..cc61085 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+@@ -19,6 +19,7 @@ mod launch_app;
+ mod list_apps;
+ mod list_windows;
+ mod menu_equivalent;
++mod panel_ax;
+ mod press_key;
+ mod right_click;
+ mod scroll;
+@@ -519,7 +520,7 @@ impl BackgroundMutationLease {
+         element_ptr: Option<usize>,
+         action: cua_driver_core::background_input::BackgroundAction,
+     ) -> Result<(), cua_driver_core::protocol::ToolResult> {
+-        decide_background_window_action(self.pid, window_id, element_ptr, action).await
++        decide_background_window_action(self.pid, window_id, element_ptr, action, false).await
+     }
+ }
+ 
+@@ -528,6 +529,7 @@ async fn decide_background_window_action(
+     window_id: u32,
+     element_ptr: Option<usize>,
+     action: cua_driver_core::background_input::BackgroundAction,
++    direct_panel_ax: bool,
+ ) -> Result<(), cua_driver_core::protocol::ToolResult> {
+     use cua_driver_core::background_input::{
+         BackgroundInputDecision, ElementAncestry, ExactWindowTarget,
+@@ -536,9 +538,12 @@ async fn decide_background_window_action(
+         element_ptr.map(|ptr| unsafe { crate::ax::snapshot::RetainedElement::retain(ptr) });
+     let (facts, menu_open) = match tokio::task::spawn_blocking(move || {
+         let element_ptr = element_guard.as_ref().map(|guard| guard.as_ptr());
+-        // Input into a panel another process draws would move the user's
+-        // keyboard into it; it is refused before any fact matters.
+-        let remote = crate::person_keyboard::remote_refusal(pid, window_id, element_ptr);
++        // Only the direct panel actuator proves it will never make a remote view key.
++        let remote = if direct_panel_ax {
++            None
++        } else {
++            crate::person_keyboard::remote_refusal(pid, window_id, element_ptr)
++        };
+         let facts = crate::ax::exact_target::gather_background_facts(pid, window_id, element_ptr);
+         // An unproven item of a Catalyst-style menu: is a menu of the app
+         // still on screen (so a refusal does not leave it open silently)?
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/panel_ax.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/panel_ax.rs
+new file mode 100644
+index 0000000..f0a521d
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/panel_ax.rs
+@@ -0,0 +1,176 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 Cua AI, Inc.
++
++//! Remote panels accept direct AX messages without becoming keyboard clients.
++
++use cua_driver_core::background_input::BackgroundAction;
++use cua_driver_core::protocol::ToolResult;
++
++use crate::ax::bindings::{
++    copy_action_names, copy_string_attr, kAXErrorSuccess, perform_action, set_string_attr,
++    AXUIElementRef,
++};
++use crate::ax::snapshot::RetainedElement;
++
++pub(super) enum Input<'a> {
++    Value(&'a str),
++    Action(&'a str),
++}
++
++pub(super) async fn dispatch(
++    pid: i32,
++    window_id: u32,
++    element: &RetainedElement,
++    input: Input<'_>,
++) -> Option<ToolResult> {
++    let probe = element.clone();
++    match tokio::task::spawn_blocking(move || unsafe {
++        let target = probe.as_ptr() as AXUIElementRef;
++        crate::person_keyboard::element_is_remote(target, pid)
++            // A path popup's menu item can report the app PID and have no window.
++            || (copy_string_attr(target, "AXRole").as_deref() == Some("AXMenuItem")
++                && crate::person_keyboard::keys_reach_remote(pid, window_id))
++    })
++    .await
++    {
++        Ok(false) => return None,
++        Ok(true) => {}
++        Err(error) => return Some(ToolResult::error(format!("Could not read the panel: {error}"))),
++    }
++
++    let _lease = super::acquire_background_mutation(pid).await;
++    if let Err(refusal) = super::decide_background_window_action(
++        pid,
++        window_id,
++        Some(element.as_ptr()),
++        BackgroundAction::AxSemantic,
++        true,
++    )
++    .await
++    {
++        return Some(refusal);
++    }
++    if let Some(refusal) = super::refuse_if_disabled(pid, window_id, element, "panel", false).await {
++        return Some(refusal);
++    }
++    let front = crate::apps::frontmost_pid();
++    let snapshot = crate::window_change_detector::WindowChangeDetector::snapshot(front);
++    let element = element.clone();
++    let (value, action) = match input {
++        Input::Value(value) => (Some(value.to_owned()), None),
++        Input::Action(action) => (None, Some(action.to_owned())),
++    };
++    let result = crate::focus_guard::with_focus_suppressed(Some(pid), front, "panel.ax", || async {
++        tokio::task::spawn_blocking(move || unsafe {
++            if !element.observed_identity_is_current() {
++                let message = cua_driver_core::element_token::STALE_TOKEN_ERROR;
++                return ToolResult::error(message).with_structured(serde_json::json!({
++                    "status": "refused", "refusal": {"code": "stale_element_token", "message": message}
++                }));
++            }
++            let target = element.as_ptr() as AXUIElementRef;
++            if crate::ax::exact_target::element_blocked_by_sheet(target) != Some(false) {
++                return ToolResult::error("Read the current sheet before acting on it.")
++                    .with_structured(serde_json::json!({
++                        "code": "element_covered_by_sheet", "effect": "refused",
++                    }));
++            }
++            let role = copy_string_attr(target, "AXRole");
++            if let Some(value) = value.as_deref() {
++                return set_text(target, role.as_deref(), value);
++            }
++            let advertised = copy_action_names(target);
++            let Some(action) = action.as_deref().and_then(|action| {
++                crate::ax::actions::wire_name(&advertised, action).ok()
++            }) else {
++                return unsupported();
++            };
++            let offered = advertised.iter().any(|name| name == action);
++            if action == "AXPress" && !offered
++                && crate::input::ax_actions::nearest_container_selection_state(target as usize)
++                    .is_some()
++            {
++                return if crate::input::ax_actions::select_nearest_container(target as usize)
++                    .is_some()
++                {
++                    ToolResult::text("Selected the panel item through Accessibility.")
++                } else {
++                    unconfirmed("The panel did not confirm selection of the item.")
++                };
++            }
++            if !offered || !is_direct_action(action, role.as_deref())
++            {
++                return unsupported();
++            }
++            let status = perform_action(target, action);
++            if status == kAXErrorSuccess {
++                ToolResult::text("Sent the panel action through Accessibility.")
++            } else {
++                unconfirmed(format!("Panel action {action} returned AX error {status}."))
++            }
++        })
++        .await
++    })
++    .await;
++    super::finish_window_observation(snapshot).await;
++    Some(result.unwrap_or_else(|error| unconfirmed(format!("Panel action task failed: {error}"))))
++}
++
++fn is_direct_action(action: &str, role: Option<&str>) -> bool {
++    match action {
++        "AXPress" => matches!(
++            role,
++            Some("AXButton" | "AXPopUpButton" | "AXMenuButton" | "AXMenuItem"
++                | "AXCheckBox" | "AXRadioButton" | "AXDisclosureTriangle"
++                | "AXRow" | "AXCell" | "AXListItem" | "AXColumn" | "AXImage")
++        ),
++        "AXOpen" | "AXPick" | "AXConfirm" | "AXCancel" => true,
++        _ => false,
++    }
++}
++
++fn is_text(role: Option<&str>) -> bool {
++    matches!(role, Some("AXTextField" | "AXTextArea" | "AXComboBox"))
++}
++
++unsafe fn set_text(target: AXUIElementRef, role: Option<&str>, value: &str) -> ToolResult {
++    if !is_text(role) {
++        return unsupported();
++    }
++    let status = set_string_attr(target, "AXValue", value);
++    match status {
++        kAXErrorSuccess if copy_string_attr(target, "AXValue").as_deref() == Some(value) => {
++            ToolResult::text("Set the panel field through Accessibility.")
++        }
++        kAXErrorSuccess => unconfirmed("The panel did not confirm the written value."),
++        crate::ax::bindings::kAXErrorAttributeUnsupported
++        | crate::ax::bindings::kAXErrorIllegalArgument => ToolResult::error("The panel field is read-only.")
++            .with_structured(serde_json::json!({"code": "not_settable", "effect": "refused"})),
++        _ => unconfirmed(format!("Panel value write returned AX error {status}.")),
++    }
++}
++
++fn unconfirmed(message: impl Into<String>) -> ToolResult {
++    ToolResult::error(message).with_structured(serde_json::json!({"effect": "unknown"}))
++}
++
++fn unsupported() -> ToolResult {
++    ToolResult::error("The panel has no direct Accessibility action for this input.")
++        .with_structured(serde_json::json!({"code": "remote_panel", "effect": "refused"}))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn panel_buttons_and_folder_controls_can_act_without_focusing_a_field() {
++        assert!(is_direct_action("AXPress", Some("AXButton")));
++        assert!(is_direct_action("AXPress", Some("AXPopUpButton")));
++        assert!(is_direct_action("AXPress", Some("AXMenuItem")));
++        assert!(is_direct_action("AXOpen", Some("AXRow")));
++        assert!(is_direct_action("AXConfirm", Some("AXTextField")));
++        assert!(!is_direct_action("AXPress", Some("AXTextField")));
++        assert!(!is_direct_action("AXRaise", Some("AXWindow")));
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs
+index 35d5138..518c06b 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs
+@@ -114,6 +114,14 @@ impl Tool for SetValueTool {
+                 Err(refusal) => return refusal,
+             };
+ 
++        if let Some(result) = super::panel_ax::dispatch(
++            pid, window_id, &element_guard, super::panel_ax::Input::Value(&value),
++        )
++        .await
++        {
++            return result;
++        }
++
+         let element_ptr = element_guard.as_ptr();
+ 
+         // set_value is an always-background semantic AX mutation. Re-prove
+-- 
+2.39.5 (Apple Git-154)
+

@@ -1,0 +1,238 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# Builds a release of Front Desk on this Mac: the app (universal, Developer ID, hardened runtime),
+# notarized and stapled, as a zip (for Sparkle and Homebrew) and a DMG (for people), with their
+# checksums, a signed appcast and the filled-in cask. Nothing is uploaded or published.
+#
+#   scripts/release              a release; needs a clean checkout and notarization credentials
+#   scripts/release --dry-run    everything except notarization, from any checkout
+#   scripts/release --team ID    sign with another team's "Developer ID Application" certificate
+#
+# Notarization credentials, the first that is set:
+#   APPLE_NOTARY_PROFILE         a keychain profile from `xcrun notarytool store-credentials`
+#   APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER
+#                                an App Store Connect API key: a .p8 file's path or its contents
+#
+# Output: dist/<version>/. The update signature uses the EdDSA key in the login keychain
+# (Sparkle's generate_keys, account computer-use), or the key file SPARKLE_ED_KEY_FILE names.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+dry_run=false
+team_flags=()
+while (($#)); do
+  case "$1" in
+    --dry-run) dry_run=true ;;
+    --team) team_flags=(--team "$2"); shift ;;
+    *) echo "release: unknown option $1" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+say() { printf '\n== %s\n' "$*"; }
+fail() { echo "release: $*" >&2; exit 1; }
+
+version=$(sed -n 's/.*static let current = "\(.*\)".*/\1/p' Sources/Wire/ProductVersion.swift)
+dist="dist/$version"
+product="Front Desk"
+file_name="Front-Desk-$version"
+repository=https://github.com/AlmanacCode/front-desk
+
+# Notarization credentials are checked first, so a release without them stops before any work.
+notary=()
+key_cleanup=
+if ! $dry_run && [[ -n ${APPLE_NOTARY_PROFILE:-} ]]; then
+  notary=(--keychain-profile "$APPLE_NOTARY_PROFILE")
+elif ! $dry_run && [[ -n ${APPLE_API_KEY:-} && -n ${APPLE_API_KEY_ID:-} && -n ${APPLE_API_ISSUER:-} ]]; then
+  key=$APPLE_API_KEY
+  if [[ ! -f $key ]]; then
+    [[ $key == *"BEGIN PRIVATE KEY"* ]] || fail "APPLE_API_KEY is neither a file nor a .p8 key's contents"
+    key=$(mktemp)
+    key_cleanup=$key
+    printf '%s\n' "$APPLE_API_KEY" > "$key"
+  fi
+  notary=(--key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
+fi
+trap '[[ -n $key_cleanup ]] && rm -f "$key_cleanup"' EXIT
+if ((${#notary[@]} == 0)) && ! $dry_run; then
+  cat >&2 <<'TEXT'
+release: no notarization credentials. Set one of:
+  APPLE_NOTARY_PROFILE=<profile>   after: xcrun notarytool store-credentials <profile> \
+                                     --key <AuthKey.p8> --key-id <id> --issuer <issuer>
+  APPLE_API_KEY=<.p8 path or contents> APPLE_API_KEY_ID=<id> APPLE_API_ISSUER=<issuer>
+or run scripts/release --dry-run to build everything except notarization.
+TEXT
+  exit 77
+fi
+
+say "Checks before building $version"
+if [[ -n $(git status --porcelain) ]]; then
+  $dry_run || fail "the checkout has uncommitted changes; a release is built from a commit"
+  echo "warning: uncommitted changes (allowed in a dry run)"
+fi
+grep -q "^## \[$version\]" CHANGELOG.md || {
+  $dry_run || fail "CHANGELOG.md has no section for $version"
+  echo "warning: CHANGELOG.md has no section for $version"
+}
+engine_name=$(scripts/engine-id)
+expected=$(sed -n "s/^\([0-9a-f]\{64\}\)  $engine_name\$/\1/p" vendor/cua-driver/engine.sha256)
+fetched=$(sed -n 's/.*"sha256": "\(.*\)".*/\1/p' .build/engine/engine.json 2>/dev/null || true)
+if [[ -z $expected || $fetched != "$expected" ]]; then
+  message="the engine in .build/engine is not the CI build of the current pin and patches ($engine_name); run scripts/fetch-engine"
+  $dry_run || fail "$message"
+  echo "warning: $message"
+fi
+
+# The public repository starts a new history. Its first release is build 116,
+# above private build 115. Keep the offset fixed and release from full main
+# history. Each new main commit advances the first-parent count.
+[[ $(git rev-parse --is-shallow-repository) == false ]] ||
+  fail "release builds need the full Git history; run git fetch --unshallow"
+build_offset=115
+build_number=$((build_offset + $(git rev-list --first-parent --count HEAD)))
+
+say "Build $build_number"
+build_log=$(mktemp)
+scripts/build-app --release --build "$build_number" ${team_flags[@]+"${team_flags[@]}"} | tee "$build_log"
+# The bundle build-app made, whatever it is named.
+app=$(sed -n 's/^Built \(.*\.app\) (.*/\1/p' "$build_log")
+rm "$build_log"
+[[ -d $app ]] || fail "build-app did not say which app it built"
+
+say "Verify the signatures"
+codesign --verify --deep --strict "$app"
+# Every piece of code: both architectures, hardened runtime, a secure timestamp, no debugging
+# entitlement, and macOS 14 as the minimum.
+problems=0
+while IFS= read -r -d '' file; do
+  file -b "$file" | grep -q 'Mach-O' || continue
+  label=${file#"$app/"}
+  archs=$(lipo -archs "$file")
+  [[ $archs == *arm64* && $archs == *x86_64* ]] || { echo "not universal ($archs): $label"; problems=$((problems + 1)); }
+  details=$(codesign -dvv "$file" 2>&1)
+  [[ $details == *"(runtime)"* ]] || { echo "no hardened runtime: $label"; problems=$((problems + 1)); }
+  [[ $details == *"Timestamp="* ]] || { echo "no secure timestamp: $label"; problems=$((problems + 1)); }
+  if codesign -d --entitlements - --xml "$file" 2>/dev/null | grep -q get-task-allow; then
+    echo "get-task-allow: $label"
+    problems=$((problems + 1))
+  fi
+  # Sparkle's own tools keep Sparkle's minimum, which is older than ours.
+  if [[ $label != Contents/Frameworks/* ]]; then
+    minimums=$(vtool -show-build "$file" 2>/dev/null | awk '/minos/ {print $2}' | sort -u | tr '\n' ' ')
+    [[ $minimums == "14.0 " ]] || { echo "minimum macOS is ${minimums:-unknown}: $label"; problems=$((problems + 1)); }
+  fi
+done < <(find "$app" -type f -perm +111 -print0)
+((problems == 0)) || fail "$problems signing problem(s) above"
+codesign -dvv "$app" 2>&1 | grep -E '^(Identifier|Authority=Developer|TeamIdentifier|Timestamp)'
+echo "Every Mach-O file: universal, hardened runtime, secure timestamp, no get-task-allow."
+
+rm -rf "$dist"
+mkdir -p "$dist"
+zip_file="$dist/$file_name.zip"
+dmg_file="$dist/$file_name.dmg"
+
+# ditto keeps the framework's symlinks, which plain zip breaks.
+package_zip() {
+  rm -f "$zip_file"
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$zip_file"
+}
+
+notarize() { # file
+  local output id
+  output=$(xcrun notarytool submit "$1" "${notary[@]}" --wait --output-format json) || true
+  id=$(sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p' <<<"$output" | head -1)
+  if ! grep -Eq '"status" *: *"Accepted"' <<<"$output"; then
+    echo "$output" >&2
+    [[ -n $id ]] && xcrun notarytool log "$id" "${notary[@]}" >&2
+    fail "notarization of $1 was not accepted"
+  fi
+  echo "Notarized $1 (submission $id)"
+}
+
+say "Zip"
+package_zip
+if ((${#notary[@]} > 0)); then
+  say "Notarize the app"
+  notarize "$zip_file"
+  xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+  # The zip people and Sparkle download carries the stapled ticket.
+  package_zip
+else
+  echo "Dry run: not notarized."
+fi
+
+say "DMG"
+staging=$(mktemp -d)
+ditto "$app" "$staging/$(basename "$app")"
+ln -s /Applications "$staging/Applications"
+hdiutil create -quiet -volname "$product" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg_file"
+rm -rf "$staging"
+identity=$(codesign -dvv "$app" 2>&1 | sed -n 's/^Authority=\(Developer ID Application: .*\)$/\1/p')
+codesign --sign "$identity" --timestamp "$dmg_file"
+if ((${#notary[@]} > 0)); then
+  notarize "$dmg_file"
+  xcrun stapler staple "$dmg_file"
+  xcrun stapler validate "$dmg_file"
+fi
+
+say "Appcast"
+# This version's notes, from CHANGELOG.md, embedded in the appcast.
+touch "$dist/$file_name.md"
+[[ -f CHANGELOG.md ]] && awk -v v="$version" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > "$dist/$file_name.md"
+[[ -s $dist/$file_name.md ]] || rm "$dist/$file_name.md"
+# Signing reads the EdDSA key from the login keychain, and macOS asks the person at the Mac before
+# a tool reads it. A dry run signs only with a key file (SPARKLE_ED_KEY_FILE), so it never asks.
+signing=()
+[[ -n ${SPARKLE_ED_KEY_FILE:-} ]] && signing=(--key-file "$SPARKLE_ED_KEY_FILE")
+if $dry_run && ((${#signing[@]} == 0)); then
+  echo "Dry run: appcast not signed or written (set SPARKLE_ED_KEY_FILE to include it)."
+else
+  appcast_dir=$(mktemp -d)
+  cp "$zip_file" "$appcast_dir/"
+  [[ -f $dist/$file_name.md ]] && cp "$dist/$file_name.md" "$appcast_dir/"
+  scripts/generate-appcast "$appcast_dir" --url-prefix "$repository/releases/download/v$version/" \
+    ${signing[@]+"${signing[@]}"}
+  # Sparkle signs the XML as well as the archive. Keep the generated bytes intact.
+  mv "$appcast_dir/appcast.xml" "$dist/appcast.xml"
+  rm -rf "$appcast_dir"
+fi
+
+say "Package the pinned engine for source builds"
+engine_zip="$dist/$engine_name.zip"
+zip -jq "$engine_zip" .build/engine/computer-use-engine THIRD_PARTY_NOTICES.md \
+  vendor/cua-driver/DEPENDENCY-NOTICES.md
+
+say "Checksums and cask"
+cask_app=$(sed -n 's/^  app "\(.*\)"$/\1/p' Casks/front-desk.rb)
+if [[ $cask_app != "$(basename "$app")" ]]; then
+  message="the cask installs \"$cask_app\" but the zip holds \"$(basename "$app")\""
+  $dry_run || fail "$message"
+  echo "warning: $message"
+fi
+(cd "$dist" && shasum -a 256 "$file_name.zip" "$file_name.dmg" "$engine_name.zip" > SHA256SUMS && cat SHA256SUMS)
+zip_sha=$(shasum -a 256 "$zip_file" | cut -d' ' -f1)
+sed -e "s/^  version \".*\"/  version \"$version\"/" -e "s/^  sha256 \".*\"/  sha256 \"$zip_sha\"/" \
+  Casks/front-desk.rb > "$dist/front-desk.rb"
+if ((${#notary[@]} > 0)); then
+  cp "$dist/front-desk.rb" Casks/front-desk.rb
+  echo "Updated Casks/front-desk.rb to $version; commit it with the release."
+fi
+
+say "Gatekeeper"
+if ! spctl --assess --type execute -vv "$app" 2>&1; then
+  $dry_run || fail "Gatekeeper rejected the notarized app"
+  echo "(expected for a dry run: not notarized)"
+fi
+
+say "Done: $dist"
+ls -l "$dist"
+cat <<TEXT
+
+Nothing was published. To publish, after approval:
+  git tag v$version && git push origin v$version
+  gh release create v$version $dist/$file_name.zip $dist/$file_name.dmg $dist/appcast.xml $dist/SHA256SUMS $engine_zip
+  copy $dist/front-desk.rb into the tap's Casks/
+TEXT

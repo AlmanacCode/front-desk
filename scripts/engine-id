@@ -1,0 +1,12 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# Prints the name of the engine build for the pinned commit and the current patches. CI uploads
+# the engine under this name and scripts/fetch-engine downloads it by this name, so a change to
+# the pin or to any patch names a different build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source vendor/cua-driver/pin.env
+patches=$(find vendor/cua-driver/patches -name '*.patch' | sort | xargs cat 2>/dev/null | shasum -a 256 | cut -c1-8)
+echo "computer-use-engine-${UPSTREAM_COMMIT:0:12}-$patches"

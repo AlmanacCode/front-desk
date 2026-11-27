@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Core
+import Testing
+import Wire
+
+/// The details are public API: agents are taught to act on these exact sentences.
+struct SessionErrorTests {
+    @Test func stopTellsTheAgentToEndItsTask() {
+        let problem = SessionError.stopped.problem
+        #expect(problem.type == .userStopped)
+        #expect(problem.exitStatus == 81)
+        #expect(
+            problem.detail
+                == "The user stopped you, so your command did not run. Stop, tell them what you finished, "
+                + "and say you can continue when they ask.")
+    }
+
+    @Test func theUserActingIsWorthRunningAgain() {
+        let problem = SessionError.userActing(app: "Slack", typing: true).problem
+        #expect(problem.type == .userActing)
+        #expect(problem.exitStatus == 75)
+        #expect(
+            problem.detail
+                == "The user is typing in Slack, so your command did not run. Run it again, and don't end your turn.")
+        #expect(
+            SessionError.userActing(app: "Slack", typing: false).problem.detail.hasPrefix("The user is using Slack,"))
+    }
+
+    @Test func aChangedAppAsksTheAgentToDecideAgain() {
+        let byUser = SessionError.appChanged(app: "Slack", byUser: true).problem
+        #expect(byUser.type == .appChanged)
+        #expect(byUser.exitStatus == 80)
+        #expect(
+            byUser.detail
+                == "The user changed Slack since your last output, so your command did not run. The current state is "
+                + "below; decide your next step from it.")
+        #expect(
+            SessionError.appChanged(app: "Slack", byUser: false).problem.detail.hasPrefix(
+                "Slack may have changed since your last output"))
+    }
+
+    @Test func anAppInUseNamesTheOtherAgent() {
+        let problem = SessionError.appInUse(app: "Slack", holder: "Codex").problem
+        #expect(problem.type == .appInUse)
+        #expect(problem.exitStatus == 75)
+        #expect(
+            problem.detail
+                == "Another agent (Codex) is using Slack, so your command did not run. Work in another app, or run it "
+                + "again in a minute.")
+    }
+
+    @Test func aLockedScreenAsksForTheUser() {
+        let locked = SessionError.screenUnavailable(.locked).problem
+        #expect(locked.type == .screenLocked)
+        #expect(locked.exitStatus == 69)
+        #expect(locked.detail == "The Mac is locked, so nothing ran. Ask the user to unlock it, then try again.")
+        #expect(SessionError.screenUnavailable(.otherUser).problem.detail.hasPrefix("Another user is using"))
+    }
+
+    @Test func secureInputBlocksTypingAndNamesTheHolder() {
+        let problem = InputError.blocked(holder: "1Password", line: 2).problem
+        #expect(problem.type == .inputBlocked)
+        #expect(problem.exitStatus == 77)
+        #expect(
+            problem.detail
+                == "Typing is blocked because 1Password has secure input on, so line 2 did not run. Ask the user to "
+                + "type this part.")
+        #expect(
+            InputError.blocked(holder: nil, line: nil).problem.detail.hasPrefix(
+                "Typing is blocked because another app has secure input on, so your command did not run."))
+    }
+
+    @Test func theMacStateGatesActionsAndTyping() throws {
+        let locked = MacState(screen: .locked, secureInput: .off)
+        #expect(throws: SessionError.screenUnavailable(.locked)) { try locked.checkScreen() }
+        try locked.checkTyping()
+        let secure = MacState(screen: .unlocked, secureInput: .on(holder: "Terminal"))
+        try secure.checkScreen()
+        #expect(throws: InputError.blocked(holder: "Terminal", line: 3)) { try secure.checkTyping(line: 3) }
+    }
+}

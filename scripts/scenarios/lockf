@@ -1,0 +1,26 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+"""macOS fallback for lockf -t, using the same BSD advisory file lock."""
+import fcntl
+import os
+import subprocess
+import sys
+import time
+
+if len(sys.argv) < 5 or sys.argv[1] != "-t":
+    sys.exit("usage: lockf -t seconds file command [arguments...]")
+
+deadline = time.monotonic() + float(sys.argv[2])
+# Keep the inode in place. Unlinking would let a second runner lock a different file.
+with os.fdopen(os.open(sys.argv[3], os.O_RDONLY | os.O_CREAT, 0o666), "rb") as lock:
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                sys.exit(75)
+            time.sleep(0.25)
+    result = subprocess.call(sys.argv[4:], pass_fds=(lock.fileno(),))
+    sys.exit(result if result >= 0 else 128 - result)

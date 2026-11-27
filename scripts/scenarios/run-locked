@@ -1,0 +1,43 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+set -euo pipefail
+umask 077
+dir=$(cd "$(dirname "$0")" && pwd)
+name=$1
+# shellcheck source=common.sh
+source "$dir/common.sh"
+if [[ $name != smoke ]]; then
+  [[ -f "$HOME/.front-desk-acceptance-account" ]] || skip "dedicated macOS test account marker missing"
+  [[ $(stat -f %Su /dev/console) == "$(/usr/bin/id -un)" ]] || skip "the test account is not on the console"
+fi
+case $name in
+  display-hotplug|locked-session|lost-accessibility|other-space|person-clicking|screen-recording-revoked|stage-strip)
+    [[ ${FD_SCENARIO_ASSISTED:-0} == 1 && -t 0 ]] || skip "set FD_SCENARIO_ASSISTED=1 with a verifier at the console";;
+  engine-crash|host-restart)
+    [[ ${FD_SCENARIO_FAULTS:-0} == 1 ]] || skip "set FD_SCENARIO_FAULTS=1 on a disposable test install";;
+esac
+bin=${FD_SCENARIO_COMPUTER:-$(command -v computer || true)}
+[[ -x "$bin" ]] || skip "computer is missing from PATH (or set FD_SCENARIO_COMPUTER)"
+work=$(mktemp -d "${TMPDIR:-/tmp}/fd-scenario.XXXXXXXX")
+export CODEX_THREAD_ID="fd-${work##*.}"
+unset T3CODE_THREAD_ID CLAUDE_CODE_SESSION_ID COMPUTER_SESSION
+sessions=("$CODEX_THREAD_ID")
+pids=()
+jobs=()
+transcript="$work/transcript"
+out="$work/out"
+err="$work/err"
+helper="$work/fixture"
+setup=no
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ $name != smoke ]]; then
+  "$bin" doctor >"$work/doctor" 2>&1 || fixture_error "Front Desk doctor failed (evidence $work/doctor)"
+fi
+xcrun swiftc -o "$helper" "$dir/Fixture.swift" >"$work/build" 2>&1 || fixture_error "fixture compile (evidence $work/build)"
+# shellcheck source=/dev/null
+source "$dir/cases/$name.sh"
+echo "PASS $name: ${evidence:?scenario did not set evidence}"

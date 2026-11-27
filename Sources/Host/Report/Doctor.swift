@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import ApplicationServices
+import Core
+import Foundation
+import Wire
+
+/// Finds out what is missing, for `computer doctor` and the menu's "Copy a report". Never fails:
+/// every check that cannot answer is reported as not ready.
+struct Doctor: Sendable {
+    let engine: any Engine
+    let bundleID: String
+    /// The Stop shortcut, the activity tap, the keyboard and the Mac's state, read fresh for each
+    /// report.
+    let safety: @Sendable () async -> SafetyStatus
+
+    func report(deadline: Deadline) async -> DoctorReport {
+        let permissions = Permissions.status()
+        let engineStatus: EngineStatus
+        do {
+            let health = try await engine.health(deadline: deadline)
+            engineStatus = EngineStatus(
+                state: health.attributedToHost ? .ready : .attributedElsewhere,
+                version: health.version,
+                commit: health.commit)
+        } catch {
+            Log.engine.error("The engine did not report its health: \(String(describing: error), privacy: .public)")
+            engineStatus = EngineStatus(state: .unavailable)
+        }
+        let safety = await safety()
+        let host = Software(name: "Front Desk", version: ProductVersion.current)
+        let macOS = Self.macOSVersion
+        return DoctorReport(
+            host: host,
+            bundleID: bundleID,
+            macOS: macOS,
+            permissions: permissions,
+            engine: engineStatus,
+            safety: safety,
+            output: Self.text(
+                host: host, bundleID: bundleID, macOS: macOS, permissions: permissions, engine: engineStatus,
+                safety: safety))
+    }
+
+    /// The report in plain words. Agents read it and repeat it to the user, so it names switches by
+    /// what they let agents do, with macOS's own name in brackets for finding them. ✗ marks what
+    /// keeps agents from working; ! marks what stops only some of their work, for now.
+    static func text(
+        host: Software, bundleID: String, macOS: String, permissions: [PermissionStatus], engine: EngineStatus,
+        safety: SafetyStatus
+    ) -> String {
+        var lines = ["Front Desk \(host.version) is running."]
+        for status in permissions {
+            let (mark, state) = status.granted ? ("✓", "on") : ("✗", "off")
+            let permission = status.permission
+            lines.append("\(mark) \(permission.benefit) (macOS \(permission.systemName)): \(state)")
+            if permission == .screenRecording, !status.granted {
+                lines.append(
+                    "! Live view: off until that switch is on, so the user can't watch agents in windows they can't see."
+                )
+            }
+        }
+        switch engine.state {
+        case .ready:
+            let build = [engine.version, engine.commit.map { String($0.prefix(7)) }].compactMap(\.self)
+            lines.append("✓ Reading apps and sending input: ready (\(build.joined(separator: ", ")))")
+        case .attributedElsewhere:
+            lines.append(
+                "✗ Reading apps and sending input: macOS counts it as part of another app, so the switches above "
+                    + "do not cover it. Quit Front Desk and open it from Finder, not from a terminal.")
+        case .unavailable:
+            lines.append(
+                "✗ Reading apps and sending input: did not start. Quit and reopen Front Desk; "
+                    + "if this stays, copy a report from its menu.")
+        }
+        lines += safetyLines(safety)
+        lines.append("macOS \(macOS) · \(bundleID)")
+        lines.append("")
+        if DoctorReport.isReady(permissions: permissions, engine: engine, safety: safety) {
+            lines.append("Ready.")
+        } else if !permissions.allSatisfy(\.granted) {
+            lines.append(
+                "Not ready. Ask the user to turn on the switches marked off: Front Desk's setup shows how. "
+                    + "It opens from Front Desk's menu bar item, then Fix it.")
+        } else {
+            lines.append("Not ready. Tell the user what the lines marked ✗ say.")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func safetyLines(_ safety: SafetyStatus) -> [String] {
+        var lines: [String] = []
+        switch safety.stopShortcut {
+        case .ready:
+            lines.append("✓ Stop shortcut ⌃⌘⎋: ready")
+        case .taken:
+            lines.append("✗ Stop shortcut ⌃⌘⎋: another app already uses it. Stop is still in Front Desk's menu.")
+        }
+        let noticing = "Noticing when the user takes over"
+        switch safety.activity {
+        case .ready:
+            lines.append("✓ \(noticing): ready")
+        case .checking:
+            lines.append("✗ \(noticing): still checking. Run `computer doctor` again in a few seconds.")
+        case .needsSwitch:
+            lines.append("✗ \(noticing): needs “\(Permission.accessibility.benefit)” on.")
+        case .noKeyPresses:
+            lines.append(
+                "✗ \(noticing): macOS sends Front Desk no key presses, so agents would not notice the user "
+                    + "typing. Quit and reopen Front Desk.")
+        }
+        if safety.secureInput {
+            let holder = safety.secureInputHolder ?? "Another app"
+            lines.append("! Typing: blocked while \(holder) has secure input on. Clicking and reading still work.")
+        } else {
+            lines.append("✓ Typing: not blocked")
+        }
+        switch safety.keyboard {
+        case .yours:
+            lines.append("✓ Keyboard: yours")
+        case .elsewhere:
+            lines.append(
+                "! Keyboard: key presses go to a window other than the app in front. If the user did not open a "
+                    + "panel or launcher, ask them to click their own window.")
+        case .partlyWatched:
+            lines.append(
+                "! Keyboard: yours, but macOS does not say which window gets key presses, so Front Desk checks only "
+                    + "the app in front around each input.")
+        }
+        switch safety.screen {
+        case .unlocked:
+            lines.append("✓ Screen: unlocked")
+        case .locked:
+            lines.append("✗ Screen: locked. Agents can't use apps until the user unlocks the Mac.")
+        case .otherUser:
+            lines.append("✗ Screen: another user is using it. Agents can't use apps until the user switches back.")
+        }
+        return lines
+    }
+
+    /// The live safety checks, as the report shows them.
+    static func safety(
+        shortcut: StopShortcutState, tap: UserActivityTap, mac: MacState, keyboard: KeyboardState
+    ) -> SafetyStatus {
+        let holder: String?
+        let secure: Bool
+        switch mac.secureInput {
+        case .off: (secure, holder) = (false, nil)
+        case .on(let name): (secure, holder) = (true, name)
+        }
+        return SafetyStatus(
+            stopShortcut: shortcut, activity: tap.state(trusted: AXIsProcessTrusted()), secureInput: secure,
+            secureInputHolder: holder, screen: mac.screen, keyboard: keyboard)
+    }
+
+    private static var macOSVersion: String {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
+    }
+}
+
+extension Permission {
+    /// What the switch lets agents do, as the person sees it in Front Desk.
+    var benefit: String {
+        switch self {
+        case .accessibility: "Let agents use your apps"
+        case .screenRecording: "Let agents see the apps they work in"
+        }
+    }
+
+    /// The name System Settings shows.
+    var systemName: String {
+        switch self {
+        case .accessibility: "Accessibility"
+        case .screenRecording: "Screen Recording"
+        }
+    }
+}

@@ -1,0 +1,16 @@
+{"cli":{"id":2,"jsonrpc":"2.0","method":"evaluate","params":{"code":"const contacts = computer.app(\"Contacts\")","deadline":4102444800000,"session":"debug:script","shell":"claude_code"}}}
+{"host":{"evaluate":{"code":"const contacts = computer.app(\"Contacts\")"}}}
+{"runner":{"call":{"call":{"operation":{"command":{"command":{"app":{"name":"Contacts"}},"emit":true}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"app":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9}}}}}}}}
+{"runner":{"finished":{"ending":{}}}}
+{"reply":{"id":2,"jsonrpc":"2.0","result":{"output":"<front_desk_guide>\nContacts\n- Fill a field with set.\n</front_desk_guide>\nWindow \"New Contact\" in Contacts.\n0 standard window New Contact\n\t1 text field (settable) Placeholder: First\n\t2 text field (settable) Placeholder: Last\n\t3 text entry area Description: Note\n\t4 button Done","ran":[]}}}
+{"cli":{"id":3,"jsonrpc":"2.0","method":"evaluate","params":{"code":"contacts.set(1, \"Dana\")\nconsole.log(contacts.state())\ncontacts.state()","deadline":4102444800000,"session":"debug:script","shell":"claude_code"}}}
+{"host":{"evaluate":{"code":"contacts.set(1, \"Dana\")\nconsole.log(contacts.state())\ncontacts.state()"}}}
+{"runner":{"call":{"call":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9},"operation":{"command":{"command":{"set":{"id":1,"text":"Dana"}},"emit":true}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"none":{}}}}}}}
+{"runner":{"call":{"call":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9},"operation":{"command":{"command":{"state":{"full":false,"screenshot":false}},"emit":true}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":true,"value":{"text":{"text":"Updates in window \"New Contact\" (~ changed, + added).\n~\t1 text field (settable) Value: Dana, Placeholder: First"}}}}}}}
+{"runner":{"call":{"call":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9},"operation":{"command":{"command":{"state":{"full":false,"screenshot":false}},"emit":true}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":true,"value":{"text":{"text":"No changes in window \"New Contact\"."}}}}}}}
+{"runner":{"finished":{"ending":{"value":"No changes in window \"New Contact\"."}}}}
+{"reply":{"id":3,"jsonrpc":"2.0","result":{"output":"Updates in window \"New Contact\" (~ changed, + added).\n~\t1 text field (settable) Value: Dana, Placeholder: First\nNo changes in window \"New Contact\".","ran":["set 1 Dana"],"value":"No changes in window \"New Contact\"."}}}

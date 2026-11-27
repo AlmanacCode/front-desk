@@ -1,0 +1,47 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# Writes appcast.xml for a folder of update archives with Sparkle's generate_appcast, signing each
+# new archive with the EdDSA key. The appcast is written next to the archives; nothing is uploaded.
+#
+#   scripts/generate-appcast <folder> --url-prefix URL
+#                                    URL is where the archives will be downloaded from, e.g.
+#                                    https://github.com/AlmanacCode/front-desk/releases/download/v0.1.0/
+#   --key-file FILE                  sign with a private key file instead of the login keychain
+#                                    (update tests only; the release key never leaves the keychain)
+#
+# A Markdown file named like an archive (Front-Desk-0.1.0.md) becomes that update's notes.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+folder=
+prefix=
+key_file=
+while (($#)); do
+  case "$1" in
+    --url-prefix) prefix="$2"; shift ;;
+    --key-file) key_file="$2"; shift ;;
+    -*) echo "generate-appcast: unknown option $1" >&2; exit 64 ;;
+    *) folder="$1" ;;
+  esac
+  shift
+done
+[[ -n $folder && -d $folder ]] || { echo "generate-appcast: give a folder of update archives" >&2; exit 64; }
+[[ -n $prefix ]] || { echo "generate-appcast: give --url-prefix, where the archives will be served" >&2; exit 64; }
+
+# Sparkle's tools come with its Swift package; resolving the package puts them here.
+tool=.build/artifacts/sparkle/Sparkle/bin/generate_appcast
+[[ -x $tool ]] || swift package resolve >/dev/null
+[[ -x $tool ]] || { echo "generate-appcast: no $tool after resolving the package" >&2; exit 69; }
+
+if [[ -n $key_file ]]; then
+  signing=(--ed-key-file "$key_file")
+else
+  signing=(--account computer-use)
+fi
+"$tool" "${signing[@]}" --download-url-prefix "$prefix" \
+  --link https://github.com/AlmanacCode/front-desk \
+  --full-release-notes-url https://github.com/AlmanacCode/front-desk/blob/main/CHANGELOG.md \
+  --embed-release-notes --maximum-deltas 0 "$folder"
+echo "Wrote $folder/appcast.xml"

@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: MIT
+# The pinned upstream source with our patches applied, its Rust toolchain, and the build cache.
+name: Engine source
+description: Check out the pinned cua-driver, apply vendor/cua-driver/patches, restore the cache.
+inputs:
+  repository:
+    description: Upstream repository (owner/name).
+    required: true
+  commit:
+    description: Pinned upstream commit.
+    required: true
+  cache:
+    description: Cache namespace for the job (build target or test).
+    required: true
+outputs:
+  cache-key:
+    description: The key the job saves its cache under.
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: Whether the cache was restored for exactly this key.
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # The cua-driver workspace depends on two crates in the sibling libs/cua workspace, and one of
+    # those embeds libs/images/sandbox-images.json at build time.
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        repository: ${{ inputs.repository }}
+        ref: ${{ inputs.commit }}
+        path: upstream
+        fetch-depth: 1
+        persist-credentials: false
+        sparse-checkout: |
+          libs/cua-driver
+          libs/cua
+          libs/images
+
+    - name: Apply patches
+      shell: bash
+      working-directory: upstream
+      run: |
+        shopt -s nullglob
+        for patch in ../vendor/cua-driver/patches/*.patch; do
+          echo "Applying $patch"
+          git -c user.name=ci -c user.email=ci@localhost am --3way "$patch"
+        done
+
+    # Dependencies only change with Cargo.lock or the toolchain, so the key leaves out the
+    # patches: our own crates rebuild from source either way. The job saves the cache itself,
+    # even when its tests fail, so the next run starts warm (see engine.yml).
+    - id: key
+      shell: bash
+      working-directory: upstream/libs/cua-driver/rust
+      run: |
+        channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+        echo "prefix=engine-${{ inputs.cache }}-$channel-" >> "$GITHUB_OUTPUT"
+        echo "key=engine-${{ inputs.cache }}-$channel-${{ hashFiles('upstream/libs/cua-driver/rust/Cargo.lock') }}" >> "$GITHUB_OUTPUT"
+
+    - id: restore
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          upstream/libs/cua-driver/rust/target
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+
+    - name: Install the pinned Rust toolchain
+      shell: bash
+      working-directory: upstream/libs/cua-driver/rust
+      run: |
+        rustup show active-toolchain || rustup toolchain install
+        rustup target add aarch64-apple-darwin x86_64-apple-darwin
+        rustc --version

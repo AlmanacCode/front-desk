@@ -1,0 +1,264 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 17:54:06 -0800
+Subject: [PATCH] fix(macos): Stage Manager strip windows capture and map at
+ their own size
+
+Why: with Stage Manager on, a window outside the current stage is drawn as
+a thumbnail in the strip, and CGWindowList reports the thumbnail's frame
+(114x147 pt for a 1024x768 pt Clock window, macOS 14.6). ScreenCaptureKit
+sizes the capture to that frame and SLSHWCaptureWindowList returns it at
+that size too, so get_window_state returned a thumbnail, and pixel click
+and scroll refused every point outside "the 82x102 pt frame".
+
+What: window_bounds_by_id, the frame every pixel path maps window-local
+points through, uses the window's own frame (SLSGetWindowBounds) when
+WindowServer presents the window smaller than it is in both dimensions.
+Such a window is captured through SkyLight first, as an off-Space window
+is, with the full-size option (1 << 19): 2048x1536 px for that window, one
+coherent 2x frame with its own bounds. A window shown at its own size is
+unchanged: same listed frame, same capture route, and the full-size option
+captures it at the same size.
+---
+ .../rust/crates/platform-macos/src/capture.rs | 32 +++++++---
+ .../platform-macos/src/input/skylight.rs      | 53 +++++++++++++++-
+ .../rust/crates/platform-macos/src/windows.rs | 61 ++++++++++++++++++-
+ 3 files changed, 134 insertions(+), 12 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/capture.rs b/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
+index 87f3f5f6d..5d6da08cb 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
+@@ -34,6 +34,17 @@
+ //! when every public path failed. A missing symbol or a fully transparent
+ //! image counts as a failure.
+ //!
++//! ## Stage Manager
++//!
++//! With Stage Manager on, a window outside the current stage is drawn as a
++//! thumbnail in the strip. WindowServer then lists the thumbnail's frame (for
++//! example 114×147 pt for a 1024×768 pt window), and ScreenCaptureKit sizes
++//! its capture to it, so the screenshot is a thumbnail and no window-local
++//! point maps back onto the window. The SkyLight capture asks for the
++//! window's full size, so for such a window it goes first, as off-Space, and
++//! the capture matches the window's own frame
++//! ([`crate::windows::window_bounds_by_id`]).
++//!
+ //! ## Display capture
+ //!
+ //! `screencapture -x <file>` captures the full main display. The agent-facing
+@@ -907,9 +918,10 @@ pub fn screenshot_window_bytes(window_id: u32) -> anyhow::Result<Vec<u8>> {
+ pub fn screenshot_window_image(window_id: u32) -> anyhow::Result<CapturedImage> {
+     refuse_without_direct_capture_consent()?;
+     let off_space = crate::windows::window_on_current_space_by_id(window_id) == Some(false);
++    let skylight_first = off_space || crate::windows::window_presented_scaled(window_id);
+     capture_window_with_space_route(
+         window_id,
+-        off_space,
++        skylight_first,
+         |id| {
+             capture_window_with_backends(id, screenshot_window_bytes_sck, |id| {
+                 screenshot_window_bytes_shell(id).map(CapturedImage::Png)
+@@ -919,15 +931,16 @@ pub fn screenshot_window_image(window_id: u32) -> anyhow::Result<CapturedImage>
+     )
+ }
+ 
+-/// Route a window capture by Space.
++/// Route a window capture by Space and presentation.
+ ///
+-/// Off the current Space, the public backends return nothing useful, so the
+-/// SkyLight capture goes first and the public chain is the fallback. On the
+-/// current Space the public chain goes first and SkyLight is the last resort.
+-/// When everything fails the error keeps every backend's context.
++/// Off the current Space, or shown scaled as a Stage Manager thumbnail, the
++/// public backends return nothing useful, so the SkyLight capture goes first
++/// (`skylight_first`) and the public chain is the fallback. Otherwise the
++/// public chain goes first and SkyLight is the last resort. When everything
++/// fails the error keeps every backend's context.
+ fn capture_window_with_space_route<P, S>(
+     window_id: u32,
+-    off_space: bool,
++    skylight_first: bool,
+     public: P,
+     skylight: S,
+ ) -> anyhow::Result<CapturedImage>
+@@ -935,7 +948,7 @@ where
+     P: FnOnce(u32) -> anyhow::Result<CapturedImage>,
+     S: FnOnce(u32) -> anyhow::Result<CapturedImage>,
+ {
+-    if off_space {
++    if skylight_first {
+         let skylight_err = match skylight(window_id) {
+             Ok(bytes) if !bytes.is_empty() => return Ok(bytes),
+             Ok(_) => anyhow::anyhow!("SkyLight capture produced empty bytes"),
+@@ -943,7 +956,8 @@ where
+         };
+         return public(window_id).map_err(|public_err| {
+             anyhow::anyhow!(
+-                "window {window_id} is on another Space; SkyLight capture: {skylight_err:#}; \
++                "window {window_id} is on another Space or shown as a Stage Manager \
++                 thumbnail; SkyLight capture: {skylight_err:#}; \
+                  {public_err:#}"
+             )
+         });
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
+index f67ea565f..ad49c10b0 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
+@@ -912,6 +912,12 @@ type HwCaptureWindowListFn = unsafe extern "C" fn(c_int, *mut u32, c_int, u32) -
+ const HW_CAPTURE_IGNORE_GLOBAL_CLIP_SHAPE: u32 = 1 << 11;
+ /// Backing-store resolution (Retina pixels), matching the ScreenCaptureKit path.
+ const HW_CAPTURE_BEST_RESOLUTION: u32 = 1 << 8;
++/// The window at its own size, not at the size WindowServer presents it.
++/// Without it a Stage Manager strip window comes back thumbnail-sized
++/// (228×294 px for a 1024×768 pt window on macOS 14.6); with it, 2048×1536.
++/// A window shown at its own size captures the same either way. AltTab uses
++/// the same option for the same reason.
++const HW_CAPTURE_FULL_SIZE: u32 = 1 << 19;
+ 
+ fn hw_capture_window_list_fn() -> Option<HwCaptureWindowListFn> {
+     static SYM: OnceLock<Option<HwCaptureWindowListFn>> = OnceLock::new();
+@@ -944,7 +950,9 @@ pub fn hw_capture_window(window_id: u32) -> Option<core_graphics::image::CGImage
+             cid,
+             &mut window,
+             1,
+-            HW_CAPTURE_IGNORE_GLOBAL_CLIP_SHAPE | HW_CAPTURE_BEST_RESOLUTION,
++            HW_CAPTURE_IGNORE_GLOBAL_CLIP_SHAPE
++                | HW_CAPTURE_BEST_RESOLUTION
++                | HW_CAPTURE_FULL_SIZE,
+         )
+     };
+     if array_ptr.is_null() {
+@@ -962,6 +970,49 @@ pub fn hw_capture_window(window_id: u32) -> Option<core_graphics::image::CGImage
+     }
+ }
+ 
++// ── A window's own frame ──────────────────────────────────────────────────────
++
++/// `CGError SLSGetWindowBounds(CGSConnectionID cid, CGWindowID wid, CGRect *bounds)`
++type GetWindowBoundsFn = unsafe extern "C" fn(u32, u32, *mut RawRect) -> i32;
++
++/// `CGRect` as laid out in memory: origin then size, four doubles.
++#[repr(C)]
++#[derive(Default)]
++struct RawRect {
++    x: f64,
++    y: f64,
++    width: f64,
++    height: f64,
++}
++
++fn get_window_bounds_fn() -> Option<GetWindowBoundsFn> {
++    static SYM: OnceLock<Option<GetWindowBoundsFn>> = OnceLock::new();
++    *SYM.get_or_init(|| {
++        find_sym(b"SLSGetWindowBounds\0")
++            .or_else(|| find_sym(b"CGSGetWindowBounds\0"))
++            .map(|p| unsafe { as_fn(p) })
++    })
++}
++
++/// The window's own frame in global points, whatever WindowServer draws it
++/// as. `CGWindowListCopyWindowInfo` reports the presented frame instead: for
++/// a window in the Stage Manager strip, its thumbnail. `None` when the SPI is
++/// missing or the window is unknown.
++pub fn window_own_bounds(window_id: u32) -> Option<crate::windows::WindowBounds> {
++    let get = get_window_bounds_fn()?;
++    let cid = main_connection_id()?;
++    let mut rect = RawRect::default();
++    if unsafe { get(cid, window_id, &mut rect) } != 0 {
++        return None;
++    }
++    Some(crate::windows::WindowBounds {
++        x: rect.x,
++        y: rect.y,
++        width: rect.width,
++        height: rect.height,
++    })
++}
++
+ // ── Key-focus theft ───────────────────────────────────────────────────────────
+ 
+ /// `CGError SLPSStealKeyFocusReturningID(uint32_t cid, uint32_t options, int32_t *theft_id)`
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/windows.rs b/libs/cua-driver/rust/crates/platform-macos/src/windows.rs
+index 8b05aadca..443286d65 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/windows.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/windows.rs
+@@ -749,12 +749,42 @@ pub(crate) fn window_space_view_by_id(window_id: u32) -> Option<WindowSpaceView>
+     })
+ }
+ 
+-/// Look up a window's bounds by its CGWindowID.
++/// Look up a window's frame by its CGWindowID: the frame its own content and
++/// window-local coordinates use.
++///
++/// That is the frame WindowServer lists, except for a window it presents
++/// scaled down (a Stage Manager strip thumbnail), where the listed frame is
++/// the thumbnail's and the window's own frame is used instead (see
++/// [`presented_scaled`]). Captures of such a window are taken at its own size
++/// (`capture.rs`), so pixels and points stay one frame.
+ ///
+ /// Returns `None` if the window is not currently known to WindowServer
+ /// (e.g. it was closed or the window_id is stale).
+ pub fn window_bounds_by_id(window_id: u32) -> Option<WindowBounds> {
+-    describe_window(window_id).map(|w| w.bounds)
++    let listed = describe_window(window_id)?.bounds;
++    let own = crate::input::skylight::window_own_bounds(window_id);
++    Some(match own {
++        Some(own) if presented_scaled(&listed, &own) => own,
++        _ => listed,
++    })
++}
++
++/// Whether WindowServer draws `window_id` smaller than the window is, as
++/// Stage Manager does for every window in its strip.
++pub fn window_presented_scaled(window_id: u32) -> bool {
++    let Some(listed) = describe_window(window_id).map(|w| w.bounds) else {
++        return false;
++    };
++    crate::input::skylight::window_own_bounds(window_id)
++        .is_some_and(|own| presented_scaled(&listed, &own))
++}
++
++/// Whether the listed (presented) frame is a scaled-down copy of the
++/// window's own frame: smaller in both dimensions by more than rounding.
++/// Placeholder windows whose own frame is 1×1 under a larger listed frame
++/// (Stage Manager's own) do not count.
++pub(crate) fn presented_scaled(listed: &WindowBounds, own: &WindowBounds) -> bool {
++    own.width > listed.width + 1.0 && own.height > listed.height + 1.0
+ }
+ 
+ /// Who owns a requested CGWindowID, as seen by a caller that asked about `pid`.
+@@ -881,6 +911,33 @@ fn poll_until_no_menu(
+ mod tests {
+     use super::*;
+ 
++    fn frame(x: f64, y: f64, width: f64, height: f64) -> WindowBounds {
++        WindowBounds {
++            x,
++            y,
++            width,
++            height,
++        }
++    }
++
++    /// Frames read on macOS 14.6 with Stage Manager on: a Clock window in the
++    /// strip, the same window on stage, and one of Stage Manager's own
++    /// placeholder windows.
++    #[test]
++    fn only_a_scaled_down_presentation_uses_the_windows_own_frame() {
++        let own = frame(244.0, 69.0, 1024.0, 768.0);
++        assert!(presented_scaled(&frame(16.0, 201.0, 114.0, 147.0), &own));
++        assert!(!presented_scaled(&own, &own), "on stage");
++        assert!(!presented_scaled(
++            &frame(244.0, 69.0, 1024.0, 767.5),
++            &own
++        ), "rounding");
++        assert!(!presented_scaled(
++            &frame(16.0, 201.0, 114.0, 147.0),
++            &frame(-2.0, 0.0, 1.0, 1.0)
++        ), "placeholder");
++    }
++
+     /// Every per-window lookup must agree with the enumeration it replaced,
+     /// for every window in the live session (desktop elements included).
+     #[test]

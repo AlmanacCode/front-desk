@@ -1,0 +1,44 @@
+Window "Untitled 2" in TextEdit.
+0 standard window Untitled 2, Secondary Actions: Raise
+	1 text entry area (settable)
+	2 ruler
+		3 ruler marker Value: 0, Secondary Actions: Delete
+		4 ruler marker Value: 8, Secondary Actions: Delete
+		5 ruler marker Value: 0, Secondary Actions: Delete
+		6 ruler marker Value: 0.5, Secondary Actions: Delete
+		7 ruler marker Value: 1, Secondary Actions: Delete
+		8 ruler marker Value: 1.5, Secondary Actions: Delete
+		9 ruler marker Value: 2, Secondary Actions: Delete
+		10 ruler marker Value: 2.5, Secondary Actions: Delete
+		11 ruler marker Value: 3, Secondary Actions: Delete
+		12 ruler marker Value: 3.5, Secondary Actions: Delete
+		13 ruler marker Value: 4, Secondary Actions: Delete
+		14 ruler marker Value: 4.5, Secondary Actions: Delete
+		15 ruler marker Value: 5, Secondary Actions: Delete
+		16 ruler marker Value: 5.5, Secondary Actions: Delete
+		17 ruler marker Value: 6, Secondary Actions: Delete
+	18 pop up button Value: Helvetica, Description: typeface, Help: Choose the typeface
+	19 pop up button Value: Regular, Description: style, Help: Choose the style
+	20 combo box (settable) Value: 12, Description: font size, Help: Set the font size, Secondary Actions: Confirm
+		21 button
+	22 color well Value: rgb 1 1 1 1, Description: text color, Help: Click to choose the text color
+		23 button
+	24 color well Value: rgb 0 0 0 0, Description: text background color, Help: Click to choose the text background color
+		25 button
+	26 group Description: text style
+		27 checkbox (selectable) Value: 0, Description: bold, Help: Bold text
+		28 checkbox (selectable) Value: 0, Description: italic, Help: Italicize text
+		29 checkbox (selectable) Value: 0, Description: underline, Help: Underline text
+	30 radio group Description: text alignment
+		31 radio button (selected) Value: 1, Description: align left, Help: Align text to the left
+		32 radio button (selectable) Value: 0, Description: align center, Help: Center text
+		33 radio button (selectable) Value: 0, Description: align right, Help: Align text to the right
+		34 radio button (selectable) Value: 0, Description: fully justify, Help: Justify text
+	35 pop up button Value: 1.0, Description: line spacing, Help: Line and paragraph spacing
+	36 menu button Description: list style, Help: List bullets and numbering
+	37 close button
+	38 full screen button Help: this button also has an action to zoom the window, Secondary Actions: Zoom Window
+	39 minimize button
+	40 menu button (disabled) Description: document actions
+	41 text Value: Untitled 2
+Focus: 1 text entry area (settable)

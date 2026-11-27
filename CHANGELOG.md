@@ -1,0 +1,38 @@
+# Changelog
+
+Every change a user or an agent can notice, newest first. The format is
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[Semantic Versioning](https://semver.org) as described in [docs/public-api.md](docs/public-api.md).
+
+## [Unreleased]
+
+## [0.1.0] - Unreleased
+
+The first release.
+
+### Added
+
+- `computer`: pick an app (`app`, `apps`, `window`), read it (`state`, `find`, `screenshot`) and
+  act on it (`click`, `set`, `type`, `paste`, `key`, `scroll`, `drag`, `select`, `action`, `menu`),
+  one command at a time or several per call. Every action prints what changed.
+- Element IDs that never repeat within a conversation, and diffs against the agent's last output.
+- Code mode: `computer js` runs JavaScript on the same commands, with variables kept for the
+  conversation, in a sandboxed process.
+- Agents work in the background: clicks and keys reach the app without moving the pointer or
+  bringing the app forward. Front Desk never brings an app forward or switches your desktop: an
+  input only the front takes is refused (`needs_front`), and the agent asks you.
+- Agents wait while you use the app they want, and look again before acting.
+- Stop: ⌃⌘⎋, the menu or the live view stops every agent, and the Stop holds until the agent goes
+  quiet.
+- Keep agents out of: terminals, agent apps, Front Desk and macOS security dialogs always;
+  password managers, System Settings and iPhone Mirroring by default; any app you add.
+- Setup: two switches, a practice run, and every agent found connected (skill and the `computer`
+  command), with nothing to type. A card when an agent asks before setup, and a Fix card if macOS
+  turns a switch off.
+- The agent cursor with the agent's name tag, the menu bar name tag (idle, working, needs you),
+  Recently, and a live view of agents working in windows you can't see.
+- Settings, and Remove Front Desk…, which takes away everything the app wrote.
+- Signed automatic updates, installed only while no agent is working.
+
+[Unreleased]: https://github.com/AlmanacCode/front-desk/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/AlmanacCode/front-desk/releases/tag/v0.1.0

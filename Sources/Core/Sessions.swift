@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Foundation
+public import Wire
+
+/// Every agent's use of the Mac: one record per session, the apps each holds, and the gate every
+/// call passes first. The one authority for who is working on what, and for which apps agents are
+/// kept out of; the menu only hears its events.
+///
+/// Times are passed in, never read from a clock here, so the rules are tested with chosen instants.
+public actor Sessions {
+    /// Changes for the menu, in order. One consumer: the host's model.
+    public nonisolated let events: AsyncStream<SessionEvent>
+    private let continuation: AsyncStream<SessionEvent>.Continuation
+    private let stops: StopSwitch
+    private var protection: ProtectedApps
+    private var savedIDs: SavedElementIDs
+    private var records: [SessionKey: Record] = [:]
+    /// Whether an agent process still runs. An exited agent's turn is certainly over.
+    private let alive: @Sendable (ProcessIdentity) -> Bool
+    /// Which session holds each app, by the app's pid. One at a time: two agents typing into one
+    /// window would corrupt both their tasks.
+    private var holders: [Int32: SessionKey] = [:]
+
+    /// One session can have several calling processes: subagents of one conversation share its key.
+    /// IDs and windows stay session-wide; each process has its own current app, and lets go only of
+    /// the apps no other process of the session is using.
+    private struct Record {
+        var agent: Agent
+        var apps: [App] = []
+        /// The processes that used each held app, by the app's pid.
+        var users: [Int32: Set<ProcessIdentity>] = [:]
+        /// Each calling process's current app and window, so one caller's `app` never redirects
+        /// another's `type`.
+        var focus: [ProcessIdentity: SessionState.Focus] = [:]
+        /// The process whose current app `state.current` is.
+        var focusOwner: ProcessIdentity?
+        var lastCall: ContinuousClock.Instant
+        var state = SessionState()
+        /// A call of this session is running; the next one waits for it.
+        var busy = false
+        var waiting: [CheckedContinuation<Void, Never>] = []
+        /// Apps released since the session's last call began, handed to its next call.
+        var released: Set<Int32> = []
+        /// The app whose user the session is waiting for.
+        var waitingIn: String?
+        /// The cursor was ended since the session's last call began, handed to its next call.
+        var cursorEnded = false
+        /// Until when its inputs wait: the person was typing while their keyboard was being given
+        /// back from one of its apps.
+        var pausedUntil: ContinuousClock.Instant?
+    }
+
+    public init(
+        stops: StopSwitch, protection: ProtectedApps, savedIDs: SavedElementIDs = SavedElementIDs(file: nil),
+        alive: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true }
+    ) {
+        self.stops = stops
+        self.protection = protection
+        self.savedIDs = savedIDs
+        self.alive = alive
+        (events, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
+    }
+
+    /// Takes `app` for the session, or refuses: `app_protected` for an app agents are kept out of,
+    /// `app_in_use` while another session holds it.
+    public func acquire(
+        _ app: App, for session: SessionKey, agent: Agent, at now: ContinuousClock.Instant
+    ) throws(SessionError) {
+        try begin(session, agent: agent, at: now)
+        try check(app, for: session)
+        if let holder = holders[app.pid], holder != session, let record = records[holder] {
+            throw .appInUse(app: app.name, holder: record.agent.name)
+        }
+        records[session]?.users[app.pid, default: []].insert(agent.process)
+        guard holders[app.pid] != session else { return }
+        holders[app.pid] = session
+        records[session]?.apps.append(app)
+        publishWorking()
+    }
+
+    /// Refuses an app agents are kept out of, before anything opens or reads it. The refusal is
+    /// listed in Recently, so the user sees which agent tried.
+    public func check(_ app: App, for session: SessionKey) throws(SessionError) {
+        do {
+            try protection.check(app)
+        } catch {
+            if let record = records[session] { note(.keptOut, app: error.appName ?? app.name, record: record, session) }
+            throw error
+        }
+    }
+
+    /// Whether agents are kept out of the app, for `apps`.
+    public func isProtected(_ app: App) -> Bool {
+        protection.isProtected(app)
+    }
+
+    /// The user changed which apps agents are kept out of. Applies to the next check, including
+    /// apps a session already holds.
+    public func protect(_ protection: ProtectedApps) {
+        self.protection = protection
+    }
+
+    /// Hands a call the session's state, after the Stop check, and waits while another call of the
+    /// same session runs: two calls must not number elements or move baselines at once.
+    public func checkOut(
+        _ session: SessionKey, agent: Agent, at now: ContinuousClock.Instant
+    ) async throws(SessionError) -> SessionState {
+        try begin(session, agent: agent, at: now)
+        while records[session]?.busy == true {
+            await withCheckedContinuation { continuation in records[session]?.waiting.append(continuation) }
+        }
+        try begin(session, agent: agent, at: now)
+        records[session]?.busy = true
+        takeFocus(session, for: agent.process)
+        if records[session]?.state.nameTag == nil {
+            let tag = nameTag(for: agent)
+            records[session]?.state.nameTag = tag
+        }
+        if let released = records[session]?.released, !released.isEmpty {
+            records[session]?.state.released.formUnion(released)
+            records[session]?.released = []
+        }
+        if records[session]?.cursorEnded == true {
+            records[session]?.state.cursorShown = false
+            records[session]?.state.cursorEnded = true
+            records[session]?.cursorEnded = false
+        }
+        return records[session]?.state ?? SessionState()
+    }
+
+    /// Takes back the state a call built up and lets the session's next call run.
+    public func checkIn(_ session: SessionKey, state: SessionState, at now: ContinuousClock.Instant) {
+        guard let record = records[session] else { return }
+        records[session]?.state = state
+        if let owner = record.focusOwner { records[session]?.focus[owner] = state.current }
+        noteWindow(session, state, before: record)
+        records[session]?.busy = false
+        records[session]?.lastCall = now
+        savedIDs.record(state.ids.nextValue, for: session)
+        if let next = records[session]?.waiting.first {
+            records[session]?.waiting.removeFirst()
+            next.resume()
+        }
+    }
+
+    /// Whether the session may go on: checked between the lines of a batch and while it waits for
+    /// the user, so a Stop takes effect before the next action.
+    public func admits(_ session: SessionKey, agent: Agent, at now: ContinuousClock.Instant) -> Bool {
+        stops.admit(session, agent: agent, at: now)
+    }
+
+    /// Front Desk gave the person their keyboard back from these processes while they were using
+    /// it. Every session holding one of them waits `Timing.keyboardPause` before its next input,
+    /// and Recently says what happened.
+    public func pause(holding pids: Set<Int32>, at now: ContinuousClock.Instant) {
+        for (key, record) in records.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            guard let app = record.apps.first(where: { pids.contains($0.pid) }) else { continue }
+            records[key]?.pausedUntil = now + Timing.keyboardPause
+            note(.keyboardReturned, app: app.name, record: record, key)
+        }
+    }
+
+    /// Whether the session's inputs wait now, after `pause`.
+    public func isPaused(_ session: SessionKey, at now: ContinuousClock.Instant) -> Bool {
+        records[session]?.pausedUntil.map { now < $0 } ?? false
+    }
+
+    /// The session started or stopped waiting for the user of `app`; the menu says so.
+    public func waiting(_ session: SessionKey, in app: String?) {
+        guard records[session] != nil, records[session]?.waitingIn != app else { return }
+        records[session]?.waitingIn = app
+        publishWorking()
+    }
+
+    /// One step for Recently.
+    public func note(_ step: RecentStep, app: String?, session: SessionKey) {
+        guard let record = records[session] else { return }
+        note(step, app: app, record: record, session)
+    }
+
+    /// The session's last command ran without its answer reaching the agent (its shell gave up on
+    /// it): the next output says so first. `command` is how that output names it.
+    public func cutOff(_ session: SessionKey, command: String) {
+        guard let record = records[session] else { return }
+        let app = record.state.current?.app.name
+        records[session]?.state.cutOff = app.map { "\(command) in \($0)" } ?? command
+        // The call moved the baselines and marked its apps seen, but the agent read none of it: its
+        // next output is the whole tree, and its next action on those apps looks first.
+        records[session]?.state.baselines.removeAll()
+        records[session]?.state.released.formUnion(record.state.lastOutput.keys)
+        note(.cutOff, app: app, record: record, session)
+    }
+
+    /// The agent's own name for its cursor, made unique among live sessions: two Claude Code
+    /// conversations wear "Claude Code" and "Claude Code 2".
+    private func nameTag(for agent: Agent) -> String {
+        let taken = Set(records.values.compactMap(\.state.nameTag))
+        var tag = agent.name
+        var number = 2
+        while taken.contains(tag) {
+            tag = "\(agent.name) \(number)"
+            number += 1
+        }
+        return tag
+    }
+
+    /// `computer end`: releases the apps the calling process used, unless another process of the
+    /// session still uses them. Returns the apps let go.
+    public func end(_ session: SessionKey, agent: Agent, at now: ContinuousClock.Instant) throws(SessionError) -> [App]
+    {
+        try begin(session, agent: agent, at: now)
+        return release(session, leaving: [agent.process])
+    }
+
+    /// The calling process's own current app becomes the session state's. A process new to the
+    /// session takes over the current app of the one before it only when that one has exited (a
+    /// restarted agent continuing its conversation); beside a live one it chooses its own.
+    private func takeFocus(_ session: SessionKey, for process: ProcessIdentity) {
+        guard let record = records[session], record.focusOwner != process else { return }
+        if let previous = record.focusOwner {
+            records[session]?.focus[previous] = record.state.current
+        }
+        records[session]?.focusOwner = process
+        if let own = record.focus[process] {
+            records[session]?.state.current = own
+        } else if let previous = record.focusOwner, alive(previous) {
+            records[session]?.state.current = nil
+        }
+    }
+
+    /// What `end` prints: which apps were let go, in the order the session took them.
+    public nonisolated static func releaseText(_ released: [String]) -> String {
+        guard !released.isEmpty else { return "You were not using any app, so nothing changed." }
+        return "Released \(released.spokenList). Their windows stay as they are."
+    }
+
+    /// The user pressed Stop: every session a mark names, by key or by agent process, lets go of
+    /// its apps at once. The marks themselves already refuse its next call.
+    public func stopped(_ marks: [StopSwitch.Mark], at now: ContinuousClock.Instant) {
+        let named = records.filter { key, record in
+            marks.contains { $0.session == key || $0.agent == record.agent.process }
+        }
+        for (key, record) in named.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            let apps = release(key)
+            // Recently lists the agents the user actually interrupted, not every session that
+            // called in the last half hour and is long finished.
+            guard !apps.isEmpty || now - record.lastCall < Timing.idleRelease else { continue }
+            let names: [String?] = apps.isEmpty ? [nil] : apps.map(\.name)
+            for app in names {
+                note(.stoppedByUser, app: app, record: record, key)
+            }
+        }
+    }
+
+    /// Releases sessions idle for `Timing.idleRelease`, and the apps whose every user process has
+    /// exited; forgets sessions idle for `Timing.sessionRecord`, and lifts Stops whose agent went
+    /// quiet. A session in the middle of a call is never released: a call may wait minutes for the
+    /// user.
+    public func sweep(at now: ContinuousClock.Instant) {
+        stops.clearExpired(at: now)
+        for (key, record) in records where !record.apps.isEmpty && !record.busy {
+            if now - record.lastCall >= Timing.idleRelease {
+                release(key)
+            } else {
+                let exited = Set(record.users.values.joined().filter { !alive($0) })
+                if !exited.isEmpty { release(key, leaving: exited) }
+            }
+        }
+        for (key, record) in records where now - record.lastCall >= Timing.sessionRecord && !record.busy {
+            records[key] = nil
+        }
+    }
+
+    /// The sessions holding apps now.
+    public var working: [WorkingSession] {
+        records.filter { !$0.value.apps.isEmpty }
+            .sorted { $0.key.rawValue < $1.key.rawValue }
+            .map {
+                WorkingSession(
+                    session: $0.key, agent: $0.value.agent.name, apps: $0.value.apps.map(\.name),
+                    waitingIn: $0.value.waitingIn)
+            }
+    }
+
+    /// The gate every session-bound call passes first: a stopped agent goes no further, by its
+    /// session or by its process. Records the call, which keeps the session's apps held.
+    private func begin(_ session: SessionKey, agent: Agent, at now: ContinuousClock.Instant) throws(SessionError) {
+        guard stops.admit(session, agent: agent, at: now) else {
+            Log.sessions.info("Refused a call from \(agent.name, privacy: .public): stopped by the user")
+            throw .stopped
+        }
+        if records[session] == nil {
+            var record = Record(agent: agent, lastCall: now)
+            record.state.ids = ElementIDs(startingAt: savedIDs.next(for: session))
+            records[session] = record
+        }
+        // The latest agent wins: under T3 Code a thread's key outlives the agent process behind it.
+        records[session]?.agent = agent
+        records[session]?.lastCall = now
+    }
+
+    /// Lets go of the session's apps: every one, or, `leaving` some processes, those no other
+    /// process of the session still uses. The cursor ends with the last app.
+    @discardableResult
+    private func release(_ session: SessionKey, leaving processes: Set<ProcessIdentity>? = nil) -> [App] {
+        guard let record = records[session] else { return [] }
+        var apps = record.apps
+        if let processes {
+            for app in record.apps {
+                records[session]?.users[app.pid]?.subtract(processes)
+            }
+            apps = record.apps.filter { records[session]?.users[$0.pid]?.isEmpty ?? true }
+        }
+        let kept = record.apps.filter { app in !apps.contains(app) }
+        // Stop the preview as soon as the app is released, before the host waits for the cursor.
+        defer {
+            if kept.isEmpty, record.state.cursorShown, !record.cursorEnded, let tag = record.state.nameTag {
+                records[session]?.cursorEnded = true
+                continuation.yield(.released(nameTag: tag))
+            }
+        }
+        guard !apps.isEmpty else { return [] }
+        records[session]?.apps = kept
+        for app in apps { records[session]?.users[app.pid] = nil }
+        if kept.isEmpty { records[session]?.waitingIn = nil }
+        // Beside the state rather than in it: a running call holds the state and hands it back.
+        records[session]?.released.formUnion(apps.map(\.pid))
+        for app in apps where holders[app.pid] == session {
+            holders[app.pid] = nil
+        }
+        publishWorking()
+        return apps
+    }
+
+    private func note(_ step: RecentStep, app: String?, record: Record, _ session: SessionKey) {
+        continuation.yield(
+            .happened(RecentEntry(session: session, agent: record.agent.name, app: app, step: step, at: Date())))
+    }
+
+    /// Tells the live view which window the session works in, when the call showed the agent that
+    /// window's app (every action does) and the session still holds the app.
+    private func noteWindow(_ session: SessionKey, _ state: SessionState, before record: Record) {
+        guard let focus = state.current, let shown = state.lastOutput[focus.app.pid],
+            shown != record.state.lastOutput[focus.app.pid]
+        else { return }
+        workingIn(session, focus: focus)
+    }
+
+    /// An action in a long batch or script can use this window before the call returns its tree.
+    /// An app with no window open has nothing to show; its next window is shown once it opens.
+    func workingIn(_ session: SessionKey, focus: SessionState.Focus) {
+        guard let window = focus.window, let record = records[session],
+            record.apps.contains(where: { $0.pid == focus.app.pid })
+        else { return }
+        continuation.yield(
+            .workingIn(
+                WorkingWindow(
+                    session: session, agent: record.agent.name, nameTag: record.state.nameTag ?? record.agent.name,
+                    app: focus.app, window: window)))
+    }
+
+    private func publishWorking() {
+        continuation.yield(.working(working))
+    }
+}
+
+extension SessionError {
+    /// The app a refusal names, for Recently.
+    var appName: String? {
+        if case .appProtected(let app) = self { return app }
+        return nil
+    }
+}

@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+public import Wire
+
+/// What the host itself reads and does on the Mac during a call, beside the engine: the focus and
+/// selection of an app, the wait for its interface to settle after an action, and the person's
+/// keyboard. Never the clipboard: nothing an agent does borrows it.
+/// The host fills it with its own Accessibility and AppKit code; tests fill it with fixed answers.
+public struct MacAccess: Sendable {
+    /// The app's focused element and the user's selection, read at the moment of an output.
+    public var focus: @Sendable (_ window: Window) async -> FocusReading
+    /// The app's focused window (its key window, even in the background), to know which window an
+    /// action left in front.
+    public var focusedWindow: @Sendable (_ pid: Int32) async -> Int?
+    /// Starts noticing the app's interface changes; the returned wait ends once the app has been
+    /// quiet for `Timing.settleQuiet`, or at `Timing.settleCap`, or at the deadline.
+    public var watchSettle: @Sendable (_ pid: Int32) async throws(EngineError) -> SettleWait
+    /// Where the person's keyboard is, and giving it back.
+    public var keyboard: Keyboard
+    /// Whether the screen can be used and typing reaches apps.
+    public var macState: @Sendable () -> MacState
+    /// The user's last click, scroll or key press in the app with this pid, as the activity tap saw
+    /// it; never Front Desk's own input.
+    public var lastUserInput: @Sendable (_ pid: Int32) -> UserInput?
+    /// The user's last click, scroll or key press in any app, never Front Desk's own.
+    public var lastUserInputAnywhere: @Sendable () -> UserInput?
+    /// The app's windows as Accessibility reads them: titles, and which window each sheet belongs
+    /// to.
+    public var windows: @Sendable (_ pid: Int32) async -> AccessibilityWindows
+
+    /// Whether WindowServer still knows this exact window. Nil means it could not answer.
+    public var windowExists: @Sendable (_ window: Window) -> Bool?
+    /// The ordinary windows WindowServer currently draws for this app.
+    public var onScreenWindows: @Sendable (_ pid: Int32) -> Set<Int>
+
+    /// The current identity of a window owner or app process, supplied by the host.
+    public var runningApp: @Sendable (_ pid: Int32) async -> App?
+    /// Whether the app is hidden (⌘H, or opened hidden). Its windows are still there to read
+    /// and to act on by their elements; showing it is the user's alone.
+    public var isHidden: @Sendable (_ pid: Int32) async -> Bool
+    /// Why a point in the window's screenshot would not reach the window where it is drawn, or nil
+    /// when it would: Stage Manager shows it only as a picture in its strip, or it is not on screen
+    /// (another desktop).
+    public var pointsMiss: @Sendable (_ window: Window) async -> PointsMiss?
+
+    public init(
+        focus: @escaping @Sendable (Window) async -> FocusReading,
+        focusedWindow: @escaping @Sendable (Int32) async -> Int?,
+        watchSettle: @escaping @Sendable (Int32) async throws(EngineError) -> SettleWait,
+        keyboard: Keyboard,
+        macState: @escaping @Sendable () -> MacState,
+        lastUserInput: @escaping @Sendable (Int32) -> UserInput?,
+        lastUserInputAnywhere: @escaping @Sendable () -> UserInput?,
+        windows: @escaping @Sendable (Int32) async -> AccessibilityWindows,
+        runningApp: @escaping @Sendable (Int32) async -> App? = { _ in nil },
+        isHidden: @escaping @Sendable (Int32) async -> Bool = { _ in false },
+        pointsMiss: @escaping @Sendable (Window) async -> PointsMiss? = { _ in nil },
+        windowExists: @escaping @Sendable (Window) -> Bool? = { _ in false },
+        onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] }
+    ) {
+        self.focus = focus
+        self.focusedWindow = focusedWindow
+        self.watchSettle = watchSettle
+        self.keyboard = keyboard
+        self.macState = macState
+        self.lastUserInput = lastUserInput
+        self.lastUserInputAnywhere = lastUserInputAnywhere
+        self.windows = windows
+        self.runningApp = runningApp
+        self.isHidden = isHidden
+        self.pointsMiss = pointsMiss
+        self.windowExists = windowExists
+        self.onScreenWindows = onScreenWindows
+    }
+}
+
+/// An app's windows as Accessibility sees them, by window server number.
+public struct AccessibilityWindows: Sendable, Equatable {
+    /// Each window's title. macOS gives the window server's titles to other processes only with
+    /// Screen Recording on.
+    public var titles: [Int: String]
+    /// The window each sheet is attached to. The window server lists a sheet (a Save sheet, a
+    /// "keep this document?" sheet) as a window of its own, but it belongs to its owner: its
+    /// elements are part of the owner's tree.
+    public var owners: [Int: Int]
+    /// Every window Accessibility lists, titled or not. The window server also lists an app's
+    /// helper windows (a caret indicator, a hidden "Window"), which are no window of the app's.
+    /// Empty when Accessibility listed none.
+    public var windows: Set<Int>
+
+    public init(titles: [Int: String] = [:], owners: [Int: Int] = [:], windows: Set<Int> = []) {
+        self.titles = titles
+        self.owners = owners
+        self.windows = windows
+    }
+}
+
+public struct SettleWait: Sendable {
+    public let wait: @Sendable (_ deadline: Deadline) async -> Void
+
+    public init(wait: @escaping @Sendable (Deadline) async -> Void) {
+        self.wait = wait
+    }
+}
+
+/// Why pixel input cannot reach a window faithfully.
+public enum PointsMiss: Sendable, Equatable {
+    /// Stage Manager draws the window as a small picture at the side of the screen.
+    case stageStrip
+    /// The window is not on screen: on another desktop.
+    case notOnScreen
+    case minimized
+    case unresolved
+}

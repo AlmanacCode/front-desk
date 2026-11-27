@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Linked into code mode's runner as its __TEXT,__info_plist section. App Sandbox stops a bare
+     executable at launch unless it carries a bundle identifier this way. The sandbox's container
+     is named by the code-signing identifier build-app gives the runner, not by this one. macOS
+     names the runner by CFBundleDisplayName in its own dialogs (app data protection says "(null)"
+     without one). The version is fixed: the section is linked before build-app knows the build. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.usealmanac.computeruse.script</string>
+	<key>CFBundleName</key>
+	<string>Front Desk Script</string>
+	<key>CFBundleDisplayName</key>
+	<string>Front Desk Script</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+</dict>
+</plist>

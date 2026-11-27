@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 17:52:46 -0800
+Subject: [PATCH] fix(macos): send the document-edit keys only into the element
+ written
+
+Why: after an AX write in a document window, set_value and type_text send
+a net-zero key edit (space, backspace) so the document registers the
+change. The keys are posted to the app, so they land in whatever the app
+has focused, not in the element written. A set_value on TextEdit's
+font-size combo box sent them to the document text, which had a word
+selected: the space replaced the word and the backspace removed the space.
+The check that "the text did not move" read the combo box, so the tool
+reported success. With several windows open, the same edit was sent after
+a focus record that nothing proves moved the app's focused element.
+
+What: the keys are sent only when the app's AXFocusedUIElement is the
+written element and its selection is a known, empty caret. Otherwise the
+write is reported as not marked, with the existing warning. The
+other-window path no longer sends keys at all; it still reports a document
+that already has unsaved changes as marked.
+---
+ .../platform-macos/src/document_edit.rs       | 119 ++++++++++++------
+ 1 file changed, 80 insertions(+), 39 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs b/libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs
+index 3b4574f7a..f009c1009 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/document_edit.rs
+@@ -17,6 +17,12 @@
+ //! stays false for autosave-in-place documents even after a typed edit (VM
+ //! check, TextEdit, 11 Oct 2026); TextEdit's autosave writing the new text is
+ //! the evidence.
++//!
++//! The keys are posted to the app, not to the element: they land in whatever
++//! the app has focused. They are sent only when the app's focused element is
++//! the written element and its selection is a caret, so they can never type
++//! into another control or replace selected text. Otherwise the write is
++//! reported as not marked, with a warning.
+ 
+ use std::time::Duration;
+ 
+@@ -118,44 +124,21 @@ pub unsafe fn ensure_marked_after_ax_write(
+         return send_net_zero_edit(pid, element, caret_to_end);
+     }
+     // With several windows open, the app's key window is another document,
+-    // and pid-routed keys go there. Make this window key inside the app
+-    // through its focus record (no activation, no raise; the user's window
+-    // keeps key status), send the net-zero edit, and hand key back. The
+-    // app's AXFocusedWindow does not follow a focus record, so the proof is
+-    // the document's own modified flag, read through the app's scripting
+-    // interface (only when Automation is already allowed).
+-    let Some(own) = element_window_id(element) else {
+-        return DocumentEdited::NotMarked;
+-    };
++    // and pid-routed keys go there. A document that already has unsaved
++    // changes autosaves its whole text, the accessibility write included, so
++    // no keys are needed. Otherwise send nothing: a focus record could make
++    // this window key, but the app's AXFocusedUIElement does not follow it,
++    // so nothing proves the keys would land in this element rather than in
++    // the user's own document.
+     let Some(path) = document_path(element) else {
+         return DocumentEdited::NotMarked;
+     };
+     let Some(bundle_id) = crate::apps::bundle_id_for_pid(pid) else {
+         return DocumentEdited::NotMarked;
+     };
+-    // A document that already has unsaved changes autosaves its whole text,
+-    // the accessibility write included; no keys are needed.
+     match crate::apple_events::document_modified(&bundle_id, &path) {
+-        Some(true) => return DocumentEdited::Marked,
+-        // Without the readback the edit cannot be proven; send nothing.
+-        None => return DocumentEdited::NotMarked,
+-        Some(false) => {}
+-    }
+-    let previous = crate::ax::bindings::focused_window_id_of_pid(pid).map(|w| w.own);
+-    if !crate::input::skylight::activate_without_raise_with(pid, own, false) {
+-        return DocumentEdited::NotMarked;
+-    }
+-    std::thread::sleep(Duration::from_millis(120));
+-    let sent = send_net_zero_edit(pid, element, caret_to_end);
+-    if let Some(previous) = previous {
+-        crate::input::skylight::activate_without_raise_with(pid, previous, false);
+-    }
+-    if sent == DocumentEdited::Marked
+-        && crate::apple_events::document_modified(&bundle_id, &path) == Some(true)
+-    {
+-        DocumentEdited::Marked
+-    } else {
+-        DocumentEdited::NotMarked
++        Some(true) => DocumentEdited::Marked,
++        _ => DocumentEdited::NotMarked,
+     }
+ }
+ 
+@@ -171,7 +154,8 @@ unsafe fn document_path(element: AXUIElementRef) -> Option<std::path::PathBuf> {
+ }
+ 
+ /// Type a space and a backspace into `element` and check the text did not
+-/// move.
++/// move. Sends nothing unless the keys can only reach `element` and cannot
++/// replace a selection (see [`keys_land_only_in`]).
+ unsafe fn send_net_zero_edit(
+     pid: i32,
+     element: AXUIElementRef,
+@@ -181,6 +165,10 @@ unsafe fn send_net_zero_edit(
+         caret_to_end_of(element);
+     }
+     let _ = crate::input::ax_actions::focus_element(element as usize);
++    let focused = crate::input::ax_actions::is_element_focused(pid, element as usize);
++    if !keys_land_only_in(focused, selected_range(element)) {
++        return DocumentEdited::NotMarked;
++    }
+     let before = copy_string_attr(element, "AXValue");
+     if crate::input::keyboard::press_key(pid, "space", &[]).is_err()
+         || crate::input::keyboard::press_key(pid, "delete", &[]).is_err()
+@@ -196,15 +184,57 @@ unsafe fn send_net_zero_edit(
+     }
+ }
+ 
+-/// The CGWindowID of the window `element` sits in.
++/// Whether pid-routed keys can only edit the written element: the app's
++/// focused element is that element (`focused`), and its selection is known
++/// and empty, so a space inserts at the caret instead of replacing text.
++fn keys_land_only_in(focused: bool, selection: Option<(usize, usize)>) -> bool {
++    focused && matches!(selection, Some((_, 0)))
++}
++
++/// The element's `AXSelectedTextRange` as a UTF-16 `(location, length)`.
+ ///
+ /// # Safety
+ /// `element` must be a live `AXUIElementRef`.
+-unsafe fn element_window_id(element: AXUIElementRef) -> Option<u32> {
+-    let window = copy_element_attr(element, "AXWindow")?;
+-    let id = crate::ax::bindings::ax_get_window_id(window);
+-    core_foundation::base::CFRelease(window as _);
+-    id
++unsafe fn selected_range(element: AXUIElementRef) -> Option<(usize, usize)> {
++    use crate::ax::bindings::{
++        kAXErrorSuccess, AXUIElementCopyAttributeValue, AXValueGetType, AXValueGetValue,
++        AXValueRef,
++    };
++    use core_foundation::{base::TCFType, string::CFString};
++    extern "C" {
++        fn AXValueGetTypeID() -> core_foundation::base::CFTypeID;
++    }
++    let attr = CFString::new("AXSelectedTextRange");
++    let mut value: core_foundation::base::CFTypeRef = std::ptr::null();
++    if AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value)
++        != kAXErrorSuccess
++        || value.is_null()
++    {
++        return None;
++    }
++    if core_foundation::base::CFGetTypeID(value) != AXValueGetTypeID()
++        || AXValueGetType(value as AXValueRef) != kAXValueCFRangeType
++    {
++        core_foundation::base::CFRelease(value);
++        return None;
++    }
++    let mut range = CfRange {
++        location: -1,
++        length: -1,
++    };
++    let ok = AXValueGetValue(
++        value as AXValueRef,
++        kAXValueCFRangeType,
++        &mut range as *mut CfRange as *mut std::ffi::c_void,
++    );
++    core_foundation::base::CFRelease(value);
++    if !ok {
++        return None;
++    }
++    Some((
++        usize::try_from(range.location).ok()?,
++        usize::try_from(range.length).ok()?,
++    ))
+ }
+ 
+ /// Collapse the selection to the end of the text.
+@@ -230,7 +260,18 @@ unsafe fn caret_to_end_of(element: AXUIElementRef) {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::DocumentEdited;
++    use super::{keys_land_only_in, DocumentEdited};
++
++    /// A set_value on a font-size combo box in a TextEdit window sent the
++    /// space and backspace to the document text, which had a word selected,
++    /// and replaced the word.
++    #[test]
++    fn keys_go_only_to_the_focused_element_with_a_caret() {
++        assert!(keys_land_only_in(true, Some((12, 0))));
++        assert!(!keys_land_only_in(false, Some((12, 0))), "another element has focus");
++        assert!(!keys_land_only_in(true, Some((12, 5))), "a space would replace the selection");
++        assert!(!keys_land_only_in(true, None), "a selection that cannot be read");
++    }
+ 
+     #[test]
+     fn only_a_document_left_unedited_gets_a_warning() {

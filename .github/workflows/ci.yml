@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  # scripts/fetch-engine downloads the engine built by the Engine workflow.
+  actions: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Repository rules
+        run: scripts/check
+
+      - name: Build (release, strict)
+        run: |
+          swift build -c release -Xswiftc -warnings-as-errors \
+            --explicit-target-dependency-import-check error -Xswiftc -require-explicit-sendable
+
+      - name: Test
+        run: scripts/test
+
+      - name: Fetch the engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-engine
+
+      - name: Reject a mismatched engine
+        run: |
+          invalid=$(mktemp)
+          trap 'rm -f "$invalid"' EXIT
+          status=0
+          scripts/fetch-engine --verify "$invalid" || status=$?
+          test "$status" -eq 65
+
+      - name: Assemble the app
+        run: scripts/build-app --adhoc

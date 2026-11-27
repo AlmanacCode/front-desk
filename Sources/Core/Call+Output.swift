@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Wire
+
+extension Call {
+    /// What the call prints: the reads' text, then the state of the window used last (the app's
+    /// instructions first, the first time), then, after a failed batch line, which lines ran.
+    /// When every line ran but the state could not be read, that is the call's Problem: the agent
+    /// must not take an empty output for "nothing changed".
+    func render(_ run: inout Progress, failed: Problem?) async -> (output: String, problem: Problem?) {
+        var parts = run.notes
+        var problem = failed
+        var printedState = false
+        if showsState(run, failed: failed), run.state.current != nil {
+            do {
+                parts.append(try await stateText(&run, exactWindow: failed?.type == .outcomeUnknown))
+                printedState = true
+            } catch {
+                Log.sessions.error(
+                    "Could not read the state after a call: \(String(describing: error), privacy: .private)")
+                if failed?.type == .outcomeUnknown,
+                    case EngineError.refused(.windowGone) = error
+                {
+                    parts.append("The window used for the action is closed.")
+                }
+                if failed == nil {
+                    if await stoppedMeanwhile(error), run.acted {
+                        problem = SessionError.stoppedAfterRunning.problem
+                    } else {
+                        problem = Self.problem(for: error, line: nil, app: run.state.current?.app.name)
+                    }
+                }
+            }
+        }
+        if let failed, lines.count > 1, !run.ran.isEmpty, run.ran.count < lines.count {
+            let stopped = lines[run.ran.count].text
+            let result = failed.effect == .unknown ? "may have run" : "did not run"
+            parts.append(
+                "Line \(run.ran.count + 1) (\(stopped)) \(result) [\(failed.type.rawValue)]. The lines before it ran:\n"
+                    + run.ran.map { "  \($0)" }.joined(separator: "\n"))
+        }
+        if let cutOff = run.state.cutOff {
+            run.state.cutOff = nil
+            parts.insert(
+                "Your last command (\(cutOff)) was cut off and may have run. "
+                    + (printedState
+                        ? "Check the state below before you repeat it."
+                        : "Run `computer state` and check before you repeat it."),
+                at: 0)
+        }
+        return (parts.joined(separator: "\n\n"), problem)
+    }
+
+    /// A failure shows the state when something ran, or when the agent needs it to decide again.
+    private func showsState(_ run: Progress, failed: Problem?) -> Bool {
+        guard let failed else { return run.printState }
+        let needsState: Set<ProblemType> = [
+            .elementGone, .elementCovered, .outcomeUnknown, .deadlineReached, .appChanged,
+        ]
+        return run.acted || needsState.contains(failed.type)
+    }
+
+    /// The current window as a full tree or what changed, with the focus or selection. `commit`
+    /// false is code's `{emit: false}`: the text is returned but the agent has not seen it, so the
+    /// baseline, the seen IDs and the instructions given stay as they were.
+    ///
+    /// The state is the app's: the window used last while it is open, else the app's front window,
+    /// else a line saying the app has no window open. Each of these is a true picture of the app,
+    /// so each one counts as the agent's last output of it: a refusal that promised the state
+    /// always prints one, and the next command runs.
+    func stateText(
+        _ run: inout Progress, commit: Bool = true, exactWindow: Bool = false
+    ) async throws -> String {
+        guard run.state.current != nil else { return "" }
+        let readStarted = clock.now()
+        let (focus, revision) = try await look(&run, exactWindow: exactWindow)
+        // The agent now sees the app as it was when the read began; the user's input after that is
+        // still news to it.
+        if commit {
+            run.state.lastOutput[focus.app.pid] = readStarted
+            run.state.released.remove(focus.app.pid)
+        }
+        var parts: [String] = []
+        if let bundleID = focus.app.bundleID, let block = instructions.block(for: bundleID),
+            !run.state.instructed.contains(bundleID) || run.repeatInstructions
+        {
+            parts.append(block)
+            if commit { run.state.instructed.insert(bundleID) }
+        }
+        guard let revision else {
+            parts.append(StateText.noWindow(app: focus.app.name))
+            return parts.joined(separator: "\n")
+        }
+        var started = clock.now()
+        if await mac.isHidden(focus.app.pid) { parts.append(StateText.hidden(app: focus.app.name)) }
+        let window = revision.window
+        let baseline = run.state.baselines[window]
+        let diff = baseline.flatMap { run.printFull ? nil : StateText.diff(revision, since: $0, seen: run.state.seen) }
+        var body: [String]
+        if let diff {
+            body = [diff.text(for: revision)]
+        } else {
+            body = [StateText.header(revision)] + StateText.full(revision)
+        }
+        body = cut(body, revision)
+        run.trace.add("render", since: started, now: clock.now())
+        started = clock.now()
+        let selection = exactWindow ? FocusReading.none : await mac.focus(window)
+        if let trailer = StateText.trailer(revision, focus: selection) {
+            body.append(trailer)
+        }
+        run.trace.add("focus", since: started, now: clock.now())
+        parts.append(body.joined(separator: "\n"))
+        if commit {
+            run.state.baselines[window] = StateText.Baseline(revision)
+            run.state.seen.formUnion(revision.ids)
+        }
+        if run.screenshotWithState {
+            let shot = try await screenshot(focus, &run)
+            parts.append(Self.screenshotLine(shot, window, focus.app))
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    /// The current app's window, read, and where the session's focus now is. An action may have
+    /// opened a window or a sheet, or closed its window: the output shows where it went. Without
+    /// an action, the window used last may have closed since (the user closed it): the app's front
+    /// window stands for it, and with none open there is nothing to read.
+    private func look(
+        _ run: inout Progress, exactWindow: Bool
+    ) async throws -> (SessionState.Focus, Revision?) {
+        guard var focus = run.state.current else { throw CallError.appNotChosen }
+        let finder = AppFinder(engine: engine, mac: mac)
+        if !exactWindow, run.acted || focus.window == nil {
+            let finding = clock.now()
+            let before = run.windowsBefore[focus.app.pid]
+            // With only the already-resolved window on screen, there's no visible
+            // sibling to follow. The exact AX read below still handles closure.
+            // Resolve everything when a different window appears, even a sheet.
+            if !Self.isOnlyVisibleWindow(focus, before: before, mac: mac),
+                let shown = try await finder.window(
+                    after: focus.window, opened: before, of: focus.app, deadline: deadline)
+            {
+                focus = moved(focus, to: shown, &run)
+            }
+            run.trace.add("windows-after", since: finding, now: clock.now())
+        }
+        guard let window = focus.window else { return (focus, nil) }
+        let readLimit =
+            exactWindow
+            ? Deadline(fromNow: min(Timing.ambiguousObservation, deadline.remaining - Timing.lineReserve))
+            : deadline
+        guard readLimit.remaining > .zero else { throw EngineError.appUnavailable }
+        do {
+            let revision = try await read(window, app: focus.app, &run, by: readLimit)
+            return (moved(focus, to: revision.window, &run), revision)
+        } catch EngineError.refused(.windowGone) {
+            if mac.windowExists(window) != false {
+                throw EngineError.appUnavailable
+            }
+            if exactWindow {
+                throw EngineError.refused(.windowGone)
+            }
+            focus = moved(focus, to: try await finder.frontWindow(of: focus.app, deadline: deadline), &run)
+            guard let front = focus.window else { return (focus, nil) }
+            return (focus, try await read(front, app: focus.app, &run))
+        }
+    }
+
+    private static func isOnlyVisibleWindow(_ focus: SessionState.Focus, before: Set<Int>?, mac: MacAccess) -> Bool {
+        guard let window = focus.window, window.pid == focus.app.pid, before == [window.number] else {
+            return false
+        }
+        return mac.onScreenWindows(focus.app.pid) == [window.number]
+    }
+
+    private func moved(_ focus: SessionState.Focus, to window: Window?, _ run: inout Progress) -> SessionState.Focus {
+        let moved = SessionState.Focus(app: focus.app, window: window)
+        run.state.current = moved
+        return moved
+    }
+
+    /// Keeps an output inside about 5,000 tokens: lines up to the budget, then where the whole tree is.
+    private func cut(_ body: [String], _ revision: Revision) -> [String] {
+        let total = body.reduce(0) { $0 + $1.count + 1 }
+        guard total > Limits.outputCharacters else { return body }
+        var kept: [String] = []
+        var size = 0
+        for line in body {
+            guard size + line.count + 1 <= Limits.outputCharacters - Self.cutNoteRoom else { break }
+            kept.append(line)
+            size += line.count + 1
+        }
+        let whole = ([StateText.header(revision)] + StateText.full(revision)).joined(separator: "\n")
+        let place =
+            files.save(whole, stem: "tree").map { "The whole tree is in \($0)" } ?? "The rest could not be saved"
+        let printed = max(0, kept.count - 1)
+        kept.append(
+            "Printed \(StateText.count(printed)) of \(StateText.count(revision.lines.count)) lines. \(place); use "
+                + "computer find <words> to see the elements you need.")
+        return kept
+    }
+
+    /// Room kept for the note that ends a cut output.
+    private static let cutNoteRoom = 400
+}

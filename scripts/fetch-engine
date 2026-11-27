@@ -1,0 +1,106 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# Puts the engine where scripts/build-app expects it: .build/engine/computer-use-engine, with
+# engine.json describing it.
+#
+#   scripts/fetch-engine           fetch the pinned build from the release or Actions and check
+#                                  it against engine.sha256 (Actions needs a signed-in `gh`)
+#   scripts/fetch-engine --verify path
+#                                  verify the bytes to be bundled are the current pinned build
+#   scripts/fetch-engine --local [path]
+#                                  copy an installed cua-driver instead, for development only;
+#                                  default /Applications/CuaDriver.app/Contents/MacOS/cua-driver
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+destination=.build/engine
+mkdir -p "$destination"
+source vendor/cua-driver/pin.env
+
+# Runs the engine for a version check only, with nothing that could reach the network.
+engine_version() {
+  env -i PATH=/usr/bin:/bin HOME="$PWD/$destination/home" CUA_DRIVER_RS_TELEMETRY_ENABLED=0 \
+    CUA_TELEMETRY=0 DO_NOT_TRACK=1 CUA_DRIVER_RS_UPDATE_CHECK=0 "$1" --version | awk '{print $NF}'
+}
+
+write_description() { # source version commit sha256
+  cat > "$destination/engine.json" <<JSON
+{
+  "commit": "$3",
+  "sha256": "$4",
+  "source": "$1",
+  "version": "$2"
+}
+JSON
+}
+
+if [[ ${1:-} == --local ]]; then
+  source_binary=${2:-/Applications/CuaDriver.app/Contents/MacOS/cua-driver}
+  [[ -x $source_binary ]] || { echo "fetch-engine: no engine at $source_binary" >&2; exit 69; }
+  # Asked in place: outside its own app bundle the copy's signature no longer holds, and macOS
+  # kills it until build-app signs it again.
+  version=$(engine_version "$source_binary")
+  cp "$source_binary" "$destination/computer-use-engine"
+  sha=$(shasum -a 256 "$destination/computer-use-engine" | cut -d' ' -f1)
+  write_description local "$version" unknown "$sha"
+  echo "Copied engine $version from $source_binary (sha256 $sha). For development only."
+  exit 0
+fi
+
+name=$(scripts/engine-id)
+expected=$(sed -n "s/^\([0-9a-f]\{64\}\)  $name\$/\1/p" vendor/cua-driver/engine.sha256 2>/dev/null || true)
+if [[ -z $expected ]]; then
+  echo "fetch-engine: vendor/cua-driver/engine.sha256 has no checksum for $name." >&2
+  echo "Run the Engine workflow for this pin, then record its checksum there." >&2
+  exit 69
+fi
+if [[ ${1:-} == --verify ]]; then
+  actual=$(shasum -a 256 "${2:?engine path required}" | cut -d' ' -f1)
+  if [[ $actual != "$expected" ]]; then
+    echo "fetch-engine: the engine does not match the checksum for $name; run scripts/fetch-engine" >&2
+    exit 65
+  fi
+  exit 0
+fi
+
+download=$(mktemp -d)
+trap 'rm -rf "$download"' EXIT
+
+install_if_pinned() {
+  local binary=$1 source=$2
+  [[ $(shasum -a 256 "$binary" | cut -d' ' -f1) == "$expected" ]] || return 1
+  install -m 0755 "$binary" "$destination/computer-use-engine" || return 1
+  write_description "$source" "$UPSTREAM_VERSION" "$UPSTREAM_COMMIT" "$expected"
+}
+
+version=$(sed -n 's/.*static let current = "\(.*\)".*/\1/p' Sources/Wire/ProductVersion.swift)
+release="https://github.com/AlmanacCode/front-desk/releases/download/v$version/$name.zip"
+if curl -q --fail --silent --location --max-time 120 --output "$download/release.zip" "$release"; then
+  unzip -p "$download/release.zip" computer-use-engine > "$download/computer-use-engine"
+  if ! install_if_pinned "$download/computer-use-engine" release; then
+    echo "fetch-engine: the release archive does not match the checksum for $name." >&2
+    exit 65
+  fi
+  echo "Fetched $name (sha256 $expected) from release v$version."
+  exit 0
+fi
+
+repository=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+# Builds are not bit-for-bit reproducible, so several artifacts may share the name; take the one
+# whose binary matches the recorded checksum.
+runs=$(gh api "repos/$repository/actions/artifacts?name=$name&per_page=20" \
+  --jq '.artifacts[] | select(.expired | not) | .workflow_run.id')
+[[ -n $runs ]] || { echo "fetch-engine: no CI artifact named $name (it may have expired)" >&2; exit 69; }
+
+for run in $runs; do
+  rm -rf "${download:?}"/*
+  gh run download "$run" --repo "$repository" --name "$name" --dir "$download"
+  if install_if_pinned "$download/computer-use-engine" ci; then
+    echo "Fetched $name (sha256 $expected) from run $run."
+    exit 0
+  fi
+done
+echo "fetch-engine: no artifact named $name has the recorded checksum $expected" >&2
+exit 65

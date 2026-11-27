@@ -1,0 +1,2 @@
+# Files allowed past the size cap (600 lines in Sources/, 800 in Tests/), each with a reason.
+# Format: <file> | <reason>

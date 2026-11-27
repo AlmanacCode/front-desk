@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Computer Use contributors <noreply@computer-use.invalid>
+Date: Thu, 26 Nov 2026 16:26:37 -0800
+Subject: [PATCH] feat(macos): keys-only type_text as a launch setting
+
+Why: background type_text inserts through AXSelectedText first. That write
+bypasses the app's key handlers, so autocomplete, search-as-you-type and
+Return-to-send never fire; a harness whose `type` must behave like typing
+has no way to ask for key events except press_key per character.
+
+What: `CUA_DRIVER_TYPE_TEXT_KEYS_ONLY=1` at launch makes background
+type_text skip the AX insert and use its existing key-event rung (focus
+confirmation, synthesis budget, read-back) for the same target. It is a
+launch setting, not a tool argument, so a tool caller cannot change it.
+Foreground and terminal typing already use key events and are unchanged.
+---
+ .../platform-macos/src/tools/type_text.rs     | 51 ++++++++++++++++++-
+ 1 file changed, 50 insertions(+), 1 deletion(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
+index 66befa463..e93ddb788 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/type_text.rs
+@@ -23,6 +23,12 @@
+ //!
+ //! Use `type_text_chars` when you explicitly need per-character pacing
+ //! (e.g., to trigger live-search debounce handlers).
++//!
++//! A host that launches the driver with [`KEYS_ONLY_ENV`] set skips the AX
++//! insert for background typing and always sends key events: an AX insert
++//! bypasses the app's key handlers, so autocomplete, search-as-you-type and
++//! Return-to-send never see the text. It is a launch setting, not a tool
++//! argument, so the caller of the tool cannot change it.
+ 
+ use async_trait::async_trait;
+ use cua_driver_contract::TypeTextInput;
+@@ -51,6 +57,22 @@ pub struct TypeTextTool {
+     pub state: Arc<ToolState>,
+ }
+ 
++/// Launch setting: `1` or `true` makes background `type_text` send key
++/// events only, never an AX insert.
++pub const KEYS_ONLY_ENV: &str = "CUA_DRIVER_TYPE_TEXT_KEYS_ONLY";
++
++fn keys_only_from(value: Option<&std::ffi::OsStr>) -> bool {
++    value
++        .and_then(|value| value.to_str())
++        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
++}
++
++/// Whether this driver was launched keys-only (see [`KEYS_ONLY_ENV`]).
++fn keys_only() -> bool {
++    static KEYS_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *KEYS_ONLY.get_or_init(|| keys_only_from(std::env::var_os(KEYS_ONLY_ENV).as_deref()))
++}
++
+ impl TypeTextTool {
+     pub fn new(state: Arc<ToolState>) -> Self {
+         Self { state }
+@@ -65,7 +87,8 @@ fn def() -> &'static ToolDef {
+         description: "Insert text via `AXSetAttribute(kAXSelectedText)` into the element given by `element_token`, or the pid's focused element. Does not press keys: use `press_key` / `hotkey` for Return, Escape, arrows. If AX insertion is unsupported (Chromium/Electron), it falls back to CGEvent typing when the route fits the transport budget; longer routes are refused with a safe chunk size.\n\
+             \n\
+             Web content (browser tabs, Slack, VS Code): AXValue is not proof the DOM saw the text, so the result is `effect:\"unverifiable\"` and Electron web content refuses background delivery. For a browser tab use the `page` tool. For an embedded web view pass `x, y` (no element_token) to pixel-click the field then type in one call; a pixel click will not reliably open a closed control, so AX-press it open first. Confirm from the screenshot, and use `delivery_mode:\"foreground\"` only if background still drops the text.\n\
+-            When key events are needed, an `element_token` target whose keyboard focus cannot be confirmed is refused with `target_focus_unconfirmed`, effect \"refused\", and no key sent.".into(),
++            When key events are needed, an `element_token` target whose keyboard focus cannot be confirmed is refused with `target_focus_unconfirmed`, effect \"refused\", and no key sent.\n\
++            A driver launched with `CUA_DRIVER_TYPE_TEXT_KEYS_ONLY=1` never inserts through AX in the background: it always types key events, so autocomplete and search-as-you-type see the text (`path:\"key_events\"`).".into(),
+         input_schema: serde_json::json!({
+             "type": "object",
+             "required": ["text"],
+@@ -1872,6 +1895,17 @@ fn type_text_in_key_window(
+         }
+     }
+ 
++    // A keys-only driver types into the same target, but as key events.
++    let ax_target = match ax_target {
++        Some((element, owns, _)) if keys_only() => {
++            if owns {
++                unsafe { CFRelease(element as _) };
++            }
++            tracing::debug!("type_text: launched keys-only; skipping the AX insert");
++            None
++        }
++        target => target,
++    };
+     let mut ax_attempt = AxAttempt::NotAttempted;
+     if let Some((element, owns, idx_opt)) = ax_target {
+         let role = unsafe { copy_string_attr(element, "AXRole") }.unwrap_or_default();
+@@ -2251,6 +2285,21 @@ fn no_focused_text_input_refusal(
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn keys_only_is_set_by_an_explicit_launch_value() {
++        use std::ffi::OsStr;
++        assert!(keys_only_from(Some(OsStr::new("1"))));
++        assert!(keys_only_from(Some(OsStr::new("TRUE"))));
++        for off in [
++            None,
++            Some(OsStr::new("")),
++            Some(OsStr::new("0")),
++            Some(OsStr::new("no")),
++        ] {
++            assert!(!keys_only_from(off), "{off:?}");
++        }
++    }
++
+     #[test]
+     fn unfocused_window_needs_a_confirmed_key_window() {
+         assert!(super::unfocused_window_accepts_keys(

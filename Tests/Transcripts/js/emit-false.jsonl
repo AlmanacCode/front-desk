@@ -1,0 +1,14 @@
+{"cli":{"id":2,"jsonrpc":"2.0","method":"evaluate","params":{"code":"const contacts = computer.app(\"Contacts\", {emit: false})\ncontacts.state({emit: false}).split(\"\\n\").length","deadline":4102444800000,"session":"debug:script","shell":"claude_code"}}}
+{"host":{"evaluate":{"code":"const contacts = computer.app(\"Contacts\", {emit: false})\ncontacts.state({emit: false}).split(\"\\n\").length"}}}
+{"runner":{"call":{"call":{"operation":{"command":{"command":{"app":{"name":"Contacts"}},"emit":false}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"app":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9}}}}}}}}
+{"runner":{"call":{"call":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9},"operation":{"command":{"command":{"state":{"full":false,"screenshot":false}},"emit":false}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"text":{"text":"<front_desk_guide>\nContacts\n- Fill a field with set.\n</front_desk_guide>\nWindow \"New Contact\" in Contacts.\n0 standard window New Contact\n\t1 text field (settable) Placeholder: First\n\t2 text field (settable) Placeholder: Last\n\t3 text entry area Description: Note\n\t4 button Done"}}}}}}}
+{"runner":{"finished":{"ending":{"value":10,"valueText":"10"}}}}
+{"reply":{"id":2,"jsonrpc":"2.0","result":{"output":"10","ran":[],"value":10}}}
+{"cli":{"id":3,"jsonrpc":"2.0","method":"evaluate","params":{"code":"contacts.set(1, \"Ana\")","deadline":4102444800000,"session":"debug:script","shell":"claude_code"}}}
+{"host":{"evaluate":{"code":"contacts.set(1, \"Ana\")"}}}
+{"runner":{"call":{"call":{"app":{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9},"operation":{"command":{"command":{"set":{"id":1,"text":"Ana"}},"emit":true}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"none":{}}}}}}}
+{"runner":{"finished":{"ending":{}}}}
+{"reply":{"id":3,"jsonrpc":"2.0","result":{"output":"<front_desk_guide>\nContacts\n- Fill a field with set.\n</front_desk_guide>\nWindow \"New Contact\" in Contacts.\n0 standard window New Contact\n\t1 text field (settable) Value: Ana, Placeholder: First\n\t2 text field (settable) Placeholder: Last\n\t3 text entry area Description: Note\n\t4 button Done","ran":["set 1 Ana"]}}}

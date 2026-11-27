@@ -1,0 +1,130 @@
+From 10f245e42f4cf95b50b06bc08b6d5e8ac70e3722 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 27 Nov 2026 01:47:18 -0800
+Subject: [PATCH] Keep timing metadata outside the typed action payload
+
+
+---
+ .../cua-driver-core/src/front_desk_timing.rs  | 62 ++++++++++++++-----
+ .../rust/crates/cua-driver-core/src/tool.rs   |  4 +-
+ .../rust/crates/cua-driver/src/serve.rs       |  3 +-
+ 3 files changed, 49 insertions(+), 20 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/front_desk_timing.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/front_desk_timing.rs
+index df1aa48a6..e9bf782da 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/front_desk_timing.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/front_desk_timing.rs
+@@ -5,34 +5,36 @@
+ 
+ use std::{cell::RefCell, collections::BTreeMap, future::Future, sync::OnceLock, time::Instant};
+ 
+-use crate::protocol::ToolResult;
++use serde_json::Value;
+ 
+ tokio::task_local! {
+     static SPANS: RefCell<BTreeMap<&'static str, u64>>;
+ }
+ 
+-pub async fn measure(call: impl Future<Output = ToolResult>) -> ToolResult {
++/// Put transport timings beside the MCP tool result. Action payloads are
++/// decoded against a closed schema before the daemon can return them.
++pub async fn measure<E>(call: impl Future<Output = Result<Value, E>>) -> Result<Value, E> {
+     static ENABLED: OnceLock<bool> = OnceLock::new();
+     if !*ENABLED.get_or_init(|| std::env::var("FRONT_DESK_TIMING").as_deref() == Ok("1")) {
+         return call.await;
+     }
++    measure_enabled(call).await
++}
++
++const META_KEY: &str = "usealmanac.com/front_desk_timing_ms";
++
++async fn measure_enabled<E>(call: impl Future<Output = Result<Value, E>>) -> Result<Value, E> {
+     SPANS
+         .scope(RefCell::default(), async {
+             let start = Instant::now();
+-            let mut result = call.await;
+-            if let Some(fields) = result
+-                .structured_content
+-                .get_or_insert_with(|| serde_json::json!({}))
+-                .as_object_mut()
+-            {
+-                let timings = SPANS.with(|spans| {
+-                    let mut spans = spans.borrow_mut();
+-                    spans.insert("dispatch", elapsed_ms(start));
+-                    serde_json::json!(*spans)
+-                });
+-                fields.insert("front_desk_timing_ms".into(), timings);
+-            }
+-            result
++            let mut result = call.await?;
++            let timings = SPANS.with(|spans| {
++                let mut spans = spans.borrow_mut();
++                spans.insert("dispatch", elapsed_ms(start));
++                serde_json::json!(*spans)
++            });
++            result["_meta"][META_KEY] = timings;
++            Ok(result)
+         })
+         .await
+ }
+@@ -63,3 +65,31 @@ impl Drop for Span {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    #[tokio::test]
++    async fn tracing_preserves_the_closed_action_payload_through_mcp_validation() {
++        let action = json!({"effect": "unverifiable", "route": "accessibility"});
++        let traced = measure_enabled(async {
++            let _stage = span("input_delivery");
++            Ok::<_, ()>(json!({
++                "content": [],
++                "structuredContent": action,
++                "_meta": {"other.example/metadata": true},
++            }))
++        })
++        .await
++        .unwrap();
++
++        let result = crate::mcp_result::conforming_tool_result("click", traced);
++        assert_eq!(result["isError"].as_bool(), None);
++        assert_eq!(result["structuredContent"], action);
++        assert_eq!(result["_meta"]["other.example/metadata"], true);
++        assert!(result["_meta"][META_KEY]["dispatch"].is_u64());
++        assert!(result["_meta"][META_KEY]["input_delivery"].is_u64());
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs
+index ba31c8857..770d5c038 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs
+@@ -2063,9 +2063,7 @@ impl ToolRegistry {
+             Ok(wait) => {
+                 crate::post_action_wait::scope(
+                     wait,
+-                    crate::front_desk_timing::measure(
+-                        self.invoke_authorized_unannotated(name, args, context, evidence),
+-                    ),
++                    self.invoke_authorized_unannotated(name, args, context, evidence),
+                 )
+                 .await
+             }
+diff --git a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs b/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
+index a5c17e7c5..c93a44637 100644
+--- a/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
++++ b/libs/cua-driver/rust/crates/cua-driver/src/serve.rs
+@@ -560,7 +560,8 @@ async fn invoke_daemon_tool(
+         sdk.begin_tool_call(&tool_name, &args, transport, client_kind)
+     });
+ 
+-    let result_value = match sdk.invoke_raw(&tool_name, args).await {
++    let invocation = cua_driver_core::front_desk_timing::measure(sdk.invoke_raw(&tool_name, args));
++    let result_value = match invocation.await {
+         Ok(result) => result,
+         Err(error) => {
+             observe_daemon_error(observation, 1);

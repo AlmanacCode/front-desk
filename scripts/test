@@ -1,0 +1,18 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# Runs the tests with warnings as errors. With only the Command Line Tools installed (no Xcode),
+# swift-testing lives outside the default search paths, so this adds them.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+flags=(-Xswiftc -warnings-as-errors)
+if [[ "$(xcode-select -p)" == /Library/Developer/CommandLineTools ]]; then
+  frameworks=/Library/Developer/CommandLineTools/Library/Developer/Frameworks
+  flags+=(--disable-xctest
+    -Xswiftc -F -Xswiftc "$frameworks"
+    -Xlinker -F -Xlinker "$frameworks"
+    -Xlinker -rpath -Xlinker "$frameworks")
+fi
+exec swift test "${flags[@]}" "$@"

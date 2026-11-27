@@ -1,0 +1,6 @@
+{"id":1,"jsonrpc":"2.0","method":"hello","params":{"client":{"name":"computer","version":"0.1.0"},"protocol":1}}
+{"id":1,"jsonrpc":"2.0","result":{"host":{"name":"Front Desk","version":"0.1.0"},"protocol":1}}
+{"id":2,"jsonrpc":"2.0","method":"end","params":{"session":"t3:6f1c2a3e"}}
+{"id":2,"jsonrpc":"2.0","result":{"output":"You were not using any app, so nothing changed.","released":[]}}
+{"id":3,"jsonrpc":"2.0","method":"end","params":{}}
+{"error":{"code":-32000,"data":{"category":"needs_auth","context":{},"detail":"The user stopped you, so your command did not run. Stop, tell them what you finished, and say you can continue when they ask.","effect":"none","instance":"urn:uuid:0b6e2f4a-1c3d-4e5f-8a9b-7c6d5e4f3a2b","title":"The user stopped you","type":"https://github.com/AlmanacCode/front-desk/blob/main/docs/problems.md#user_stopped"},"message":"The user stopped you, so your command did not run. Stop, tell them what you finished, and say you can continue when they ask."},"id":3,"jsonrpc":"2.0"}
