@@ -35,6 +35,9 @@ public struct MacAccess: Sendable {
     /// The ordinary windows WindowServer currently draws for this app.
     public var onScreenWindows: @Sendable (_ pid: Int32) -> Set<Int>
 
+    /// Ordinary apps already running, without searching installed bundles.
+    public var runningApps: @Sendable () async -> [App]
+
     /// The current identity of a window owner or app process, supplied by the host.
     public var runningApp: @Sendable (_ pid: Int32) async -> App?
     /// Whether the app is hidden (⌘H, or opened hidden). Its windows are still there to read
@@ -54,6 +57,7 @@ public struct MacAccess: Sendable {
         lastUserInput: @escaping @Sendable (Int32) -> UserInput?,
         lastUserInputAnywhere: @escaping @Sendable () -> UserInput?,
         windows: @escaping @Sendable (Int32) async -> AccessibilityWindows,
+        runningApps: @escaping @Sendable () async -> [App] = { [] },
         runningApp: @escaping @Sendable (Int32) async -> App? = { _ in nil },
         isHidden: @escaping @Sendable (Int32) async -> Bool = { _ in false },
         pointsMiss: @escaping @Sendable (Window) async -> PointsMiss? = { _ in nil },
@@ -70,6 +74,7 @@ public struct MacAccess: Sendable {
         self.lastUserInput = lastUserInput
         self.lastUserInputAnywhere = lastUserInputAnywhere
         self.windows = windows
+        self.runningApps = runningApps
         self.runningApp = runningApp
         self.isHidden = isHidden
         self.pointsMiss = pointsMiss

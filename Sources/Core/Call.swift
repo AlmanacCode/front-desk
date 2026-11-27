@@ -144,13 +144,17 @@ public struct Call: Sendable {
         let finder = AppFinder(engine: engine, mac: mac)
         switch command {
         case .app(let name):
+            let finding = clock.now()
             // Checked before the app is opened: an app agents are kept out of is not even launched.
             let app = try await finder.app(named: name, deadline: deadline) { [sessions, session, agent, clock] found in
                 try await sessions.check(found, for: session)
                 guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
             }
+            run.trace.add("app-lookup", since: finding, now: clock.now())
             try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
+            let picking = clock.now()
             let window = try await finder.frontWindow(of: app, deadline: deadline)
+            run.trace.add("window-selection", since: picking, now: clock.now())
             run.state.apps[app.pid] = app
             run.state.current = SessionState.Focus(app: app, window: window)
             run.printState = true

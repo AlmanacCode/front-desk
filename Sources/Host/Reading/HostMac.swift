@@ -21,6 +21,16 @@ enum HostMac {
             lastUserInput: { tap.lastInput(inApp: $0) },
             lastUserInputAnywhere: { tap.lastInputAnywhere() },
             windows: { await AppReader.windows($0) },
+            runningApps: {
+                await MainActor.run {
+                    NSWorkspace.shared.runningApplications.compactMap { app in
+                        guard app.activationPolicy == .regular, let name = app.localizedName else { return nil }
+                        return App(
+                            pid: app.processIdentifier, name: name, bundleID: app.bundleIdentifier,
+                            path: app.bundleURL?.path(percentEncoded: false))
+                    }
+                }
+            },
             runningApp: { pid in
                 await MainActor.run {
                     if let app = NSRunningApplication(processIdentifier: pid), let id = app.bundleIdentifier {

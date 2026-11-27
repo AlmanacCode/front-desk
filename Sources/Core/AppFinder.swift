@@ -18,29 +18,42 @@ public struct AppFinder: Sendable {
     public func app(
         named name: String, deadline: Deadline, vet: @Sendable (App) async throws -> Void
     ) async throws -> App {
+        let running = matches(name, among: await mac.runningApps(), checkBundleName: false)
+        if running.count == 1, let match = running.first {
+            try await vet(match)
+            return match
+        }
         let apps = try await engine.apps(deadline: deadline)
-        let wanted = name.lowercased()
-        let byPath = apps.filter { $0.path?.lowercased() == wanted || $0.path?.lowercased() == wanted + "/" }
-        let byBundle = apps.filter { $0.bundleID?.lowercased() == wanted }
-        let key = DisplayName.key(name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
-        let byName = apps.filter { DisplayName.key($0.name) == key }
-        // The bundle's own name, when the display name is localised or decorated.
-        let byBundleName = apps.filter { app in
-            app.path.flatMap(DisplayName.bundleName(ofPath:)).map(DisplayName.key) == key
-        }
-        let candidates = [byPath, byBundle, byName, byBundleName].first { !$0.isEmpty } ?? []
-        // One app can be listed twice, once running and once installed.
-        var distinct: [App] = []
-        for app in candidates.sorted(by: { $0.isRunning && !$1.isRunning })
-        where !distinct.contains(where: { same($0, app) }) {
-            distinct.append(app)
-        }
+        let distinct = matches(name, among: apps, checkBundleName: true)
         guard let first = distinct.first else { throw CallError.appNotFound(name: name) }
         guard distinct.count == 1 else {
             throw CallError.appAmbiguous(name: name, choices: distinct.map { $0.bundleID ?? $0.path ?? $0.name })
         }
         try await vet(first)
         return first.isRunning ? first : try await engine.launch(first, deadline: deadline)
+    }
+
+    private func matches(_ name: String, among apps: [App], checkBundleName: Bool) -> [App] {
+        let wanted = name.lowercased()
+        let byPath = apps.filter { $0.path?.lowercased() == wanted || $0.path?.lowercased() == wanted + "/" }
+        let byBundle = apps.filter { $0.bundleID?.lowercased() == wanted }
+        let key = DisplayName.key(name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
+        let byName = apps.filter { DisplayName.key($0.name) == key }
+        // The bundle's own name, when the display name is localised or decorated.
+        let direct = [byPath, byBundle, byName].first { !$0.isEmpty }
+        let candidates =
+            direct
+            ?? (checkBundleName
+                ? apps.filter { app in
+                    app.path.flatMap(DisplayName.bundleName(ofPath:)).map(DisplayName.key) == key
+                } : [])
+        // One app can be listed twice, once running and once installed.
+        var distinct: [App] = []
+        for app in candidates.sorted(by: { $0.isRunning && !$1.isRunning })
+        where !distinct.contains(where: { same($0, app) }) {
+            distinct.append(app)
+        }
+        return distinct
     }
 
     /// The window the app has in front: its focused window when the host can read it, else the
@@ -117,8 +130,9 @@ public struct AppFinder: Sendable {
     /// Accessibility knows an exact window's current title even while WindowServer's list is
     /// incomplete or behind a tab change.
     func appWindows(of pid: Int32, deadline: Deadline) async throws -> AppWindows {
+        async let accessibility = mac.windows(pid)
         let listed = try await engine.windows(of: pid, deadline: deadline)
-        let accessible = await mac.windows(pid)
+        let accessible = await accessibility
         let titled = listed.map { listing in
             let window = listing.window
             guard let title = accessible.titles[window.number], title != window.title else { return listing }
