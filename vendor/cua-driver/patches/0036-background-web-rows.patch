@@ -1,0 +1,316 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Subject: [PATCH] Route non-pressable web rows to their exact window
+
+Keep the target's initial pointer pair outside the row while establishing local
+window focus, and release the app-local activation after the gesture.
+
+---
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+@@ -39,6 +39,8 @@
+ const SUBTYPE_ACTIVATED: i16 = 1;
+ /// `NSEventSubtypeApplicationDeactivated`.
+ const SUBTYPE_DEACTIVATED: i16 = 2;
++/// Control and Option on the window-addressed AppKit activation notice.
++const WINDOW_ACTIVATION_FLAGS: u64 = (1 << 18) | (1 << 19);
+ /// How long the activated state outlives the last action of a burst. A
+ /// sequence of clicks and keys within this window shares one activation; the
+ /// deactivation goes out once the target has been idle this long.
+@@ -257,17 +259,17 @@
+     if super::skylight::front_process_pid() == Some(pid) {
+         return;
+     }
+-    post_notification(pid, window_id, APPKIT_DEFINED, subtype);
++    post_notification(pid, window_id, APPKIT_DEFINED, subtype, 0);
+ }
+
+ /// Tell the background app's responder chain that key focus has returned.
+ /// This event is posted only to the target; it does not acquire system key focus.
+ pub fn notify_key_focus_returned(pid: i32) {
+-    post_notification(pid, 0, PROCESS_NOTIFICATION, KEY_FOCUS_RETURNED);
++    post_notification(pid, 0, PROCESS_NOTIFICATION, KEY_FOCUS_RETURNED, 0);
+ }
+
+ #[cfg(target_os = "macos")]
+-fn post_notification(pid: i32, window_id: u32, kind: u64, subtype: i16) {
++fn post_notification(pid: i32, window_id: u32, kind: u64, subtype: i16, flags: u64) {
+     use objc2::{class, msg_send, runtime::AnyObject};
+     use objc2_foundation::NSPoint;
+     unsafe {
+@@ -275,7 +277,7 @@
+             let event: *mut AnyObject = msg_send![class!(NSEvent),
+                 otherEventWithType: kind
+                 location: NSPoint { x: 0.0, y: 0.0 }
+-                modifierFlags: 0u64
++                modifierFlags: flags
+                 timestamp: 0.0_f64
+                 windowNumber: window_id as isize
+                 context: std::ptr::null::<AnyObject>()
+@@ -296,7 +298,7 @@
+ }
+
+ #[cfg(not(target_os = "macos"))]
+-fn post_notification(_pid: i32, _window_id: u32, _kind: u64, _subtype: i16) {}
++fn post_notification(_pid: i32, _window_id: u32, _kind: u64, _subtype: i16, _flags: u64) {}
+
+ /// Wait until `pid`'s `AXFrontmost` reads `want`.
+ fn wait_frontmost(pid: i32, want: bool, timeout: Duration) -> bool {
+@@ -404,10 +406,82 @@
+     count: usize,
+ ) -> anyhow::Result<()> {
+     for event in click_plan(local, window_height, count) {
+-        post_ns_mouse_event(pid, window_id, screen, event)?;
++        post_ns_mouse_event(pid, window_id, screen, event, false)?;
+         std::thread::sleep(EVENT_GAP);
+     }
+     Ok(())
++}
++
++/// A background web view can consume its first pointer pair to establish its
++/// own key window. Keep that pair outside the window and confirm that real
++/// foreground and keyboard ownership did not change before touching the row.
++#[cfg(target_os = "macos")]
++pub fn click_web_row(
++    (pid, window_id): (i32, u32),
++    screen: (f64, f64),
++    local: (f64, f64),
++    window_height: f64,
++    validate_target: impl FnOnce() -> anyhow::Result<()>,
++) -> anyhow::Result<()> {
++    let front = super::skylight::front_process_pid()
++        .ok_or_else(|| anyhow::anyhow!("Cannot identify the foreground app"))?;
++    let key_owner = super::skylight::key_focus_pid()
++        .ok_or_else(|| anyhow::anyhow!("Cannot identify the keyboard owner"))?;
++    let check_focus = || {
++        anyhow::ensure!(
++            super::skylight::front_process_pid() == Some(front)
++                && super::skylight::key_focus_pid() == Some(key_owner),
++            "Foreground or keyboard ownership changed during the click"
++        );
++        Ok(())
++    };
++    let events = click_plan(local, window_height, 1);
++    check_focus()?;
++    post_ns_mouse_event(pid, window_id, screen, events[0], true)?;
++    std::thread::sleep(EVENT_GAP);
++
++    let _notice = if front != pid && ax_frontmost(pid) != Some(true) {
++        check_focus()?;
++        post_notification(
++            pid, window_id, APPKIT_DEFINED, SUBTYPE_ACTIVATED, WINDOW_ACTIVATION_FLAGS,
++        );
++        let notice = WebActivation { pid, window_id };
++        let outside = (-1.0, -1.0);
++        let outside_screen = (screen.0 - local.0 - 1.0, screen.1 - local.1 - 1.0);
++        for event in click_plan(outside, window_height, 1).into_iter().skip(1) {
++            check_focus()?;
++            post_ns_mouse_event(pid, window_id, outside_screen, event, true)?;
++        }
++        std::thread::sleep(EVENT_GAP);
++        anyhow::ensure!(
++            wait_frontmost(pid, true, ACTIVATION_CONFIRM),
++            "The web view did not accept background pointer preparation"
++        );
++        Some(notice)
++    } else {
++        None
++    };
++
++    validate_target()?;
++    for event in events.into_iter().skip(1) {
++        check_focus()?;
++        post_ns_mouse_event(pid, window_id, screen, event, true)?;
++        std::thread::sleep(EVENT_GAP);
++    }
++    check_focus()
++}
++
++#[cfg(target_os = "macos")]
++struct WebActivation {
++    pid: i32,
++    window_id: u32,
++}
++
++#[cfg(target_os = "macos")]
++impl Drop for WebActivation {
++    fn drop(&mut self) {
++        post_appkit_event(self.pid, self.window_id, SUBTYPE_DEACTIVATED);
++    }
+ }
+
+ #[cfg(target_os = "macos")]
+@@ -416,6 +490,7 @@
+     window_id: u32,
+     screen: (f64, f64),
+     event: PlannedMouseEvent,
++    exact_web_pointer: bool,
+ ) -> anyhow::Result<()> {
+     use objc2::{class, msg_send, runtime::AnyObject};
+     use objc2_foundation::NSPoint;
+@@ -442,7 +517,15 @@
+                 return false;
+             }
+             CGEventSetLocation(cg, screen.0, screen.1);
+-            crate::input::skylight::set_window_location(cg, event.local.0, event.local.1);
++            let stamped = super::skylight::set_window_location(cg, event.local.0, event.local.1);
++            if exact_web_pointer {
++                if !stamped {
++                    return false;
++                }
++                CGEventSetIntegerValueField(cg, 7, 3); // Touch mouse subtype.
++                CGEventSetIntegerValueField(cg, 40, pid as i64);
++                CGEventSetIntegerValueField(cg, 51, window_id as i64);
++            }
+             CGEventSetIntegerValueField(cg, WINDOW_UNDER_POINTER, window_id as i64);
+             CGEventSetIntegerValueField(cg, WINDOW_UNDER_POINTER_THAT_CAN_HANDLE, window_id as i64);
+             super::event_marker::mark_raw(cg);
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -906,14 +906,27 @@
+                 }
+             }
+
+-            // ── Exact-target background gate (macOS background input v1) ──
+-            // The element branch is semantic AX delivery, except button=middle
+-            // which falls back to a routed pixel click at the element's center
+-            // and is therefore held to the stricter WindowPointer rung. Gate
+-            // BEFORE any cursor/dispatch work so a stale or sibling-owned
+-            // target refuses instead of acting on the wrong window.
++            let web_row = if !delivery_mode.is_foreground()
++                && button_str == "left"
++                && count == 1
++                && action == "press"
++                && modifiers.is_empty()
++                && super::type_text::is_chromium_embedder(pid)
++            {
++                let guard = element_guard.clone();
++                tokio::task::spawn_blocking(move || unsafe {
++                    web_row_needs_pointer(guard.as_ptr() as AXUIElementRef)
++                })
++                .await
++                .unwrap_or(false)
++            } else {
++                false
++            };
++
++            // Coordinate delivery requires the stricter gate. Check window
++            // ownership before doing any cursor work or sending input.
+             let _mutation_lease = if !delivery_mode.is_foreground() {
+-                let gate_action = if button_str == "middle" {
++                let gate_action = if button_str == "middle" || web_row {
+                     cua_driver_core::background_input::BackgroundAction::WindowPointer
+                 } else {
+                     cua_driver_core::background_input::BackgroundAction::AxSemantic
+@@ -949,7 +962,7 @@
+                 wid,
+                 &args,
+                 element_ptr,
+-                button_str == "middle",
++                button_str == "middle" || web_row,
+             )
+             .await
+             {
+@@ -1167,12 +1180,36 @@
+                 self.state.cursor_registry.note_press(&cursor_key, cx, cy);
+             }
+
++            let web_point = if web_row {
++                let Some(screen) = center else {
++                    return ToolResult::error("The row does not have a visible click point.")
++                        .with_structured(serde_json::json!({ "code": "element_unavailable" }));
++                };
++                let frame = match super::px_frame::resolve_or_refuse(wid).await {
++                    Ok(frame) => frame,
++                    Err(refusal) => return refusal,
++                };
++                let point = selection_pixel_target(screen, (frame.bounds.x, frame.bounds.y));
++                if !(0.0..frame.bounds.width).contains(&point.window_x)
++                    || !(0.0..frame.bounds.height).contains(&point.window_y)
++                {
++                    return ToolResult::error("The row is outside its window.")
++                        .with_structured(serde_json::json!({ "code": "element_unavailable" }));
++                }
++                if let Err(refusal) = super::refuse_point_under_own_popup(pid, wid, screen.0, screen.1).await {
++                    return refusal;
++                }
++                Some((point, frame.bounds.height))
++            } else {
++                None
++            };
++
+             // Finder icon/list items can expose a readable AXSelected state
+             // while refusing both AXSelected writes and AXPress. Resolve a
+             // verified coordinate frame only for those collection-like
+             // elements so perform_ax_click can cross that one failed semantic
+             // rung internally and confirm the result by AX read-back.
+-            let selection_center = if effective_action == "press" {
++            let selection_center = if effective_action == "press" && web_point.is_none() {
+                 let selection_guard = element_guard.clone();
+                 tokio::task::spawn_blocking(move || {
+                     crate::input::ax_actions::nearest_container_selection_state(
+@@ -1290,6 +1327,41 @@
+                                 anyhow::anyhow!("foreground AX click did not execute")
+                             })?;
+                             Ok((outcome, fronted))
++                        } else if let Some((point, height)) = web_point {
++                            let validate = || {
++                                ensure_sheet_target(&element_guard)?;
++                                ensure_observed_identity(&element_guard)?;
++                                let center = unsafe {
++                                    crate::ax::bindings::element_screen_center(
++                                        element_ptr as AXUIElementRef,
++                                    )
++                                };
++                                anyhow::ensure!(
++                                    center == Some((point.screen_x, point.screen_y))
++                                        && crate::windows::same_app_surface_over(
++                                            pid, wid, point.screen_x, point.screen_y,
++                                        ).is_none(),
++                                    "The row moved or was covered before the click"
++                                );
++                                Ok(())
++                            };
++                            validate()?;
++                            crate::input::appkit_activation::click_web_row(
++                                (pid, wid),
++                                (point.screen_x, point.screen_y),
++                                (point.window_x, point.window_y),
++                                height,
++                                validate,
++                            )?;
++                            Ok((AxClickOutcome {
++                                summary: "Sent the click to the row’s window.".into(),
++                                needs_webkit_delay: false,
++                                unadvertised: false,
++                                selection_verified: false,
++                                selection_via_pixel: true,
++                                page: None,
++                                pressed_at: std::time::Instant::now(),
++                            }, false))
+                         } else {
+                             ensure_sheet_target(&element_guard)?;
+                             ensure_observed_identity(&element_guard)?;
+@@ -2246,6 +2318,20 @@
+     roles
+ }
+
++/// AXSelected can highlight a row while leaving its destination untouched.
++unsafe fn web_row_needs_pointer(element: AXUIElementRef) -> bool {
++    let role = copy_string_attr(element, "AXRole").unwrap_or_default();
++    if !matches!(role.as_str(), "AXRow" | "AXStaticText") {
++        return false;
++    }
++    let ancestors = ancestor_roles(element);
++    let Some(web) = ancestors.iter().position(|role| role == "AXWebArea") else {
++        return false;
++    };
++    (role == "AXRow" || ancestors[..web].iter().any(|role| role == "AXRow"))
++        && !copy_action_names(element).iter().any(|action| action == "AXPress")
++}
++
+ fn perform_ax_click(
+     element: (usize, usize),
+     window: (i32, u32),
