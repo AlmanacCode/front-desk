@@ -178,6 +178,7 @@ extension Call {
         }
 
         run.acted = true
+        let observingAt = clock.now()
         let after: Revision?
         do {
             (_, after) = try await look(&run, exactWindow: false)
@@ -199,6 +200,7 @@ extension Call {
             }
             throw EngineError.deliveryUnconfirmed
         }
+        run.finalObservation = (observingAt, focusedAfter)
     }
 
     /// A selected row in a web sidebar can change while the main view stays on the same page.

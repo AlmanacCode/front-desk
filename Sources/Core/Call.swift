@@ -94,6 +94,8 @@ public struct Call: Sendable {
         var repeatInstructions = false
         var screenshotWithState = false
         var acted = false
+        /// A final observed action already read the settled window the reply would read again.
+        var finalObservation: (at: ContinuousClock.Instant, focus: FocusReading)?
         var screenshot: ScreenshotFile?
         var exports: [ScreenshotFile] = []
         /// How long this call has waited for the user so far; the shell's cap covers the whole call.
@@ -142,6 +144,7 @@ public struct Call: Sendable {
     /// One command, and what Recently says it did. Reads record what to print; actions reach the app.
     func perform(_ command: Command, line: Int?, _ run: inout Progress) async throws -> RecentStep? {
         let finder = AppFinder(engine: engine, mac: mac)
+        run.finalObservation = nil
         switch command {
         case .app(let name):
             let finding = clock.now()
