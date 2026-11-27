@@ -26,6 +26,40 @@ struct CallTests {
 
     private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
 
+    @Test func aClickWithoutDeliveryEvidenceNeedsAVisibleChange() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let click = line("click 2", .click(target: .element(id: ElementID(2)), options: Click()))
+
+        await engine.failing(at: 0, with: .effectUnverified)
+        let unchanged = await call([click], engine: engine, sessions: sessions).run()
+        #expect(unchanged.problem?.type == .outcomeUnknown)
+        #expect(unchanged.ran.isEmpty)
+        #expect(unchanged.output.contains("No changes in window"))
+        #expect(await engine.inputs.count == 1)
+
+        await engine.changingTitleOnNextInput(to: "Another document")
+        await engine.failing(at: 1, with: .effectUnverified)
+        let changed = await call([click], engine: engine, sessions: sessions).run()
+        #expect(changed.problem == nil)
+        #expect(changed.output.contains("Another document"))
+        #expect(await engine.inputs.count == 2)
+    }
+
+    @Test func typingWithAnUnverifiedReceiptSucceedsWhenTheFocusedValueChanges() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        await engine.failing(at: 0, with: .effectUnverified)
+        let reply = await call(
+            [line("app Notes", .app(name: "Notes")), line("type tea", .type(text: "tea"))],
+            engine: engine, sessions: sessions
+        ).run()
+        #expect(reply.problem == nil)
+        #expect(reply.output.contains("Value: Milktea"))
+        #expect(await engine.inputs == [.type("tea")])
+    }
+
     @Test func appPrintsInstructionsOnceThenTheFullTree() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))

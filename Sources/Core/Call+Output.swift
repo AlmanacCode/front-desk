@@ -127,7 +127,7 @@ extension Call {
     /// opened a window or a sheet, or closed its window: the output shows where it went. Without
     /// an action, the window used last may have closed since (the user closed it): the app's front
     /// window stands for it, and with none open there is nothing to read.
-    private func look(
+    func look(
         _ run: inout Progress, exactWindow: Bool
     ) async throws -> (SessionState.Focus, Revision?) {
         guard var focus = run.state.current else { throw CallError.appNotChosen }

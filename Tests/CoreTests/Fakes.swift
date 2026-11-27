@@ -24,6 +24,8 @@ actor ScriptedEngine: Engine {
     var inputs: [EngineInput] = []
     /// The window server's titles; nil leaves the window's own.
     var listedTitle: String?
+    private var observedTitle: String?
+    private var nextTitle: String?
     var windowReads = 0
     var lastReadBudget = Duration.zero
     var launched: [App] = []
@@ -90,6 +92,7 @@ actor ScriptedEngine: Engine {
     func opening(_ window: WindowListing) { opensOnNextInput = window }
 
     func listing(title: String) { listedTitle = title }
+    func changingTitleOnNextInput(to title: String) { nextTitle = title }
 
     func launch(_ app: App, deadline: Deadline) async throws(EngineError) -> App {
         launched.append(app)
@@ -120,7 +123,10 @@ actor ScriptedEngine: Engine {
                 title: window.title)
             return WindowRead(window: window, appName: "Notes", roots: [other], lineage: "one")
         }
-        return WindowRead(window: self.window, appName: "Notes", roots: [root], lineage: "one")
+        let shown = observedTitle.map {
+            Window(pid: window.pid, number: window.number, title: $0, frame: window.frame)
+        }
+        return WindowRead(window: shown ?? self.window, appName: "Notes", roots: [root], lineage: "one")
     }
 
     func screenshot(
@@ -149,7 +155,12 @@ actor ScriptedEngine: Engine {
             sheet = pendingSheet.element
             self.pendingSheet = nil
         }
-        if let failure, failure.index == inputs.count { throw failure.error }
+        let result = failure.flatMap { $0.index == inputs.count ? $0.error : nil }
+        if let result, result != .effectUnverified { throw result }
+        if let nextTitle {
+            observedTitle = nextTitle
+            self.nextTitle = nil
+        }
         if let opened = opensOnNextInput {
             opensOnNextInput = nil
             others.append(opened)
@@ -157,6 +168,7 @@ actor ScriptedEngine: Engine {
         if case .setValue(_, let text) = input { value = text }
         if case .type(let text) = input { value += text }
         if case .insert(let text) = input { value += text }
+        if let result { throw result }
         if let stop = stopDuringNextInput {
             stopDuringNextInput = nil
             stop()

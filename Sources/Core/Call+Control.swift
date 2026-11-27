@@ -73,7 +73,7 @@ extension Call {
 
     /// The user's latest input in the app, or in the window's own process when another process
     /// draws it (a sandboxed app's Open and Save panels).
-    private func lastUserInput(_ focus: SessionState.Focus) -> UserInput? {
+    func lastUserInput(_ focus: SessionState.Focus) -> UserInput? {
         let inputs =
             [mac.lastUserInput(focus.app.pid)]
             + (focus.pid == focus.app.pid ? [] : [mac.lastUserInput(focus.pid)])

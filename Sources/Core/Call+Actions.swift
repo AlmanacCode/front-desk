@@ -17,10 +17,14 @@ extension Call {
             {
                 throw CallError.needsFront(app: focus.app.name, line: line)
             }
-            try await deliver(.clickElement(try locator(node, id), click), focus, &run)
+            try await observing(
+                focus, &run, target: (id, line), effect: .click,
+                input: { .clickElement(try locator($0, id), click) })
             return .clicked(label: Self.label(node.element), button: click.button, count: click.count)
         case .click(.point(let point), let click):
-            try await deliver(.clickPoint(point, click), try await current(&run), &run)
+            try await observing(try await current(&run), &run, effect: .click) { _ in
+                .clickPoint(point, click)
+            }
             return .clicked(label: nil, button: click.button, count: click.count)
         case .set(let id, let text):
             let (focus, node) = try await target(id, line: line, &run)
@@ -30,10 +34,12 @@ extension Call {
         case .type(let text):
             try mac.macState().checkTyping(line: line)
             if let id = keyboardTarget {
-                let (focus, node) = try await target(id, line: line, &run)
-                try await deliver(.typeAt(try locator(node, id), text), focus, &run)
+                let (focus, _) = try await target(id, line: line, &run)
+                try await observing(
+                    focus, &run, target: (id, line), effect: .text(text),
+                    input: { .typeAt(try locator($0, id), text) })
             } else {
-                try await deliver(.type(text), try await current(&run), &run)
+                try await observing(try await current(&run), &run, effect: .text(text)) { _ in .type(text) }
             }
             return .typed(text)
         case .paste(let text):
@@ -123,8 +129,10 @@ extension Call {
         return (focus, node)
     }
 
-    private func locator(_ node: Revision.Rendered, _ id: ElementID) throws -> ElementLocator {
-        guard let locator = node.element.locator else { throw CallError.elementInert(id: id, text: node.text) }
+    private func locator(_ node: Revision.Rendered?, _ id: ElementID) throws -> ElementLocator {
+        guard let node, let locator = node.element.locator else {
+            throw CallError.elementInert(id: id, text: node?.text ?? "this element")
+        }
         return locator
     }
 
@@ -133,6 +141,123 @@ extension Call {
         let focus = try currentFocus(run)
         try await sessions.acquire(focus.app, for: session, agent: agent, at: clock.now())
         return focus
+    }
+
+    private enum ExpectedEffect {
+        case click
+        case text(String)
+    }
+
+    /// Accessibility accepting an action can mean only that it was delivered. Check around
+    /// dispatch, with a fresh baseline so updates during the agent's thinking gap cannot count.
+    private func observing(
+        _ focus: SessionState.Focus, _ run: inout Progress, target: (id: ElementID, line: Int?)? = nil,
+        effect: ExpectedEffect, input: (Revision.Rendered?) throws -> EngineInput
+    ) async throws {
+        let window = try focus.openWindow()
+        try await yieldToUser(focus, &run)
+        let before = try await read(window, app: focus.app, &run)
+        let node = target.flatMap { before.element($0.id) }
+        if let target, node == nil {
+            throw CallError.elementGone(id: target.id, app: focus.app.name, line: target.line)
+        }
+        let action = try input(node)
+        let readsNavigation: Bool
+        if case .clickElement = action, let target {
+            readsNavigation = Self.browserNavigation(target.id, in: before)
+        } else {
+            readsNavigation = false
+        }
+        let focusedBefore = await mac.focus(window)
+        let sentAt = clock.now()
+        do {
+            try await deliver(action, focus, &run)
+            if !readsNavigation { return }
+        } catch EngineError.effectUnverified {
+            // The transport replied and the keyboard check passed. Never resend this input.
+        }
+
+        run.acted = true
+        let after: Revision?
+        do {
+            (_, after) = try await look(&run, exactWindow: false)
+        } catch {
+            if await stoppedMeanwhile(error) { throw SessionError.stopped }
+            throw EngineError.deliveryUnconfirmed
+        }
+        let focusedAfter = if let after { await mac.focus(after.window) } else { FocusReading.none }
+        let personActed = lastUserInput(focus).map { $0.at >= sentAt } == true
+        let observed = Self.confirms(
+            effect, navigation: readsNavigation, before: before, after: after,
+            focusedBefore: focusedBefore, focusedAfter: focusedAfter)
+        guard observed && !personActed else {
+            if !observed {
+                run.notes.append(
+                    readsNavigation
+                        ? "The window did not show a new destination."
+                        : "The window did not show a change that confirms the action.")
+            }
+            throw EngineError.deliveryUnconfirmed
+        }
+    }
+
+    /// A selected row in a web sidebar can change while the main view stays on the same page.
+    private static func browserNavigation(_ id: ElementID, in revision: Revision) -> Bool {
+        let parents = Dictionary(uniqueKeysWithValues: revision.lines.map { ($0.id, $0.parent) })
+        var target: ElementID? = id
+        var inNavigation = false
+        while let current = target {
+            let role = revision.element(current)?.element.role
+            if ["AXRow", "AXLink", "AXTab"].contains(role ?? "unavailable") { inNavigation = true }
+            if role == "AXWebArea" { return inNavigation }
+            target = parents[current] ?? nil
+        }
+        return false
+    }
+
+    private static func confirms(
+        _ effect: ExpectedEffect, navigation: Bool, before: Revision, after: Revision?,
+        focusedBefore: FocusReading, focusedAfter: FocusReading
+    ) -> Bool {
+        switch effect {
+        case .text(let text):
+            let oldField = Self.focusedField(before.roots)
+            let newField = after.flatMap { Self.focusedField($0.roots) }
+            guard let old = focusedBefore.value ?? oldField?.value,
+                let new = focusedAfter.value ?? newField?.value,
+                let role = focusedBefore.focused?.role ?? oldField?.role,
+                role == (focusedAfter.focused?.role ?? newField?.role)
+            else { return false }
+            return old != new && !text.isEmpty && new.contains(text)
+        case .click:
+            guard let after else { return true }
+            if before.window != after.window || before.window.title != after.window.title { return true }
+            if navigation {
+                return Self.webURLs(before.roots) != Self.webURLs(after.roots)
+            }
+            // Compare what the agent sees, ignoring refreshed element IDs and tokens.
+            return focusedBefore != focusedAfter
+                || !before.lines.elementsEqual(after.lines, by: { $0.depth == $1.depth && $0.text == $1.text })
+        }
+    }
+
+    private static func focusedField(_ nodes: [Revision.Rendered]) -> Element? {
+        for node in nodes {
+            if node.element.focused,
+                ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(node.element.role)
+            {
+                return node.element
+            }
+            if let child = focusedField(node.children) { return child }
+        }
+        return nil
+    }
+
+    private static func webURLs(_ nodes: [Revision.Rendered]) -> [String] {
+        nodes.flatMap { node in
+            let url = node.element.role == "AXWebArea" ? node.element.url : nil
+            return (url.map { [$0] } ?? []) + webURLs(node.children)
+        }
     }
 
     /// Waits for the user if they are using the app, shows the agent cursor if it is not showing,
@@ -182,11 +307,14 @@ extension Call {
         started = clock.now()
         let settle = try await mac.watchSettle(focus.pid)
         run.trace.add("settle-watch", since: started, now: clock.now())
+        var unverified = false
         try await keepingKeyboard(focus, &run) { run in
             do {
                 let sending = clock.now()
                 defer { run.trace.add("input", since: sending, now: clock.now()) }
                 try await send(input, focus, nameTag: tag, run)
+            } catch EngineError.effectUnverified {
+                unverified = true
             } catch EngineError.refused(.notSettable) where settable != nil {
                 let id = settable ?? ElementID(0)
                 throw CallError.elementNotSettable(
@@ -205,6 +333,7 @@ extension Call {
             await settle.wait(deadline)
             run.trace.add("settle", since: settling, now: clock.now())
         }
+        if unverified { throw EngineError.effectUnverified }
     }
 
     /// The input in the background. Never in front: the person's front app, its windows and their
@@ -245,7 +374,7 @@ extension Call {
         guard !text.unicodeScalars.contains(where: { "\n\r\t".unicodeScalars.contains($0) }) else {
             throw EngineError.refused(.needsForeground)
         }
-        try await deliver(.type(text), focus, &run, yielded: true)
+        try await observing(focus, &run, effect: .text(text)) { _ in .type(text) }
     }
 
     /// The name of the sheet a window shows, when it has one, for an `element_covered` detail. The
