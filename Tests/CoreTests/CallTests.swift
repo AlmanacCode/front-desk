@@ -47,7 +47,8 @@ struct CallTests {
         #expect(await engine.inputs.count == 2)
     }
 
-    @Test func selectionAloneDoesNotConfirmClickingAWebRowLabel() async {
+    @Test(arguments: [false, true], [false, true])
+    func selectionAloneDoesNotConfirmClickingAWebRow(advertisesPress: Bool, clickLabel: Bool) async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         func sidebar(selected: Bool) -> Element {
@@ -55,7 +56,8 @@ struct CallTests {
                 role: "AXStaticText", identity: ElementIdentity("link-label"), locator: ElementLocator("link-label"),
                 value: "Second page")
             let row = Element(
-                role: "AXRow", identity: ElementIdentity("link-row"), roleDescription: "row", selected: selected,
+                role: "AXRow", identity: ElementIdentity("link-row"), locator: ElementLocator("link-row"),
+                roleDescription: "row", selected: selected, actions: advertisesPress ? ["AXPress"] : [],
                 children: [label])
             return Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [row])
         }
@@ -66,7 +68,8 @@ struct CallTests {
         #expect(initial.output.contains("6 element Value: Second page"))
 
         await engine.showingSheet(onInput: 1, sidebar(selected: true))
-        let click = line("click 6", .click(target: .element(id: ElementID(6)), options: Click()))
+        let id = clickLabel ? 6 : 5
+        let click = line("click \(id)", .click(target: .element(id: ElementID(id)), options: Click()))
         let reply = await call([click], engine: engine, sessions: sessions).run()
         #expect(reply.problem?.type == .outcomeUnknown)
         #expect(reply.output.contains("row (selected)"))

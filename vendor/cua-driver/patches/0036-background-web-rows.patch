@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
-Subject: [PATCH] Route non-pressable web rows to their exact window
+Subject: [PATCH] Route Chromium web rows to their exact window
 
 Keep the target's initial pointer pair outside the row while establishing local
 window focus, and release the app-local activation after the gesture.
@@ -169,7 +169,7 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activat
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
 --- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
-@@ -906,14 +906,27 @@
+@@ -906,14 +906,29 @@
                  }
              }
 
@@ -188,7 +188,9 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/lib
 +            {
 +                let guard = element_guard.clone();
 +                tokio::task::spawn_blocking(move || unsafe {
-+                    web_row_needs_pointer(guard.as_ptr() as AXUIElementRef)
++                    let element = guard.as_ptr() as AXUIElementRef;
++                    let role = copy_string_attr(element, "AXRole").unwrap_or_default();
++                    web_row_needs_pointer(&role, || ancestor_roles(element))
 +                })
 +                .await
 +                .unwrap_or(false)
@@ -204,7 +206,7 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/lib
                      cua_driver_core::background_input::BackgroundAction::WindowPointer
                  } else {
                      cua_driver_core::background_input::BackgroundAction::AxSemantic
-@@ -949,7 +962,7 @@
+@@ -949,7 +964,7 @@
                  wid,
                  &args,
                  element_ptr,
@@ -213,7 +215,7 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/lib
              )
              .await
              {
-@@ -1167,12 +1180,36 @@
+@@ -1167,12 +1182,36 @@
                  self.state.cursor_registry.note_press(&cursor_key, cx, cy);
              }
 
@@ -251,7 +253,7 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/lib
                  let selection_guard = element_guard.clone();
                  tokio::task::spawn_blocking(move || {
                      crate::input::ax_actions::nearest_container_selection_state(
-@@ -1290,6 +1327,41 @@
+@@ -1290,6 +1329,41 @@
                                  anyhow::anyhow!("foreground AX click did not execute")
                              })?;
                              Ok((outcome, fronted))
@@ -293,22 +295,44 @@ diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/lib
                          } else {
                              ensure_sheet_target(&element_guard)?;
                              ensure_observed_identity(&element_guard)?;
-@@ -2246,6 +2318,20 @@
+@@ -2246,6 +2320,42 @@
      roles
  }
 
-+/// AXSelected can highlight a row while leaving its destination untouched.
-+unsafe fn web_row_needs_pointer(element: AXUIElementRef) -> bool {
-+    let role = copy_string_attr(element, "AXRole").unwrap_or_default();
-+    if !matches!(role.as_str(), "AXRow" | "AXStaticText") {
++/// A Chromium row can advertise AXPress and only select. Choose the pointer
++/// before dispatch, so a press with an ambiguous result is never replayed.
++fn web_row_needs_pointer(role: &str, read_ancestors: impl FnOnce() -> Vec<String>) -> bool {
++    if !matches!(role, "AXRow" | "AXStaticText") {
 +        return false;
 +    }
-+    let ancestors = ancestor_roles(element);
++    let ancestors = read_ancestors();
 +    let Some(web) = ancestors.iter().position(|role| role == "AXWebArea") else {
 +        return false;
 +    };
-+    (role == "AXRow" || ancestors[..web].iter().any(|role| role == "AXRow"))
-+        && !copy_action_names(element).iter().any(|action| action == "AXPress")
++    role == "AXRow" || ancestors[..web].iter().any(|role| role == "AXRow")
++}
++
++#[cfg(test)]
++mod web_row_route_tests {
++    use super::web_row_needs_pointer;
++
++    #[test]
++    fn pointer_is_reserved_for_rows_and_their_labels_inside_web_content() {
++        for (role, parents, expected) in [
++            ("AXButton", &["AXWindow"][..], false),
++            ("AXLink", &["AXRow", "AXWebArea"][..], false),
++            ("AXRow", &["AXOutline", "AXWindow"][..], false),
++            ("AXRow", &["AXOutline", "AXWebArea"][..], true),
++            ("AXStaticText", &["AXGroup", "AXRow", "AXWebArea"][..], true),
++            ("AXStaticText", &["AXWebArea", "AXRow"][..], false),
++        ] {
++            assert_eq!(
++                web_row_needs_pointer(role, || parents.iter().map(|role| role.to_string()).collect()),
++                expected,
++                "{role} in {parents:?}"
++            );
++        }
++    }
 +}
 +
  fn perform_ax_click(
