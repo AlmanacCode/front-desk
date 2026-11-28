@@ -37,6 +37,14 @@ enum LastInputAnywhere {
         }
     }
 
+    static func forApp(
+        _ pid: Int32, frontmost: Int32?, received: UserInput?, unattributed: () -> UserInput?
+    ) -> UserInput? {
+        // With no reliable foreground owner, keep the conservative answer.
+        guard frontmost == nil || frontmost == pid, let hidden = unattributed() else { return received }
+        return received.map { $0.at >= hidden.at ? $0 : hidden } ?? hidden
+    }
+
     /// The window server's counters now. Never asks for the private event-source state: on macOS
     /// 14 that call waits forever on a lock inside the window server's client library.
     static func counters() -> [Counter] {

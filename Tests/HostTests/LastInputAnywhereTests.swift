@@ -26,10 +26,20 @@ struct LastInputAnywhereTests {
         let latest = LastInputAnywhere.latestHardware(
             [counter(.flagsChanged, 0.5), counter(.keyDown, 30)], now: now)
         #expect(latest == UserInput(at: now - .milliseconds(500), typing: true, appKnown: false))
+        let frontmost = LastInputAnywhere.forApp(42, frontmost: 42, received: nil) { latest }
+        let background = LastInputAnywhere.forApp(43, frontmost: 42, received: nil) { latest }
         let rule = YieldRule(cap: .zero)
         #expect(
-            rule.decide(app: "Notes", lastInput: latest, lastOutput: now, waitStarted: now, now: now)
+            rule.decide(app: "Notes", lastInput: frontmost, lastOutput: now, waitStarted: now, now: now)
                 == .refuse(.userActing(app: "Notes", typing: true, appKnown: false)))
+        #expect(rule.decide(app: "Slack", lastInput: background, lastOutput: now, waitStarted: now, now: now) == .act)
+    }
+
+    @Test func aClickInTheTargetStillCountsWhenTypingElsewhere() {
+        let click = UserInput(at: now - .seconds(2), typing: false)
+        let hidden = UserInput(at: now - .seconds(1), typing: true, appKnown: false)
+        #expect(LastInputAnywhere.forApp(42, frontmost: 43, received: click) { hidden } == click)
+        #expect(LastInputAnywhere.forApp(42, frontmost: nil, received: click) { hidden } == hidden)
     }
 
     @Test func aCounterReadingOfOurOwnClickIsNotTheUsers() {

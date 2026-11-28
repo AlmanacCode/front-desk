@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import AppKit
 import ApplicationServices
 import Carbon
 import Core
@@ -63,11 +64,13 @@ final class UserActivityTap: Sendable {
         self.onUserInput = onUserInput
     }
 
-    /// Mouse input and visible keys have an app. A hidden key could have gone to any app,
-    /// including a background window with keyboard focus. Yield for all apps in that case.
+    /// Mouse input and visible keys belong to their receiving app. Hidden hardware activity
+    /// belongs to the foreground, so typing in the person's app cannot block work behind it.
     func lastInput(inApp pid: Int32) -> UserInput? {
-        let hidden = lastUnattributed(secureInput: IsSecureEventInputEnabled())
-        return [shared.withLock { $0.lastInput[pid] }, hidden].compactMap { $0 }.max { $0.at < $1.at }
+        LastInputAnywhere.forApp(
+            pid, frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            received: shared.withLock { $0.lastInput[pid] },
+            unattributed: { lastUnattributed(secureInput: IsSecureEventInputEnabled()) })
     }
 
     /// The user's last input in any app, by both witnesses.
