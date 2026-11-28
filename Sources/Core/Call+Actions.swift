@@ -27,6 +27,7 @@ extension Call {
             }
             return .clicked(label: nil, button: click.button, count: click.count)
         case .set(let id, let text):
+            try mac.macState().checkTyping(line: line)
             let (focus, node) = try await target(id, line: line, &run)
             if node.element.settable == false { throw CallError.elementNotSettable(id: id, text: node.text) }
             try await deliver(.setValue(try locator(node, id), text), focus, &run, settable: id)
@@ -349,6 +350,10 @@ extension Call {
         let keysTakeKeyboard = await keysNeedFront(input, focus, run)
         if input.needsFront || keysTakeKeyboard { throw EngineError.refused(.needsForeground) }
         guard deadline.remaining > .zero else { throw EngineError.appUnavailable }
+        let macState = mac.macState()
+        try macState.checkScreen()
+        if input.writesTextOrKeys { try macState.checkTyping() }
+        try checkForNewUserInput(focus, run)
         do {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
         } catch .refused(.needsForeground) {

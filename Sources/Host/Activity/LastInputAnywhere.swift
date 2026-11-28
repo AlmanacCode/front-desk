@@ -20,12 +20,21 @@ import CoreGraphics
 enum LastInputAnywhere {
     /// The input that can reach an app in front: key presses, clicks and scrolls. The tap listens
     /// for the same.
-    static let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+    static let mouseTypes: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+    static let types: [CGEventType] = [.keyDown] + mouseTypes
+    static let keyTypes: [CGEventType] = [.keyDown, .flagsChanged]
 
     struct Counter: Equatable {
         let type: CGEventType
         /// Seconds since the window server last saw this type of event.
         let secondsAgo: Double
+
+        func input(at now: ContinuousClock.Instant) -> UserInput? {
+            // The counters say "never" with a huge or non-finite number.
+            guard secondsAgo.isFinite, secondsAgo >= 0, secondsAgo < LastInputAnywhere.horizon else { return nil }
+            return UserInput(
+                at: now - .seconds(secondsAgo), typing: LastInputAnywhere.keyTypes.contains(type), appKnown: false)
+        }
     }
 
     /// The window server's counters now. Never asks for the private event-source state: on macOS
@@ -45,17 +54,26 @@ enum LastInputAnywhere {
         now: ContinuousClock.Instant
     ) -> UserInput? {
         let counted = counters.compactMap { counter -> UserInput? in
-            // The counters say "never" with a huge or non-finite number.
-            guard counter.secondsAgo.isFinite, counter.secondsAgo >= 0, counter.secondsAgo < Self.horizon else {
-                return nil
-            }
-            let at = now - .seconds(counter.secondsAgo)
+            guard let input = counter.input(at: now) else { return nil }
+            let at = input.at
             if let other = notUser[counter.type.rawValue], (at > other ? at - other : other - at) <= Timing.sameEvent {
                 return nil
             }
-            return UserInput(at: at, typing: counter.type == .keyDown)
+            return input
         }
         return ([tap].compactMap { $0 } + counted).max { $0.at < $1.at }
+    }
+
+    /// The hardware clock keeps counting when macOS hides key events from the tap. It supplies
+    /// a time only. It cannot say where the event went, so callers must yield conservatively.
+    static func hardwareCounters(for types: [CGEventType]) -> [Counter] {
+        types.map {
+            Counter(type: $0, secondsAgo: CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0))
+        }
+    }
+
+    static func latestHardware(_ counters: [Counter], now: ContinuousClock.Instant) -> UserInput? {
+        counters.compactMap { $0.input(at: now) }.max { $0.at < $1.at }
     }
 
     /// Readings older than a day say nothing about now.

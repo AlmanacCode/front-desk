@@ -65,11 +65,12 @@ struct SessionErrorTests {
         #expect(problem.exitStatus == 77)
         #expect(
             problem.detail
-                == "Typing is blocked because 1Password has secure input on, so line 2 did not run. Ask the user to "
-                + "type this part.")
+                == "Secure input is on (macOS reports 1Password). Line 2 sent no keys or text. "
+                + "Reading, clicks, and non-text element actions are available. Ask the user to enter the text or keys."
+        )
         #expect(
             InputError.blocked(holder: nil, line: nil).problem.detail.hasPrefix(
-                "Typing is blocked because another app has secure input on, so your command did not run."))
+                "Secure input is on. Your command sent no keys or text."))
     }
 
     @Test func theMacStateGatesActionsAndTyping() throws {

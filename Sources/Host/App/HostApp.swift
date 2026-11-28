@@ -246,8 +246,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
     /// Keeps the activity tap and the menu glyph in line with the switches. Runs every sweep, after
     /// the sessions released idle apps and lifted Stops whose agent went quiet.
     private func refreshSwitches(at now: ContinuousClock.Instant) {
-        let secure = MacStatus.current().secureInput != .off
-        tap.refresh(trusted: AXIsProcessTrusted(), secureInput: secure, at: now)
+        tap.refresh(trusted: AXIsProcessTrusted(), at: now)
         let switches = Permissions.status()
         model.update(switches)
         liveView?.screenAccess = setup?.decision.allowsScreen == true

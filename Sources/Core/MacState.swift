@@ -26,7 +26,7 @@ public struct MacState: Sendable, Equatable {
         guard screen == .unlocked else { throw .screenUnavailable(screen) }
     }
 
-    /// Typing only: clicks and reads still work under secure input.
+    /// Blocks key presses and text writes, including paste and setting a field through Accessibility.
     public func checkTyping(line: Int? = nil) throws(InputError) {
         if case .on(let holder) = secureInput { throw .blocked(holder: holder, line: line) }
     }

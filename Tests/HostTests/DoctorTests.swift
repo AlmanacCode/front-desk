@@ -132,7 +132,8 @@ struct DoctorTests {
         let text = Doctor.text(
             host: host, bundleID: "b", macOS: "14.6.0", permissions: on, engine: ready, safety: secure)
         #expect(
-            text.contains("! Typing: blocked while 1Password has secure input on. Clicking and reading still work."))
+            text.contains("! Secure input is on (macOS reports 1Password). Keys and text entry are paused."))
+        #expect(text.contains("Noticing when the user takes over: ready (mouse events and keyboard activity timing)"))
         #expect(text.contains("✗ Stop shortcut ⌃⌘⎋: another app already uses it."))
     }
 

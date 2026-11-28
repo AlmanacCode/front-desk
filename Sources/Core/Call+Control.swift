@@ -71,6 +71,16 @@ extension Call {
         }
     }
 
+    /// Input can arrive during cursor startup or while reading the keyboard. Recheck with no
+    /// wait here: any earlier keyboard snapshot and pointer target would be stale after waiting.
+    func checkForNewUserInput(_ focus: SessionState.Focus, _ run: Progress) throws {
+        let now = clock.now()
+        let decision = YieldRule(cap: .zero).decide(
+            app: focus.app.name, lastInput: lastUserInput(focus), lastOutput: run.state.lastOutput[focus.app.pid],
+            waitStarted: now, now: now)
+        if case .refuse(let error) = decision { throw error }
+    }
+
     /// The user's latest input in the app, or in the window's own process when another process
     /// draws it (a sandboxed app's Open and Save panels).
     func lastUserInput(_ focus: SessionState.Focus) -> UserInput? {

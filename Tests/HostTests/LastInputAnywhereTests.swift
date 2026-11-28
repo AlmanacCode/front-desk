@@ -19,13 +19,17 @@ struct LastInputAnywhereTests {
         let tap = UserInput(at: now - .seconds(9), typing: false)
         let latest = LastInputAnywhere.latest(
             tap: tap, counters: [counter(.keyDown, 2), counter(.leftMouseDown, 30)], notUser: [:], now: now)
-        #expect(latest == UserInput(at: now - .seconds(2), typing: true))
+        #expect(latest == UserInput(at: now - .seconds(2), typing: true, appKnown: false))
     }
 
     @Test func keyPressesTheTapCannotSeeUnderSecureInputStillCount() {
-        let latest = LastInputAnywhere.latest(tap: nil, counters: [counter(.keyDown, 0.5)], notUser: [:], now: now)
-        #expect(latest?.typing == true)
-        #expect(latest.map { now - $0.at } == .milliseconds(500))
+        let latest = LastInputAnywhere.latestHardware(
+            [counter(.flagsChanged, 0.5), counter(.keyDown, 30)], now: now)
+        #expect(latest == UserInput(at: now - .milliseconds(500), typing: true, appKnown: false))
+        let rule = YieldRule(cap: .zero)
+        #expect(
+            rule.decide(app: "Notes", lastInput: latest, lastOutput: now, waitStarted: now, now: now)
+                == .refuse(.userActing(app: "Notes", typing: true, appKnown: false)))
     }
 
     @Test func aCounterReadingOfOurOwnClickIsNotTheUsers() {

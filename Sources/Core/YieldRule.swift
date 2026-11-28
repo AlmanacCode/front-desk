@@ -7,9 +7,13 @@ public struct UserInput: Sendable, Equatable {
     /// A key press, rather than a click or a scroll; it only changes the words agents read.
     public let typing: Bool
 
-    public init(at: ContinuousClock.Instant, typing: Bool) {
+    /// A hardware timestamp has no receiving app.
+    public let appKnown: Bool
+
+    public init(at: ContinuousClock.Instant, typing: Bool, appKnown: Bool = true) {
         self.at = at
         self.typing = typing
+        self.appKnown = appKnown
     }
 }
 
@@ -50,11 +54,13 @@ public struct YieldRule: Sendable {
         let quietAt = lastInput.at + quiet
         if now < quietAt {
             let giveUpAt = waitStarted + cap
-            guard now < giveUpAt else { return .refuse(.userActing(app: app, typing: lastInput.typing)) }
+            guard now < giveUpAt else {
+                return .refuse(.userActing(app: app, typing: lastInput.typing, appKnown: lastInput.appKnown))
+            }
             return .waitUntil(min(quietAt, giveUpAt))
         }
         if let lastOutput, lastInput.at > lastOutput {
-            return .refuse(.appChanged(app: app, byUser: true))
+            return .refuse(.appChanged(app: app, byUser: lastInput.appKnown))
         }
         return .act
     }
