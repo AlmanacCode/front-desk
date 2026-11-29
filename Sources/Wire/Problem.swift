@@ -48,6 +48,23 @@ public struct Problem: Error, Sendable, Equatable, Codable {
         )
     }
 
+    public static func diskFull(effect: Effect = .none) -> Problem {
+        Problem(
+            .diskFull,
+            detail: "The screenshot could not be saved. Free up disk space before taking another screenshot.",
+            effect: effect)
+    }
+
+    public static func interruptedBySleep(effect: Effect = .none) -> Problem {
+        let uncertain = effect == .unknown
+        return Problem(
+            uncertain ? .outcomeUnknown : .deadlineReached,
+            detail: uncertain
+                ? "The Mac went to sleep during the command. Check `computer state` before repeating it."
+                : "The Mac went to sleep during the call. Run the command again.",
+            effect: effect)
+    }
+
     /// The process exit status the CLI uses for this problem. The 64–77 values are BSD's
     /// sysexits.h codes, so scripts can tell "fix the command" from "try again later".
     public var exitStatus: Int32 {
@@ -84,6 +101,8 @@ public struct Problem: Error, Sendable, Equatable, Codable {
 /// `[name]` and code mode's `e.type` use the bare name.
 public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case computerNotRunning = "computer_not_running"
+    case computerUpdating = "computer_updating"
+    case diskFull = "disk_full"
     case versionMismatch = "version_mismatch"
     case sandboxBlocked = "sandbox_blocked"
     case invalidCommand = "invalid_command"
@@ -95,6 +114,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case inputBlocked = "input_blocked"
     case screenLocked = "screen_locked"
     case appNotFound = "app_not_found"
+    case appNeedsOpen = "app_needs_open"
     case appAmbiguous = "app_ambiguous"
     case appNotChosen = "app_not_chosen"
     case appQuit = "app_quit"
@@ -116,6 +136,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case setupInProgress = "setup_in_progress"
     case setupDeclined = "setup_declined"
     case screenAccessOff = "screen_access_off"
+    case screenshotStale = "screenshot_stale"
     case permissionMissing = "permission_missing"
     case keyboardReturned = "keyboard_returned"
     case waitingForPerson = "waiting_for_person"
@@ -130,6 +151,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     public var title: String {
         switch self {
         case .computerNotRunning: "Front Desk is not running"
+        case .computerUpdating: "Front Desk is updating"
+        case .diskFull: "There is not enough disk space"
         case .versionMismatch: "Front Desk needs to restart"
         case .sandboxBlocked: "The shell's sandbox blocked the connection"
         case .invalidCommand: "The command is not valid"
@@ -141,6 +164,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .inputBlocked: "Typing is blocked"
         case .screenLocked: "The Mac is locked"
         case .appNotFound: "No such app"
+        case .appNeedsOpen: "The user needs to open the app once"
         case .appAmbiguous: "Several apps have that name"
         case .appNotChosen: "No app is chosen yet"
         case .appQuit: "The app quit"
@@ -163,6 +187,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .setupDeclined: "The user chose not to set up Front Desk"
         case .permissionMissing: "A switch was turned off"
         case .screenAccessOff: "Screen access is off"
+        case .screenshotStale: "The screenshot needs refreshing"
         case .keyboardReturned: "The user's keyboard was given back"
         case .waitingForPerson: "The person has been asked"
         case .declinedByPerson: "The person said not now"
@@ -178,18 +203,19 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     public var category: Problem.Category {
         switch self {
         case .computerNotRunning, .versionMismatch, .screenLocked, .appQuit, .appNotResponding, .windowNotOpen,
-            .windowNotVisible, .screenshotTitleRedacted, .askExpired:
+            .windowNotVisible, .screenshotTitleRedacted, .diskFull, .askExpired:
             .unavailable
         case .sandboxBlocked, .userStopped, .inputBlocked, .permissionMissing, .screenAccessOff, .setupDeclined,
-            .needsFront, .windowInStageManagerStrip, .declinedByPerson:
+            .needsFront, .windowInStageManagerStrip, .appNeedsOpen, .declinedByPerson:
             .needsAuth
         case .invalidCommand, .appProtected, .appNotFound, .appAmbiguous, .appNotChosen, .windowNotFound,
             .elementUnknown, .screenshotContextMissing,
             .elementNotSettable, .actionNotFound, .textNotFound, .menuNotFound:
             .invalid
         case .scriptError, .scriptReset: .invalid
-        case .userActing, .appInUse, .deadlineReached, .setupInProgress, .waitingForPerson: .transient
-        case .appChanged, .elementGone, .elementCovered: .conflict
+        case .userActing, .appInUse, .deadlineReached, .setupInProgress, .computerUpdating, .waitingForPerson:
+            .transient
+        case .appChanged, .elementGone, .elementCovered, .screenshotStale: .conflict
         case .outcomeUnknown, .internalError, .keyboardReturned: .outcomeUnknown
         }
     }

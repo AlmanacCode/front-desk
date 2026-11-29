@@ -58,7 +58,7 @@ struct Run {
         }
         var text = reply.output
         var screenshot = reply.screenshot
-        var failed = false
+        var exportProblem: Problem?
         for (capture, path) in zip(captures, destinations) {
             let source = URL(filePath: capture.path)
             let destination = URL(filePath: path)
@@ -70,18 +70,19 @@ struct Run {
                     screenshot = ScreenshotFile(
                         path: exported, width: capture.width, height: capture.height, notice: capture.notice)
                 }
+            } catch  where DiskSpace.exhausted(error) {
+                exportProblem = .diskFull(effect: .partial)
             } catch {
-                failed = true
+                if exportProblem == nil {
+                    exportProblem = Problem(
+                        .invalidCommand,
+                        detail:
+                            "Could not export a screenshot. Read the cache path above or choose a new, writable destination.",
+                        effect: .partial)
+                }
             }
         }
-        let problem =
-            reply.problem
-            ?? (failed
-                ? Problem(
-                    .invalidCommand,
-                    detail:
-                        "Could not export a screenshot. Read the cache path above or choose a new, writable destination.",
-                    effect: .partial) : nil)
+        let problem = reply.problem ?? exportProblem
         return RunReply(output: text, ran: reply.ran, screenshot: screenshot, problem: problem, value: reply.value)
     }
 

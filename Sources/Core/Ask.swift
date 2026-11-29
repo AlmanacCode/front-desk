@@ -58,6 +58,8 @@ public struct Ask: Sendable, Equatable {
 
     /// How Front Desk knew the person had finished.
     public enum Done: Sendable, Equatable {
+        /// The app no longer needs first-open approval.
+        case appCanOpen
         case elementGone
         /// The window's title changed: the page moved on (a sign-in usually lands somewhere new).
         case windowChanged
@@ -121,6 +123,7 @@ public struct Ask: Sendable, Equatable {
         case .payment: "Hey, can you enter the payment details in \(app)?"
         case .step: "Hey, can you do a step in \(app)?"
         case .front: "Hey, can you do one step in \(app)?"
+        case .firstOpen: "Hey, can you open \(app) once?"
         }
     }
 
@@ -132,6 +135,8 @@ public struct Ask: Sendable, Equatable {
             let wanted = step.map { "\(nameTag) wanted to \($0)" } ?? "\(nameTag)'s next step"
             return
                 "\(wanted), which works only with \(ElementText.clean(app.name)) in front. It waits until you're done."
+        case .firstOpen:
+            return "macOS may ask you to approve this download. \(nameTag) waits until it can open the app."
         case .signIn, .captcha, .payment, .step:
             let needs = place.map { "\(nameTag) needs it to carry on in \($0)." } ?? "\(nameTag) needs it to carry on."
             return needs + " It waits until you're done."
@@ -142,6 +147,7 @@ public struct Ask: Sendable, Equatable {
     public var primary: String {
         switch reason {
         case .signIn: "Sign in"
+        case .firstOpen: "Open app"
         case .captcha, .payment, .step, .front: "Show me"
         }
     }
@@ -154,6 +160,7 @@ public struct Ask: Sendable, Equatable {
         case .captcha: "\(nameTag) needs you to prove you're human in \(app)"
         case .payment: "\(nameTag) needs you to enter payment details in \(app)"
         case .step, .front: "\(nameTag) needs you for a step in \(app)"
+        case .firstOpen: "\(nameTag) needs you to open \(app) once"
         }
     }
 }

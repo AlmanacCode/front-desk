@@ -25,6 +25,10 @@ enum Timing {
     /// that had landed.
     static let replyGrace: Duration = .seconds(1)
 
+    static let updateWait: Duration = .seconds(8)
+    // This starts at installation, after Sparkle's download and preparation.
+    static let abandonedUpdate: Duration = .seconds(600)
+
     /// `wait --for 30m` sets its own budget: the agent runs it where its shell allows that long
     /// (Claude Code's background commands), and is told when it returns.
     static func waitBudget(_ lines: [BatchLine]) -> Duration? {

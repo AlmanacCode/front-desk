@@ -24,9 +24,6 @@ struct HostClient {
                     detail: "Front Desk is at \(app.bundle.path). " + InstalledApp.moveInstruction))
         }
         let paths = HostPaths(bundleID: app.bundleID)
-        guard !FileManager.default.fileExists(atPath: paths.quitMarker.path(percentEncoded: false)) else {
-            return .failure(Self.userQuit)
-        }
         guard let address = UnixSocketAddress(paths.socket) else {
             return .failure(
                 Problem(
@@ -41,38 +38,63 @@ struct HostClient {
         var preparedLaunch = false
         var launched = false
         var attempt = 0
+        var installDeadline: Deadline?
         while true {
-            switch HostConnection.open(address) {
-            case .connected(let connection):
-                let opened = CLITrace.now()
-                let result = greet(connection)
-                if CLITrace.enabled {
-                    let socket = CLITrace.microseconds(since: started, until: opened)
-                    let hello = CLITrace.microseconds(since: opened, until: CLITrace.now())
-                    CLITrace.emit("socket-setup \(socket) us; hello \(hello) us")
-                }
-                return result
-            case .refusedBySandbox:
-                return .failure(sandboxBlocked)
-            case .notListening:
-                if !preparedLaunch {
-                    preparedLaunch = true
-                    launchLock = Self.launchLock(paths)
-                }
-                if !launched, let launchLock, flock(launchLock, LOCK_EX | LOCK_NB) == 0 {
-                    launched = true
-                    guard hostHasLock(paths) || launchHost() else { return .failure(Self.notRunning) }
+            guard !FileManager.default.fileExists(atPath: paths.quitMarker.path(percentEncoded: false)) else {
+                return .failure(Self.userQuit)
+            }
+            let updating = Self.updateInProgress(paths.updatingMarker)
+            if updating {
+                installDeadline = installDeadline ?? min(deadline, Deadline(fromNow: Timing.updateWait))
+            } else {
+                installDeadline = nil
+                switch HostConnection.open(address) {
+                case .connected(let connection):
+                    let opened = CLITrace.now()
+                    let result = greet(connection)
+                    if CLITrace.enabled {
+                        let socket = CLITrace.microseconds(since: started, until: opened)
+                        let hello = CLITrace.microseconds(since: opened, until: CLITrace.now())
+                        CLITrace.emit("socket-setup \(socket) us; hello \(hello) us")
+                    }
+                    return result
+                case .refusedBySandbox:
+                    return .failure(sandboxBlocked)
+                case .notListening:
+                    if !preparedLaunch {
+                        preparedLaunch = true
+                        launchLock = Self.launchLock(paths)
+                    }
+                    if !launched, let launchLock, flock(launchLock, LOCK_EX | LOCK_NB) == 0 {
+                        if !hostHasLock(paths),
+                            !Self.updateInProgress(paths.updatingMarker)
+                        {
+                            launched = true
+                            guard launchHost() else { return .failure(Self.notRunning) }
+                        }
+                    }
                 }
             }
             let delay = Timing.connectRetryDelay(afterAttempt: attempt)
             attempt += 1
-            guard delay < deadline.remaining else { return .failure(Self.notRunning) }
+            guard delay < (installDeadline ?? deadline).remaining else {
+                return .failure(updating ? Self.updating : Self.notRunning)
+            }
             do {
                 try await Task.sleep(for: delay)
             } catch {
-                return .failure(Self.notRunning)
+                return .failure(updating ? Self.updating : Self.notRunning)
             }
         }
+    }
+
+    /// A crashed updater may leave the marker behind. Ignore it once it has outlived
+    /// the install window; the host or a new install owns any change to the marker.
+    static func updateInProgress(_ marker: URL) -> Bool {
+        var info = stat()
+        guard lstat(marker.path(percentEncoded: false), &info) == 0 else { return false }
+        let modifiedAt = Double(info.st_mtimespec.tv_sec)
+        return Date().timeIntervalSince1970 - modifiedAt < Timing.abandonedUpdate.timeInterval
     }
 
     private func greet(_ connection: HostConnection) -> Result<HostConnection, Problem> {
@@ -147,6 +169,12 @@ struct HostClient {
             .computerNotRunning,
             detail: "Front Desk is not running and did not start, so nothing ran. "
                 + "Run `computer doctor` and tell the user what it says.")
+    }
+
+    private static var updating: Problem {
+        Problem(
+            .computerUpdating,
+            detail: "Front Desk is updating, so nothing ran. Run the command again after Front Desk reopens.")
     }
 
     static var userQuit: Problem {

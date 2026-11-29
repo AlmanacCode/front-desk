@@ -80,7 +80,9 @@ extension Call {
                 command.map {
                     $0.acts ? "its \(Self.ordinal(run.script.actions.count + 1)) action (\($0.line))" : "`\($0.line)`"
                 } ?? "its next call"
-            let problem = ScriptError.deadlineReached(shell: shell, before: what)
+            let problem =
+                deadline.remaining == .zero && sleepTiming.slept
+                ? Problem.interruptedBySleep() : ScriptError.deadlineReached(shell: shell, before: what)
             failure = problem
             return .failed(problem: problem)
         }
@@ -106,7 +108,7 @@ extension Call {
             let problem =
                 await stoppedMeanwhile(error)
                 ? SessionError.stopped.problem
-                : Self.problem(for: error, line: nil, app: run.state.current?.app.name, presence: presence())
+                : problem(for: error, line: nil, app: run.state.current?.app.name, presence: presence())
             if let command, command.acts, problem.effect == .unknown, let app = run.state.current?.app.name {
                 run.script.actions.append(ScriptProgress.Action(line: command.line, app: app, outcomeUnknown: true))
             }

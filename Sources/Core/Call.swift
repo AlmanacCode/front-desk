@@ -21,6 +21,7 @@ public struct Call: Sendable {
     let instructions: AppInstructions
     public let files: SessionFiles
     let clock: CallClock
+    let sleepTiming = SleepTiming()
     /// Whether the agent is still waiting for the answer; when its shell has given up, the
     /// remaining lines do not run, and code mode ends code that keeps running without it.
     public let connected: @Sendable () -> Bool
@@ -141,10 +142,12 @@ public struct Call: Sendable {
                 guard await sessions.admits(session, agent: agent, at: clock.now()) else {
                     return SessionError.stopped.problem
                 }
-                // An agent whose shell gave up reads nothing more; acting on would only surprise it.
-                if deadline.remaining < Timing.lineReserve || !connected() {
-                    return CallError.deadlineReached(shell: shell, ran: index, total: lines.count).problem
-                }
+            }
+            let remaining = deadline.remaining
+            if remaining == .zero, sleepTiming.slept { return .interruptedBySleep() }
+            // An agent whose shell gave up reads nothing more; acting on would only surprise it.
+            if index > 0, remaining < Timing.lineReserve || !connected() {
+                return CallError.deadlineReached(shell: shell, ran: index, total: lines.count).problem
             }
             do {
                 try mac.macState().checkScreen()
@@ -156,8 +159,7 @@ public struct Call: Sendable {
                 let problem =
                     await stoppedMeanwhile(error)
                     ? SessionError.stopped.problem
-                    : Self.problem(
-                        for: error, line: number, app: run.state.current?.app.name, presence: presence())
+                    : problem(for: error, line: number, app: run.state.current?.app.name, presence: presence())
                 if problem.type == .outcomeUnknown {
                     await sessions.note(.mayNotHaveRun, app: run.state.current?.app.name, session: session)
                 }
@@ -366,7 +368,11 @@ public struct Call: Sendable {
         try await checkNotHeld(window)
         guard !PrivateText.containsSecret(window.title) else { throw CallError.screenshotTitleRedacted }
         let inStrip = await mac.pointsMiss(window) == .stageStrip
-        try files.prepare()
+        do {
+            try files.prepare()
+        } catch  where DiskSpace.exhausted(error) {
+            throw Problem.diskFull()
+        }
         let tag = await label(&run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
         let capture: ScreenshotFile
@@ -376,6 +382,8 @@ public struct Call: Sendable {
                 longestSide: Self.longestSide(Self.frame(of: window, in: run.state)), deadline: engineDeadline)
         } catch .refused(.screenAccessOff) {
             throw CallError.screenAccessOff
+        } catch .refused(.other) where files.tooFullForScreenshot {
+            throw Problem.diskFull()
         }
         let strip = if inStrip { true } else { await mac.pointsMiss(window) == .stageStrip }
         let shot = ScreenshotFile(
@@ -463,8 +471,17 @@ public struct Call: Sendable {
             instance: problem.instance)
     }
 
+    func problem(for error: any Error, line: Int?, app: String?, presence: Presence = .here) -> Problem {
+        let problem = Self.problem(for: error, line: line, app: app, presence: presence)
+        if sleepTiming.slept, [.appNotResponding, .outcomeUnknown, .deadlineReached].contains(problem.type) {
+            return .interruptedBySleep(effect: problem.effect)
+        }
+        return problem
+    }
+
     static func problem(for error: any Error, line: Int?, app: String?, presence: Presence = .here) -> Problem {
         switch error {
+        case let problem as Problem: return problem
         case let error as CallError: return error.problem
         case let error as SessionError: return error.problem
         case let error as InputError: return error.problem

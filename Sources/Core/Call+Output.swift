@@ -37,7 +37,7 @@ extension Call {
                     } else if await stoppedMeanwhile(error), run.acted {
                         problem = SessionError.stoppedAfterRunning.problem
                     } else {
-                        problem = Self.problem(for: error, line: nil, app: run.state.current?.app.name)
+                        problem = self.problem(for: error, line: nil, app: run.state.current?.app.name)
                     }
                 }
             }

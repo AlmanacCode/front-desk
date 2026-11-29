@@ -32,6 +32,8 @@ improve, the types are [public API](public-api.md).
 | Type | Title | Category | Exit |
 |---|---|---|---|
 | <a id="computer_not_running"></a>`computer_not_running` | Front Desk is not running | `unavailable` | 69 |
+| <a id="computer_updating"></a>`computer_updating` | Front Desk is updating | `transient` | 75 |
+| <a id="disk_full"></a>`disk_full` | There is not enough disk space | `unavailable` | 69 |
 | <a id="version_mismatch"></a>`version_mismatch` | Front Desk needs to restart | `unavailable` | 69 |
 | <a id="sandbox_blocked"></a>`sandbox_blocked` | The shell's sandbox blocked the connection | `needs_auth` | 77 |
 | <a id="invalid_command"></a>`invalid_command` | The command is not valid | `invalid` | 64 |
@@ -43,6 +45,7 @@ improve, the types are [public API](public-api.md).
 | <a id="input_blocked"></a>`input_blocked` | Typing is blocked | `needs_auth` | 77 |
 | <a id="screen_locked"></a>`screen_locked` | The Mac is locked | `unavailable` | 69 |
 | <a id="app_not_found"></a>`app_not_found` | No such app | `invalid` | 64 |
+| <a id="app_needs_open"></a>`app_needs_open` | The user needs to open the app once | `needs_auth` | 77 |
 | <a id="app_ambiguous"></a>`app_ambiguous` | Several apps have that name | `invalid` | 64 |
 | <a id="app_not_chosen"></a>`app_not_chosen` | No app is chosen yet | `invalid` | 64 |
 | <a id="app_quit"></a>`app_quit` | The app quit | `unavailable` | 69 |
@@ -64,6 +67,7 @@ improve, the types are [public API](public-api.md).
 | <a id="setup_in_progress"></a>`setup_in_progress` | Front Desk setup is incomplete | `transient` | 75 |
 | <a id="setup_declined"></a>`setup_declined` | The user chose not to set up Front Desk | `needs_auth` | 77 |
 | <a id="screen_access_off"></a>`screen_access_off` | Screen access is off | `needs_auth` | 77 |
+| <a id="screenshot_stale"></a>`screenshot_stale` | The screenshot needs refreshing | `conflict` | 80 |
 | <a id="permission_missing"></a>`permission_missing` | A switch was turned off | `needs_auth` | 77 |
 | <a id="keyboard_returned"></a>`keyboard_returned` | The user's keyboard was given back | `outcome_unknown` | 82 |
 | <a id="waiting_for_person"></a>`waiting_for_person` | The person has been asked | `transient` | 75 |
@@ -103,4 +107,3 @@ picture of it. Done is read from the window server and the activity tap (the win
 title changed, the person used it and then went back to other work for 3 seconds, or they pressed
 Done) and, once secure input is off and they have been quiet for 2 seconds, from whether the
 element the ask names is gone.
-

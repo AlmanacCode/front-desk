@@ -4,6 +4,7 @@
 import AppKit
 import Core
 import Sparkle
+import Wire
 
 /// Signed updates. Sparkle checks the appcast once a day, downloads a new version in the
 /// background and checks its EdDSA signature and code signature. The new version is installed only
@@ -14,12 +15,35 @@ import Sparkle
 /// Builds without an `SUFeedURL` (development builds) never check.
 @MainActor
 final class Updates: NSObject {
+    private let marker: URL
     private var updater: SPUUpdater?
     /// Installs the downloaded update and restarts the host. Held until no agent is working.
     private var pending: (() -> Void)?
     private var idle = true
     /// Set just before Sparkle restarts the host into the new version.
     private static let restartKey = "restartedByUpdate"
+
+    init(marker: URL) {
+        self.marker = marker
+    }
+
+    static func clearMarker(_ marker: URL) {
+        do {
+            try FileManager.default.removeItem(at: marker)
+        } catch CocoaError.fileNoSuchFile {
+            return
+        } catch {
+            Log.ui.error("Could not clear the update marker: \(error, privacy: .private)")
+        }
+    }
+
+    private func markInstalling() {
+        do {
+            try Data().write(to: marker, options: .atomic)
+        } catch {
+            Log.ui.error("Could not write the update marker: \(error, privacy: .private)")
+        }
+    }
 
     /// Whether this launch is the restart after an update, which must stay as quiet as a start by
     /// an agent: no setup or Settings window in front of the user's work. Answers once.
@@ -30,9 +54,9 @@ final class Updates: NSObject {
     }
 
     /// Starts Sparkle when this build has an appcast; nil when it has none.
-    static func start(bundle: Bundle = .main) -> Updates? {
+    static func start(paths: HostPaths, bundle: Bundle = .main) -> Updates? {
         guard bundle.object(forInfoDictionaryKey: "SUFeedURL") != nil else { return nil }
-        let updates = Updates()
+        let updates = Updates(marker: paths.updatingMarker)
         let driver = SPUStandardUserDriver(hostBundle: bundle, delegate: updates)
         let updater = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: driver, delegate: updates)
         do {
@@ -60,17 +84,22 @@ final class Updates: NSObject {
         guard idle, let install = pending else { return }
         pending = nil
         Log.ui.notice("Installing the downloaded update: no agent is working")
-        install()
+        begin(install)
     }
 
     /// Installs now when no agent is working, else on the first sweep with none.
     func hold(_ install: @escaping () -> Void) {
         if idle {
-            install()
+            begin(install)
         } else {
             Log.ui.notice("An update is ready; it installs once no agent is working")
             pending = install
         }
+    }
+
+    private func begin(_ install: () -> Void) {
+        markInstalling()
+        install()
     }
 }
 
@@ -90,13 +119,23 @@ extension Updates: SPUUpdaterDelegate {
         _ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
         untilInvokingBlock installHandler: @escaping () -> Void
     ) -> Bool {
-        guard !idle else { return false }
+        if idle {
+            markInstalling()
+            return false
+        }
         hold(installHandler)
         return true
     }
 
     func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        markInstalling()
         UserDefaults.standard.set(true, forKey: Self.restartKey)
+    }
+
+    func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+        pending = nil
+        Self.clearMarker(marker)
+        UserDefaults.standard.removeObject(forKey: Self.restartKey)
     }
 }
 

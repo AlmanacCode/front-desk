@@ -21,6 +21,8 @@ public enum AskError: Error, Sendable, Equatable {
     public enum Need: Sendable, Equatable {
         /// The input works only with its app in front. `line` is the batch line.
         case front(line: Int?)
+        /// macOS may show a first-open approval prompt for this app.
+        case firstOpen(line: Int?)
         /// The command would write text into a password field.
         case secureField(id: ElementID, line: Int?)
         /// The agent asked with `computer ask`.
@@ -39,6 +41,10 @@ public enum AskError: Error, Sendable, Equatable {
                 lead =
                     "This needs \(ask.app.name) in front, so \(Self.what(line)) did not run. Front Desk asked the "
                     + "person to do this step (ask \(ask.id))."
+            case .firstOpen(let line):
+                lead =
+                    "macOS may ask for approval, so \(Self.what(line)) did not open \(ask.app.name). "
+                    + "Front Desk asked the person to open it once (ask \(ask.id))."
             case .secureField(let id, let line):
                 lead =
                     "Element \(id) is a password field, which you never type into, so \(Self.what(line)) did not run. "
