@@ -30,14 +30,13 @@ public enum StateText {
             addresses = revision.addresses
             frame = ChangeCheck.frame(of: revision)
             self.focused = focused
-            previewTexts = view.map {
-                Dictionary($0.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+            // A preview only removes or combines rows. Equal counts preserve every rendered line.
+            previewTexts = view.flatMap { view in
+                guard view.lines.count != revision.lines.count else { return nil }
+                return Dictionary(view.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
             }
             more = view?.more ?? [:]
-            parents = Dictionary(
-                uniqueKeysWithValues: revision.lines.compactMap { line in
-                    line.parent.map { (line.id, $0) }
-                })
+            parents = revision.parents
         }
     }
 
@@ -106,9 +105,8 @@ public enum StateText {
                 lines.append("+\(indent)\(line.id) \(line.text)")
             }
         }
-        let current = revision.ids
         let removed = baseline.texts.keys.filter { id in
-            guard !current.contains(id), seen.contains(id) else { return false }
+            guard !revision.contains(id), seen.contains(id) else { return false }
             // A missing child of a previewed list may still be present in the app.
             var ancestor = baseline.parents[id]
             while let parent = ancestor, !revision.prunedLists.isEmpty {
@@ -140,8 +138,7 @@ public enum StateText {
     /// Focus identifies the receiver for keys. Selection can refer to a different part of the window.
     public static func trailer(_ revision: Revision, focus: FocusReading) -> String? {
         var parts: [String] = []
-        if let id = focusedElement(in: revision, focus: focus), let line = revision.lines.first(where: { $0.id == id })
-        {
+        if let id = focusedElement(in: revision, focus: focus), let line = revision.element(id) {
             parts.append("Focus: \(line.id) \(line.text)")
         }
 

@@ -18,6 +18,7 @@ public struct Revision: Sendable {
     private let identities: [ElementIdentity: Int]
     /// Every element in tree order, with its depth.
     public let lines: [Line]
+    let parents: [ElementID: ElementID]
     let prunedLists: Set<ElementID>
 
     public struct Rendered: Sendable {
@@ -66,12 +67,14 @@ public struct Revision: Sendable {
             old: sameLineage ? previous?.roots ?? [] : [], new: elements,
             replacements: replacements,
             allowReplacement: false, ids: &ids, cut: cut)
-        var lines: [Line] = []
-        var locations: [ElementID: Location] = [:]
-        Self.flatten(roots, depth: 0, parent: nil, into: &lines, locations: &locations)
-        self.locations = locations
-        self.lines = lines
-        prunedLists = Self.prunedLists(in: roots)
+        var index = Index()
+        index.append(roots, depth: 0, parent: nil)
+        lines = index.lines
+        locations = index.locations
+        parents = index.parents
+        prunedLists = index.prunedLists
+        hasWebArea = index.hasWebArea
+        addresses = index.addresses
     }
 
     /// The rendered element with this ID.
@@ -80,43 +83,22 @@ public struct Revision: Sendable {
         return location.siblings[location.offset]
     }
 
+    func contains(_ id: ElementID) -> Bool { locations[id] != nil }
+
     func hasWebAreaAncestor(of id: ElementID) -> Bool {
-        let parentIDs = Dictionary(
-            uniqueKeysWithValues: lines.compactMap { line in
-                line.parent.map { (line.id, $0) }
-            })
-        var ancestor = parentIDs[id]
+        var ancestor = parents[id]
         while let parent = ancestor {
             if element(parent)?.element.role == "AXWebArea" { return true }
-            ancestor = parentIDs[parent]
+            ancestor = parents[parent]
         }
         return false
     }
 
     public var ids: Set<ElementID> { Set(lines.map(\.id)) }
 
-    private static func prunedLists(in nodes: [Rendered]) -> Set<ElementID> {
-        var result: Set<ElementID> = []
-        func visit(_ nodes: [Rendered]) {
-            for node in nodes {
-                if node.element.omittedChildren > 0 { result.insert(node.id) }
-                visit(node.children)
-            }
-        }
-        visit(nodes)
-        return result
-    }
-
-    /// The window's web areas, in tree order.
-    var webAreas: [Element] {
-        func areas(_ nodes: [Rendered]) -> [Element] {
-            nodes.flatMap { ($0.element.role == "AXWebArea" ? [$0.element] : []) + areas($0.children) }
-        }
-        return areas(roots)
-    }
-
-    /// The addresses of the pages the window shows, in tree order: another address is another page.
-    public var addresses: [String] { webAreas.compactMap(\.url) }
+    let hasWebArea: Bool
+    /// The addresses of the pages the window shows, in tree order.
+    public let addresses: [String]
 
     private static func match(
         old: [Rendered], new: [Element], replacements: ReplacementIdentities?, allowReplacement: Bool,
@@ -323,14 +305,27 @@ public struct Revision: Sendable {
         return run.reversed()
     }
 
-    private static func flatten(
-        _ nodes: [Rendered], depth: Int, parent: ElementID?, into lines: inout [Line],
-        locations: inout [ElementID: Location]
-    ) {
-        for (offset, node) in nodes.enumerated() {
-            locations[node.id] = (nodes, offset)
-            lines.append(Line(id: node.id, depth: depth, text: node.text, parent: parent))
-            flatten(node.children, depth: depth + 1, parent: node.id, into: &lines, locations: &locations)
+    /// Collect the information later input checks and replies share during the one flattening pass.
+    private struct Index {
+        var lines: [Line] = []
+        var locations: [ElementID: Location] = [:]
+        var parents: [ElementID: ElementID] = [:]
+        var prunedLists: Set<ElementID> = []
+        var hasWebArea = false
+        var addresses: [String] = []
+
+        mutating func append(_ nodes: [Rendered], depth: Int, parent: ElementID?) {
+            for (offset, node) in nodes.enumerated() {
+                locations[node.id] = (nodes, offset)
+                if let parent { parents[node.id] = parent }
+                if node.element.omittedChildren > 0 { prunedLists.insert(node.id) }
+                if node.element.role == "AXWebArea" {
+                    hasWebArea = true
+                    if let url = node.element.url { addresses.append(url) }
+                }
+                lines.append(Line(id: node.id, depth: depth, text: node.text, parent: parent))
+                append(node.children, depth: depth + 1, parent: node.id)
+            }
         }
     }
 

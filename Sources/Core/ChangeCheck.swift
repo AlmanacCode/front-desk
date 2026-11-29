@@ -86,7 +86,7 @@ public enum ChangeCheck {
         case .element(let id, let writes):
             // The same ID is the same element, so a change only the app made (a new count, a
             // timestamp) leaves the agent's choice intact.
-            guard person, let before = saw.texts[id], let line = line(id, in: now), line.text != before else {
+            guard person, let before = saw.texts[id], let line = now.element(id), line.text != before else {
                 return nil
             }
             return writes ? .draft(id) : .element(id)
@@ -96,7 +96,7 @@ public enum ChangeCheck {
             if focused != saw.focused, person || (focused != nil && saw.focused != nil) {
                 return .focusMoved(byPerson: person)
             }
-            if person, let id = focused, let before = saw.texts[id], line(id, in: now)?.text != before {
+            if person, let id = focused, let before = saw.texts[id], now.element(id)?.text != before {
                 return .draft(id)
             }
         case .menu:
@@ -116,8 +116,7 @@ public enum ChangeCheck {
                 added.append(line.id)
             }
         }
-        let current = now.ids
-        let removed = saw.texts.keys.filter { !current.contains($0) }.sorted()
+        let removed = saw.texts.keys.filter { !now.contains($0) }.sorted()
         return Changes(changed: changed, added: added, removed: removed)
     }
 
@@ -126,7 +125,4 @@ public enum ChangeCheck {
         revision.roots.first?.element.frame ?? revision.window.frame
     }
 
-    private static func line(_ id: ElementID, in revision: Revision) -> Revision.Line? {
-        revision.lines.first { $0.id == id }
-    }
 }

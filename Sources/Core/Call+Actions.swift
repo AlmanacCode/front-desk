@@ -282,7 +282,7 @@ extension Call {
         case .clickPoint:
             // A screenshot point has no AX target in Core. Look for a change
             // if the window contains web content.
-            evidence = before?.webAreas.isEmpty == false ? .change : .receipt
+            evidence = before?.hasWebArea == true ? .change : .receipt
         default:
             evidence = .receipt
         }

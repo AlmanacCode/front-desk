@@ -33,6 +33,18 @@ private func ids(_ revision: Revision) -> [String: Int] {
 }
 
 struct RevisionTests {
+    @Test func nestedPagesKeepTheirAddressOrderAndAnUnaddressedPageIsStillWebContent() {
+        var counter = ElementIDs()
+        let child = Element(role: "AXWebArea", url: "https://frame.example")
+        let page = Element(role: "AXWebArea", url: "https://page.example", children: [child])
+        let first = Revision(read([page, child]), previous: nil, ids: &counter)
+        #expect(first.addresses == ["https://page.example", "https://frame.example", "https://frame.example"])
+        let loading = Revision(read([Element(role: "AXWebArea")]), previous: first, ids: &counter)
+        #expect(loading.hasWebArea && loading.addresses.isEmpty)
+        let native = Revision(read([button("done")]), previous: loading, ids: &counter)
+        #expect(!native.hasWebArea && native.addresses.isEmpty)
+    }
+
     @Test func aFirstReadNumbersInTreeOrder() {
         var counter = ElementIDs()
         let revision = Revision(
