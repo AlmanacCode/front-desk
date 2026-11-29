@@ -255,11 +255,15 @@ public struct Call: Sendable {
         let read: WindowRead
         do {
             read = try await engine.read(window, nameTag: tag, deadline: readDeadline)
-        } catch .refused(let reason) where reason == .notReachable || reason == .needsForeground {
+        } catch {
             // Accessibility can lose the window before it identifies the closure. Only the
             // window server's independent answer distinguishes that from an inaccessible window.
-            if mac.windowExists(window) == false { throw EngineError.refused(.windowGone) }
-            throw EngineError.refused(reason)
+            if error == .refused(.notReachable) || error == .refused(.needsForeground),
+                mac.windowExists(window) == false
+            {
+                throw EngineError.refused(.windowGone)
+            }
+            throw error
         }
         let collected = clock.now()
         run.trace.add("read", since: readStarted, now: collected)
