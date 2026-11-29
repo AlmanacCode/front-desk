@@ -52,6 +52,11 @@ struct FixtureToggleView: View {
     }
 }
 
+// Accessibility providers can include the control itself among its children.
+final class RepeatedButton: NSButton {
+    override func accessibilityChildren() -> [Any]? { [self] }
+}
+
 final class Pad: NSObject {
     let window: NSWindow
     let text = NSTextView(frame: NSRect(x: 20, y: 90, width: 520, height: 270))
@@ -258,7 +263,10 @@ final class Fixture: NSObject, NSApplicationDelegate {
         }
         if mode == "web" { pads["Alpha"]?.showWeb(directory: directory) }
         if mode == "rows" { pads["Alpha"]?.showRows() }
-        if mode == "large" { addLargeTree() }
+        if mode == "large", let content = pads["Alpha"]?.window.contentView {
+            content.addSubview(RepeatedButton(title: "Repeated sample", target: nil, action: nil))
+            addLargeTree()
+        }
         if mode == "deep" { addDeepTree() }
         if mode == "swiftui", let pad = pads["Alpha"] {
             var presses = 0
