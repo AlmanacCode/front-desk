@@ -192,7 +192,7 @@ struct CallTests {
                 ~\t1 text entry area (settable) Value: Eggs, bread
                 Focus: 1 text entry area (settable) Value: Eggs, bread
                 """)
-        #expect(await engine.cursors == ["Claude Code"])
+        #expect(await engine.cursors == ["Claude 1"])
     }
 
     @Test func aBatchStopsAtTheFirstFailingLineAndSaysWhatRan() async throws {

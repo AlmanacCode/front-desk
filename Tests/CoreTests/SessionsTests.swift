@@ -14,6 +14,26 @@ struct SessionsTests {
     private let claudeThread = SessionKey("claude:a")
     private let codexThread = SessionKey("codex:b")
 
+    @Test func cursorNamesAreNumberedPerAgentAndStayWithTheSession() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
+        let anotherCodexThread = SessionKey("codex:another")
+        for (thread, agent, name) in [
+            (codexThread, codex, "Codex 1"),
+            (claudeThread, claude, "Claude 1"),
+            (anotherCodexThread, codex, "Codex 2"),
+        ] {
+            let state = try await sessions.checkOut(thread, agent: agent, at: start)
+            #expect(state.nameTag == name)
+            await sessions.checkIn(thread, state: state, at: start)
+        }
+
+        try await sessions.acquire(mail, for: codexThread, agent: codex, at: start)
+        _ = try await sessions.end(codexThread, agent: codex, at: start)
+        let resumed = try await sessions.checkOut(codexThread, agent: codex, at: start)
+        #expect(resumed.nameTag == "Codex 1")
+        await sessions.checkIn(codexThread, state: resumed, at: start)
+    }
+
     @Test func oneSessionAtATimeHoldsAnApp() async throws {
         let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
         try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)

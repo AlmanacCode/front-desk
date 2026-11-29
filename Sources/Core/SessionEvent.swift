@@ -21,7 +21,7 @@ public enum SessionEvent: Sendable, Equatable {
 public struct WorkingWindow: Sendable, Equatable {
     public let session: SessionKey
     public let agent: String
-    /// The name the session's agent cursor wears ("Claude Code 2").
+    /// The name the session's agent cursor wears ("Claude 2").
     public let nameTag: String
     public let app: App
     public let window: Window

@@ -193,17 +193,13 @@ public actor Sessions {
         note(.cutOff, app: app, record: record, session)
     }
 
-    /// The agent's own name for its cursor, made unique among live sessions: two Claude Code
-    /// conversations wear "Claude Code" and "Claude Code 2".
+    /// The cursor and live tile share one numbered name for the lifetime of the session.
     private func nameTag(for agent: Agent) -> String {
+        let name = agent.name == "Claude Code" ? "Claude" : agent.name
         let taken = Set(records.values.compactMap(\.state.nameTag))
-        var tag = agent.name
-        var number = 2
-        while taken.contains(tag) {
-            tag = "\(agent.name) \(number)"
-            number += 1
-        }
-        return tag
+        var number = 1
+        while taken.contains("\(name) \(number)") { number += 1 }
+        return "\(name) \(number)"
     }
 
     /// `computer end`: releases the apps the calling process used, unless another process of the

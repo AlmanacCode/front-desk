@@ -32,7 +32,7 @@ struct WorkingWindowTests {
             events[1]
                 == .workingIn(
                     WorkingWindow(
-                        session: thread, agent: "Claude Code", nameTag: "Claude Code", app: mail, window: window)
+                        session: thread, agent: "Claude Code", nameTag: "Claude 1", app: mail, window: window)
                 ))
         #expect(events[2] == .working([]))
     }
