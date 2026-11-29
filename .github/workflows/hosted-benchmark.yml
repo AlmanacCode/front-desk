@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MIT
+name: Hosted background benchmark
+
+on:
+  push:
+    branches: [codex/hosted-background-benchmark]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  benchmark:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Assemble the pinned build on the hosted Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/fetch-engine
+          scripts/build-app --adhoc --install
+      - name: Check the hosted desktop and run fixture clicks
+        run: |
+          open -g -b com.usealmanac.computeruse.dev
+          bin="/Applications/Front Desk Dev.app/Contents/Helpers/computer"
+          "$bin" doctor | tee "$RUNNER_TEMP/report"
+          grep -Fq '(macOS Accessibility): on' "$RUNNER_TEMP/report"
+          grep -Fq '(macOS Screen Recording): on' "$RUNNER_TEMP/report"
+          for rows in 0 1400 9999; do
+            scripts/bench/click-latency --rows "$rows" --live "$bin"
+          done
