@@ -30,8 +30,13 @@ jobs:
         run: |
           open -g -b com.usealmanac.computeruse.dev
           bin="/Applications/Front Desk Dev.app/Contents/Helpers/computer"
-          "$bin" doctor | tee "$RUNNER_TEMP/doctor"
+          status=0
+          "$bin" doctor > "$RUNNER_TEMP/doctor" || status=$?
+          cat "$RUNNER_TEMP/doctor"
+          grep -Fq '(macOS Accessibility):' "$RUNNER_TEMP/doctor" || exit 1
+          grep -Fq '(macOS Screen Recording):' "$RUNNER_TEMP/doctor" || exit 1
           if grep -Fq '(macOS Accessibility): on' "$RUNNER_TEMP/doctor" && grep -Fq '(macOS Screen Recording): on' "$RUNNER_TEMP/doctor"; then
+            test "$status" -eq 0
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           else
             echo 'Live fixture skipped. Required desktop permissions are off on this runner.' | tee -a "$GITHUB_STEP_SUMMARY"
