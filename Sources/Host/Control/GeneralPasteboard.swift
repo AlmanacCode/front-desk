@@ -3,12 +3,22 @@
 
 import AppKit
 import Core
+import UniformTypeIdentifiers
 
 /// The person's clipboard: the general pasteboard every app copies to and pastes from.
 enum GeneralPasteboard {
     static let clipboard = Clipboard(
-        count: { NSPasteboard.general.changeCount }, keep: keep, restore: restore,
-        text: { NSPasteboard.general.string(forType: .string) })
+        count: { NSPasteboard.general.changeCount }, keep: keep, restore: restore, text: text)
+
+    /// A copied file or picture also offers its name as text; that is not a text copy.
+    private static func text() -> String? {
+        let board = NSPasteboard.general
+        let things: Set<NSPasteboard.PasteboardType> = [.fileURL, .png, .tiff, .pdf]
+        let holdsThings = (board.pasteboardItems ?? []).contains { item in
+            item.types.contains { things.contains($0) || UTType($0.rawValue)?.conforms(to: .image) == true }
+        }
+        return holdsThings ? nil : board.string(forType: .string)
+    }
 
     /// Every item's data by type. Reading a type an app only promised asks that app for it, which is
     /// why this runs only around an input that copies, never on every input.

@@ -14,7 +14,8 @@ public struct Clipboard: Sendable {
     public var keep: @Sendable () -> ClipboardContents?
     /// Puts kept contents back, and says whether that worked.
     public var restore: @Sendable (ClipboardContents) -> Bool
-    /// The plain text on the clipboard now, if any.
+    /// The plain text on the clipboard now; nil when it holds no text, or holds a file or a picture
+    /// (whose text is only a name).
     public var text: @Sendable () -> String?
 
     public init(
@@ -43,14 +44,13 @@ public struct ClipboardContents: Sendable, Equatable {
 
 /// Text an app copied for an agent, kept apart from the person's clipboard.
 public struct AgentCopy: Sendable, Equatable {
-    /// Nil when the app copied something other than text.
-    public let text: String?
+    public let text: String
     /// The clipboard's count once the person's was put back: the copy stands in for the clipboard
     /// only until the clipboard changes again (the person copies something new, and an agent asked
     /// to paste it must paste theirs).
     public let clipboardCount: Int
 
-    public init(text: String?, clipboardCount: Int) {
+    public init(text: String, clipboardCount: Int) {
         self.text = text
         self.clipboardCount = clipboardCount
     }

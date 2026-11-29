@@ -48,7 +48,16 @@ extension Call {
         // The person copied something themselves meanwhile: theirs stays.
         if let last = mac.lastUserInputAnywhere(), last.at >= before.at { return true }
         if before.copies, let kept = before.kept {
-            let copied = mac.clipboard.text()
+            // A file or a picture can only be pasted from the clipboard itself, so a copy of one stays
+            // there for the agent's paste, and the person is told.
+            guard let copied = mac.clipboard.text() else {
+                run.state.copied = nil
+                run.notes.append(
+                    "The app copied something that is not text (a file or a picture), which replaced the "
+                        + "person's clipboard. Paste it where it goes, then tell the person their clipboard changed.")
+                await sessions.note(.clipboardChanged, app: focus.app.name, session: session)
+                return true
+            }
             if mac.clipboard.restore(kept) {
                 run.state.copied = AgentCopy(text: copied, clipboardCount: mac.clipboard.count())
                 run.notes.append(Self.copiedNote(copied))
@@ -82,13 +91,9 @@ extension Call {
         return copied.text
     }
 
-    static func copiedNote(_ copied: String?) -> String {
-        guard let copied else {
-            return "The app copied something that is not text. Front Desk put the person's clipboard back, "
-                + "so a paste puts in theirs; copy text instead, or ask the person."
-        }
-        return "The app copied \(copied.count) characters. Front Desk put the person's clipboard back and keeps "
-            + "the copy for you: key cmd+v or menu Edit > Paste puts it in."
+    static func copiedNote(_ copied: String) -> String {
+        "The app copied \(copied.count) characters. Front Desk put the person's clipboard back and keeps the copy "
+            + "for you: key cmd+v or menu Edit > Paste puts it in."
     }
 
     /// Whether the input asks the app to copy or cut: ⌘C or ⌘X, a menu path ending in Copy or Cut,

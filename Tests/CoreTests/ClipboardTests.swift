@@ -141,6 +141,27 @@ final class FakeClipboard: Sendable {
         #expect(await engine.inputs.last == .key(Self.paste))
     }
 
+    /// A file or a picture is pasted only from the clipboard itself: its copy stays there for the
+    /// agent's paste, and both the agent and Recently say the person's clipboard changed.
+    @Test func aCopyOfAFileStaysOnTheClipboardAndIsTold() async {
+        let clipboard = FakeClipboard(text: "mine")
+        let (engine, sessions, mac) = await setUp(clipboard)
+        var withFiles = mac
+        withFiles.clipboard.text = { nil }
+        await engine.during { clipboard.write("Report.pdf") }
+        let reply = await call(
+            [line("key cmd+c", .key(chords: [Self.copy]))], engine: engine, sessions: sessions, mac: withFiles
+        ).run()
+        #expect(reply.problem == nil)
+        #expect(clipboard.restores == 0)
+        #expect(reply.output.contains("not text"))
+        let pasted = await call(
+            [line("key cmd+v", .key(chords: [Self.paste]))], engine: engine, sessions: sessions, mac: withFiles
+        ).run()
+        #expect(pasted.problem == nil)
+        #expect(await engine.inputs.last == .key(Self.paste))
+    }
+
     /// Edit > Copy is a copy too.
     @Test func aMenuCopyIsKeptApart() async {
         let clipboard = FakeClipboard(text: "mine")
