@@ -78,6 +78,8 @@ public actor Sessions {
         if let holder = holders[app.pid], holder != session, let record = records[holder] {
             throw .appInUse(app: app.name, holder: record.agent.name)
         }
+        // A command can still name an app that quit; it hears `app_quit`, and nothing is held.
+        guard running(app.pid) else { return }
         records[session]?.users[app.pid, default: []].insert(agent.process)
         guard holders[app.pid] != session else { return }
         holders[app.pid] = session

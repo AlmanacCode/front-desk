@@ -94,5 +94,8 @@ struct AppQuitTests {
         running.withLock { $0 = false }
         await sessions.sweep(at: clock.now + .seconds(2))
         #expect(await sessions.working.first?.apps == ["Mail"])
+        // A later command that still names it does not take it again.
+        try await sessions.acquire(notes, for: session, agent: agent, at: clock.now + .seconds(3))
+        #expect(await sessions.working.first?.apps == ["Mail"])
     }
 }
