@@ -9,7 +9,8 @@ snapshot Alpha
 x=$((w * 35 / 100))
 y=$((h * 84 / 100))
 # The reply cannot confirm delivery. The canvas below witnesses the actual click.
-refusal outcome_unknown click "$x,$y"
+# A delivered point with no visible effect is not an error: exit 0 and a note.
+fd click "$x,$y"
 within is_value "$target/Alpha.clicks" 1
 fd drag "$x,$y" "$((w * 66 / 100)),$y"
 within is_value "$target/Alpha.drags" 1

@@ -7,7 +7,8 @@ stimulus "$target" save
 fd state --full
 contains "fixture-result"
 # The test never sends Return or clicks Save in a remote panel. End exercises window priming.
-fd key End
+# A key into a panel another process draws needs the app in front: the person is asked.
+refusal waiting_for_person key End
 keyboard_is_mine
 clipboard_unchanged
 equals "$target/Alpha.sheet" ""
