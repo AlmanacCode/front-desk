@@ -1,0 +1,75 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for file in Fakes FakeKeyboard; do
+  sed 's/@testable import Core/import Core/' "Tests/CoreTests/$file.swift" > "$work/$file.swift"
+done
+python3 - "$work/Fakes.swift" <<'PYTHON'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text().replace('    var value = "Milk"', r'''    let rows: [Element]
+    init(count: Int) {
+        rows = (0..<count).map { index in
+            let key = "row-\(index)"
+            return Element(role: "AXButton", identity: ElementIdentity(key), locator: ElementLocator(key),
+                roleDescription: "button", title: "Record item \(index)", actions: ["AXPress"])
+        }
+    }
+    var value = "Milk"''')
+p.write_text(s.replace('children: [body, done, label] +', 'children: [body, done, label] + rows +'))
+PYTHON
+cat > "$work/Main.swift" <<'SWIFT'
+import Core
+import Foundation
+import Wire
+
+@main struct Bench {
+    static func main() async throws {
+        let fixture = ScriptedEngine(count: Int(CommandLine.arguments[1])!)
+        await fixture.clearTextFocus()
+        await fixture.advertisePress()
+        let session = SessionKey("debug:bench")
+        let agent = Agent(name: "Bench", process: ProcessIdentity(pid: 100, startMicroseconds: 1))
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func run(_ cmd: Command) async -> RunReply {
+            let request = RunRequest(session: session, shell: .codex, deadline: Deadline(fromNow: .seconds(180)),
+                                     lines: [BatchLine(text: cmd.line, command: cmd)])
+            return await Call(session: session, agent: agent, request: request, engine: fixture, sessions: sessions,
+                              mac: .calm(), instructions: AppInstructions(texts: [:]), files: SessionFiles(folder: dir)).run()
+        }
+        let open = await run(.app(name: "Notes"))
+        precondition(open.problem == nil && open.output.contains("button Done"))
+        for count in 1...Int(CommandLine.arguments[2])! {
+            let start = DispatchTime.now().uptimeNanoseconds
+            let reply = await run(.click(target: .element(id: ElementID(2)), options: Click()))
+            let end = DispatchTime.now().uptimeNanoseconds
+            let sent = await fixture.inputs
+            precondition(reply.problem == nil && sent.count == count && sent.last == .clickElement(ElementLocator("done"), Click()))
+            print(Double(end-start)/1e6)
+        }
+    }
+}
+SWIFT
+swift build -c release --target Core
+products=$(swift build -c release --show-bin-path)
+if test -f "$products/Core.o"; then
+  swiftc -O -swift-version 6 -I "$products" "$work"/*.swift "$products/Core.o" "$products/Wire.o" -o "$work/click"
+else
+  swiftc -O -swift-version 6 -I "$products/Modules" "$work"/*.swift "$products"/Core.build/*.o "$products"/Wire.build/*.o -o "$work/click"
+fi
+for rows in 10 1396 2996; do
+  "$work/click" "$rows" 35 > "$work/samples"
+  python3 - "$work/samples" "$rows" <<'REPORT'
+from pathlib import Path
+from statistics import median, quantiles
+import sys
+values = [float(line) for line in Path(sys.argv[1]).read_text().splitlines()][5:]
+assert len(values) == 30
+print(f"{int(sys.argv[2])+4} elements, 30 measured clicks, median {median(values):.3f} ms, p95 {quantiles(values,n=100,method='inclusive')[94]:.3f} ms")
+REPORT
+done
