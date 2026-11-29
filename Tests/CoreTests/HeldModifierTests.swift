@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Foundation
+import Testing
+import Wire
+import os
+
+@testable import Core
+
+/// An app reads the person's held modifiers while it handles the agent's input, so the input waits
+/// for them to let go.
+struct HeldModifierTests {
+    private let agent = Agent(name: "Claude Code", process: ProcessIdentity(pid: 100, startMicroseconds: 1))
+    private let session = SessionKey("claude:held")
+
+    private func call(_ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions, mac: MacAccess) -> Call {
+        Call(
+            session: session, agent: agent,
+            request: RunRequest(
+                session: session, shell: .claudeCode, deadline: Deadline(fromNow: .seconds(30)), lines: lines),
+            engine: engine, sessions: sessions, mac: mac, instructions: AppInstructions(texts: [:]),
+            files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")))
+    }
+
+    private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
+
+    private func setUp(held: OSAllocatedUnfairLock<Bool>) async -> (ScriptedEngine, Sessions, MacAccess) {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = MacAccess.calm()
+        mac.macState = { MacState(screen: .unlocked, secureInput: .off, modifiersHeld: held.withLock { $0 }) }
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions, mac: mac).run()
+        return (engine, sessions, mac)
+    }
+
+    @Test func anInputWaitsForThePersonToLetGo() async {
+        let held = OSAllocatedUnfairLock(initialState: true)
+        let (engine, sessions, mac) = await setUp(held: held)
+        let release = Task {
+            try await Task.sleep(for: .milliseconds(300))
+            held.withLock { $0 = false }
+        }
+        let started = ContinuousClock.now
+        let reply = await call(
+            [line("key Return", .key(chords: [KeyChord(key: .named(.return))]))], engine: engine,
+            sessions: sessions, mac: mac
+        ).run()
+        _ = try? await release.value
+        #expect(reply.problem == nil)
+        #expect(ContinuousClock.now - started >= .milliseconds(250))
+        #expect(await engine.inputs.last == .key(KeyChord(key: .named(.return))))
+    }
+
+    @Test func aModifierHeldThroughTheWaitSendsNothing() async {
+        let held = OSAllocatedUnfairLock(initialState: true)
+        let (engine, sessions, mac) = await setUp(held: held)
+        let before = await engine.inputs.count
+        let reply = await call(
+            [line("click 1", .click(target: .element(id: ElementID(1)), options: Click()))], engine: engine,
+            sessions: sessions, mac: mac
+        ).run()
+        #expect(reply.problem?.type == .userActing)
+        #expect(await engine.inputs.count == before)
+    }
+}

@@ -34,7 +34,19 @@ extension Call {
             try await deliver(.setValue(try locator(node, id), text), focus, &run, settable: id)
             return .set(label: Self.label(node.element), value: text)
         case .type(let text):
-            try mac.macState().checkTyping(line: line)
+            let state = mac.macState()
+            try state.checkTyping(line: line)
+            if let method = state.inputMethod {
+                // The input method would compose the agent's keys (romaji into kana, half-typed text
+                // left unconfirmed): the text goes in exactly, by Accessibility, or not at all.
+                guard keyboardTarget == nil else { throw InputError.inputMethod(name: method, line: line) }
+                do {
+                    try await deliver(.insert(text), try await current(&run), &run)
+                } catch EngineError.refused(.needsForeground) {
+                    throw InputError.inputMethod(name: method, line: line)
+                }
+                return .typed(text)
+            }
             if let id = keyboardTarget {
                 let (focus, _) = try await target(id, line: line, &run, for: .element(id, writes: true))
                 try await observing(
@@ -454,6 +466,7 @@ extension Call {
         let macState = mac.macState()
         try macState.checkScreen()
         if input.writesTextOrKeys { try macState.checkTyping() }
+        try await waitWhileModifiersHeld(focus)
         try checkForNewUserInput(focus, run)
         do {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
@@ -483,6 +496,7 @@ extension Call {
         guard !text.unicodeScalars.contains(where: { "\n\r\t".unicodeScalars.contains($0) }) else {
             throw EngineError.refused(.needsForeground)
         }
+        if let method = mac.macState().inputMethod { throw InputError.inputMethod(name: method, line: nil) }
         try await observing(focus, &run, effect: .text(text)) { _ in .type(text) }
     }
 

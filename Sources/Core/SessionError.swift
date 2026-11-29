@@ -117,9 +117,19 @@ public enum InputError: Error, Sendable, Equatable {
     /// Secure keyboard entry is on. macOS hides the user's key events. Front Desk leaves
     /// text entry to the user, including writes through Accessibility.
     case blocked(holder: String?, line: Int?)
+    /// The person types through an input method, which would turn the agent's keys into its own
+    /// text, and the field takes no exact insert.
+    case inputMethod(name: String, line: Int?)
 
     public var problem: Problem {
         switch self {
+        case .inputMethod(let name, let line):
+            let command = line.map { "Line \($0)" } ?? "Your command"
+            return Problem(
+                .inputBlocked,
+                detail: "The Mac types through \(name), which turns key presses into its own text, and this field "
+                    + "takes no exact insert, so \(command.lowercased()) typed nothing. Write the field with set, or "
+                    + "ask the user to type it.")
         case .blocked(let holder, let line):
             let owner = holder.map { " (macOS reports \($0))" } ?? String()
             let command = line.map { "Line \($0)" } ?? "Your command"

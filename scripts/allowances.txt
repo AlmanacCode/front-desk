@@ -41,6 +41,8 @@ Sources/Host/Control/KeyboardKeeper.swift | OSAllocatedUnfairLock | 1 | the acti
 Sources/Host/Control/KeyboardKeeper.swift | Task { | 3 | work started from the keeper's queue, which is synchronous: giving the keyboard back after a key press into a taken app, after Stop, and after Stop for one agent
 Sources/Host/Control/KeyboardKeeper.swift | Task.sleep | 1 | the short wait between asking for the keyboard back and reading where it went (`Timing.keyboardSettle`)
 Sources/Host/App/HostApp.swift | assumeIsolated | 2 | the menu shortcut and Accessibility switch notifications are delivered on the main queue
+Sources/Host/Activity/InputMethod.swift | assumeIsolated | 1 | the input-source change notification is delivered on the main queue, where macOS requires input-source reads
+Sources/Host/Activity/InputMethod.swift | OSAllocatedUnfairLock | 1 | the input method is written on the main thread and read by calls on any thread
 Sources/Host/Setup/MenuBarPointer.swift | Task { | 1 | the ring around the menu bar item fades after a few seconds
 Sources/Host/Setup/MenuBarPointer.swift | Task.sleep | 1 | how long the ring stays around the menu bar item
 Sources/Host/Setup/MenuBarPointer.swift | assumeIsolated | 2 | NSAnimationContext completion handlers run on the main thread but are not marked so: the tag's landing and its fade

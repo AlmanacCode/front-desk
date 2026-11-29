@@ -14,7 +14,19 @@ import Wire
 enum MacStatus {
     static func current() -> MacState {
         let session = CGSessionCopyCurrentDictionary() as NSDictionary?
-        return MacState(screen: screen(session), secureInput: secureInput(session))
+        return MacState(
+            screen: screen(session), secureInput: secureInput(session), inputMethod: InputMethod.active,
+            modifiersHeld: modifiersHeld())
+    }
+
+    /// A modifier counts as held when the keyboard's state says so and one of its keys is down: a
+    /// flag left in the state by a key that is up (a function key's Fn) is no key of the person's.
+    private static func modifiersHeld() -> Bool {
+        let flags: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn]
+        guard !CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: flags) else { return false }
+        // Left and right Shift, Control, Option and Command, and Fn.
+        let keys: [CGKeyCode] = [56, 60, 59, 62, 58, 61, 55, 54, 63]
+        return keys.contains { CGEventSource.keyState(.combinedSessionState, key: $0) }
     }
 
     /// The keys are the ones macOS publishes in the session dictionary. `kCGSSessionOnConsoleKey`

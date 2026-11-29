@@ -115,6 +115,11 @@ public enum Timing {
     /// today, kept short so it never becomes a history of their work.
     public static let recentlyKept: Duration = .seconds(86_400)
 
+    /// 2 s: how long an input waits for the person to let go of a held Shift, Control, Option,
+    /// Command or Fn. A shortcut or a Shift-click takes well under a second; holding longer is
+    /// someone at work, and the agent is told to run its command again.
+    public static let heldModifierWait: Duration = .seconds(2)
+
     /// 1 s: after an input that copies, how long the app is given to write the clipboard before the
     /// person's is put back. Apps write it while handling the event, within milliseconds.
     public static let copyLands: Duration = .seconds(1)

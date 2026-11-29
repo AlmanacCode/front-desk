@@ -8,10 +8,21 @@ public import Wire
 public struct MacState: Sendable, Equatable {
     public let screen: ScreenState
     public let secureInput: SecureInput
+    /// The input method the person types through (Japanese, Chinese, Korean…), or nil for a keyboard
+    /// layout. It turns key presses into its own text in an app behind too, so text goes in by an
+    /// exact insert instead of keys.
+    public let inputMethod: String?
+    /// Whether the person is holding Shift, Control, Option, Command or Fn: every app sees those as
+    /// held while it handles an input, the agent's too.
+    public let modifiersHeld: Bool
 
-    public init(screen: ScreenState, secureInput: SecureInput) {
+    public init(
+        screen: ScreenState, secureInput: SecureInput, inputMethod: String? = nil, modifiersHeld: Bool = false
+    ) {
         self.screen = screen
         self.secureInput = secureInput
+        self.inputMethod = inputMethod
+        self.modifiersHeld = modifiersHeld
     }
 
     public enum SecureInput: Sendable, Equatable {
