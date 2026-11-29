@@ -68,7 +68,13 @@ extension Call {
                     if let copy = pastesCopy(chord, run) {
                         try await paste(copy, focus, &run)
                     } else {
-                        try await deliver(.key(chord), focus, &run)
+                        do {
+                            try await deliver(.key(chord), focus, &run)
+                        } catch EngineError.refused(.needsForeground) where focus.window == nil {
+                            // An app with no window takes only its menu bar in the background; its
+                            // menu item does what the shortcut would. Never a question for the person.
+                            throw CallError.inputNeedsWindow(app: focus.app.name)
+                        }
                     }
                 }
             }

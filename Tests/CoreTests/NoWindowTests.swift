@@ -168,10 +168,12 @@ struct NoWindowTests {
         let user = FakeUser(clock: clock)
         await engine.closingMain()
         _ = await run("app Notes", .app(name: "Notes"), engine, sessions, user)
-        await engine.refusingBackground(.windowRequired)
-        let reply = await run("key super+n", .key(chords: [newNote]), engine, sessions, user)
-        #expect(reply.problem?.type == .windowNotOpen)
-        #expect(reply.problem?.detail.contains("computer menu File > New") == true)
-        #expect(reply.problem?.detail.contains("super+n") == false)
+        for refusal in [EngineError.Refusal.windowRequired, .needsForeground] {
+            await engine.refusingBackground(refusal)
+            let reply = await run("key super+n", .key(chords: [newNote]), engine, sessions, user)
+            #expect(reply.problem?.type == .windowNotOpen, "never an ask for the person: \(refusal)")
+            #expect(reply.problem?.detail.contains("computer menu File > New") == true)
+            #expect(reply.problem?.detail.contains("super+n") == false)
+        }
     }
 }
