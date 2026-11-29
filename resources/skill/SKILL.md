@@ -18,8 +18,9 @@ If the `computer` command is not found, tell the user that Front Desk is not ins
    separate `state` after it. Some results never show in the tree (a download, an image, a
    canvas); check those with `computer screenshot`.
 3. Before you finish, check that the output shows the result the user asked for. An attempted
-   action is not a finished one. Then run `computer end`, so your cursor and tile leave the
-   person's screen at once (their windows stay as they are), and answer.
+   action is not a finished one.
+4. Your last command is always `computer end`: it takes your cursor and tile off the person's
+   screen at once (their windows stay as they are). Then answer.
 
 ## Batch what you already know
 
