@@ -117,6 +117,8 @@ mkdir -p "$contents/Frameworks"
 ditto ".build/${arches[0]}-apple-macosx/release/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
 rm -rf "$contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$contents/Frameworks/Sparkle.framework/XPCServices"
 # Per-app instructions for agents, one Markdown file per bundle ID.
+mkdir -p "$contents/Resources/cursors"
+cp resources/cursors/frontdesk.pointer.cua-theme "$contents/Resources/cursors/"
 cp -R resources/instructions "$contents/Resources/instructions"
 # Brand marks (Simple Icons, CC0) for agents whose app is not installed; see THIRD_PARTY_NOTICES.
 cp -R resources/agent-marks "$contents/Resources/agent-marks"
