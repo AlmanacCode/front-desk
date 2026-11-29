@@ -118,3 +118,26 @@ closed-last-window` on the acceptance account. This remains open alongside
 the windowless reporting work in PR #24.
 
 [Combined macOS build](https://github.com/AlmanacCode/front-desk/actions/runs/46274991393)
+
+## Sheets that open during a click
+
+A background AppKit fixture appended a sheet while Front Desk read the last
+role in a 3,300-control window. On build `aa38bce`, opening the sheet during
+the final scan delivered the press to the covered button. The fixture recorded
+that its sheet was attached inside the button's own action handler. Earlier
+attachment points already refused the press.
+
+On `bc911ee`, the window's changing child list is read again. Across two runs
+at each of three attachment points, all six clicks returned `element_covered`
+and the underlying button received zero presses. Both no-sheet controls
+passed in each run. The fixture and its sibling stayed in the background.
+
+Reusing the click rectangle for the cursor center reduced frame getter calls
+from 20 to 14 per element click. On six clicks with a 15 ms fixture delay per
+getter, median reply time went from 881 to 802 ms. The ordinary fixture went
+from 478 to 475 ms.
+
+The 9,999-control element-click median varied from 1.90 to 3.06 seconds on
+the revised build. This run does not establish a large-window speedup.
+
+[macOS build and tests](https://github.com/AlmanacCode/front-desk/actions/runs/46277101981)
