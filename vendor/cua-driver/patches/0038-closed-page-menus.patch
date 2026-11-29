@@ -4,9 +4,9 @@ Date: Sun, 29 Nov 2026 01:40:02 -0800
 Subject: [PATCH] Recognize closed Chromium page menus before clicking
 
 ---
- .../crates/platform-macos/src/ax/bindings.rs  |  39 +++++
- .../crates/platform-macos/src/tools/click.rs  | 147 +++++++++++++-----
- 2 files changed, 143 insertions(+), 43 deletions(-)
+ .../crates/platform-macos/src/ax/bindings.rs  |  39 ++++
+ .../crates/platform-macos/src/tools/click.rs  | 177 +++++++++++++-----
+ 2 files changed, 169 insertions(+), 47 deletions(-)
 
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
 index e5baa62..b9a141b 100644
@@ -66,37 +66,45 @@ index e5baa62..b9a141b 100644
  /// read from the application.
  ///
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
-index 94be1f5..d991d1e 100644
+index 94be1f5..1a39fd2 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
-@@ -907,7 +907,7 @@ impl ClickTool {
+@@ -907,23 +907,29 @@ impl ClickTool {
              }
  
              let right_button = button_str == "right";
 -            let web_pointer = if !delivery_mode.is_foreground()
-+            let web_route = if !delivery_mode.is_foreground()
++            let (web_route, chrome_menu_press) = if !delivery_mode.is_foreground()
                  && matches!(button_str.as_str(), "left" | "right")
                  && count == 1
                  && action == "press"
-@@ -917,13 +917,14 @@ impl ClickTool {
+                 && modifiers.is_empty()
+                 && super::type_text::is_chromium_embedder(pid)
+             {
++                let chrome_menu_press = !right_button && matches!(
++                    apps::bundle_id_for_pid(pid).as_deref(),
++                    Some("com.google.Chrome" | "com.google.chrome.for.testing")
++                );
                  let guard = element_guard.clone();
-                 tokio::task::spawn_blocking(move || unsafe {
+-                tokio::task::spawn_blocking(move || unsafe {
++                let route = tokio::task::spawn_blocking(move || unsafe {
                      let element = guard.as_ptr() as AXUIElementRef;
 -                    web_element_needs_pointer(element, right_button)
-+                    web_click_route(element, right_button)
++                    web_click_route(element, right_button, chrome_menu_press)
                  })
                  .await
 -                .unwrap_or(false)
-+                .unwrap_or(WebClickRoute::Default)
++                .unwrap_or(WebClickRoute::Default);
++                (route, chrome_menu_press)
              } else {
 -                false
-+                WebClickRoute::Default
++                (WebClickRoute::Default, false)
              };
 +            let web_pointer = web_route == WebClickRoute::WindowPointer;
              if args.bool_or("require_web_pointer", false) && !web_pointer {
                  return ToolResult::error("The element no longer identifies a page menu.")
                      .with_structured(serde_json::json!({ "code": "element_unavailable" }));
-@@ -1001,7 +1002,7 @@ impl ClickTool {
+@@ -1001,7 +1007,7 @@ impl ClickTool {
              // open its menu and raise the browser window (CUA-1795): steer to
              // set_value before anything is sent.
              if !delivery_mode.is_foreground()
@@ -105,21 +113,31 @@ index 94be1f5..d991d1e 100644
                  && matches!(effective_action.as_str(), "press" | "show_menu")
              {
                  let select_guard = element_guard.clone();
-@@ -1376,6 +1377,13 @@ impl ClickTool {
+@@ -1346,7 +1352,8 @@ impl ClickTool {
+                                 anyhow::ensure!(
+                                     center == Some((point.screen_x, point.screen_y))
+                                         && unsafe {
+-                                            web_element_needs_pointer(element_ptr as AXUIElementRef, right_button)
++                                            web_click_route(element_ptr as AXUIElementRef, right_button, chrome_menu_press)
++                                                == WebClickRoute::WindowPointer
+                                         }
+                                         && crate::windows::same_app_surface_over(
+                                             pid, wid, point.screen_x, point.screen_y,
+@@ -1376,6 +1383,13 @@ impl ClickTool {
                          } else {
                              ensure_sheet_target(&element_guard)?;
                              ensure_observed_identity(&element_guard)?;
-+                            if web_route == WebClickRoute::PopupPress {
++                            if web_route == WebClickRoute::PageMenuPress {
 +                                anyhow::ensure!(
-+                                    unsafe { web_click_route(element_ptr as AXUIElementRef, false) }
-+                                        == WebClickRoute::PopupPress,
-+                                    "The element no longer identifies a page menu button"
++                                    unsafe { web_click_route(element_ptr as AXUIElementRef, false, chrome_menu_press) }
++                                        == WebClickRoute::PageMenuPress,
++                                    "The element no longer identifies the page menu control"
 +                                );
 +                            }
                              perform_ax_click(
                                  (element_ptr, idx),
                                  (pid, wid),
-@@ -2329,44 +2337,66 @@ unsafe fn ancestor_roles(element: AXUIElementRef) -> Vec<String> {
+@@ -2329,44 +2343,79 @@ unsafe fn ancestor_roles(element: AXUIElementRef) -> Vec<String> {
      roles
  }
  
@@ -129,14 +147,18 @@ index 94be1f5..d991d1e 100644
 +enum WebClickRoute {
 +    Default,
 +    WindowPointer,
-+    PopupPress,
++    PageMenuPress,
 +}
 +
  pub(super) unsafe fn web_element_needs_pointer(element: AXUIElementRef, right: bool) -> bool {
-+    web_click_route(element, right) == WebClickRoute::WindowPointer
++    web_click_route(element, right, false) == WebClickRoute::WindowPointer
 +}
 +
-+unsafe fn web_click_route(element: AXUIElementRef, right: bool) -> WebClickRoute {
++unsafe fn web_click_route(
++    element: AXUIElementRef,
++    right: bool,
++    chrome_menu_press: bool,
++) -> WebClickRoute {
      let role = copy_string_attr(element, "AXRole").unwrap_or_default();
 -    web_pointer_route(
 -        &role, right, || ancestor_roles(element), || has_linked_page_menu(element),
@@ -146,6 +168,7 @@ index 94be1f5..d991d1e 100644
 +        || ancestor_roles(element),
 +        || has_linked_page_menu(element),
 +        || is_page_popup_button(element),
++        || chrome_menu_press && copy_action_names(element).iter().any(|action| action == "AXPress"),
      )
  }
  
@@ -157,8 +180,9 @@ index 94be1f5..d991d1e 100644
      has_linked_menu: impl FnOnce() -> bool,
 -) -> bool {
 +    is_page_button: impl FnOnce() -> bool,
++    prefer_menu_item_press: impl FnOnce() -> bool,
 +) -> WebClickRoute {
-+    use WebClickRoute::{Default, PopupPress, WindowPointer};
++    use WebClickRoute::{Default, PageMenuPress, WindowPointer};
 +
      if !right && !matches!(role, "AXRow" | "AXStaticText" | "AXMenuBarItem" | "AXMenuItem"
          | "AXMenuButton" | "AXPopUpButton" | "AXButton")
@@ -174,9 +198,7 @@ index 94be1f5..d991d1e 100644
 -    let inside_select = ancestors[..web].iter().any(|role| role == "AXPopUpButton");
 -    if inside_select {
 -        return false;
-+    if ancestors[..web].iter().any(|role| role == "AXPopUpButton") {
-+        return Default;
-     }
+-    }
 -    if right {
 -        return !matches!(role, "AXPopUpButton" | "AXMenuButton") && has_linked_menu();
 -    }
@@ -186,10 +208,20 @@ index 94be1f5..d991d1e 100644
 -            matches!(role.as_str(), "AXRow" | "AXMenuBarItem" | "AXMenuItem")
 -        }),
 -        _ => has_linked_menu(),
++    if ancestors[..web].iter().any(|role| role == "AXPopUpButton") {
++        return Default;
++    }
 +    if !right && role == "AXPopUpButton" {
 +        // A web page button has a semantic press. Pointer preparation can
 +        // raise Chrome's window briefly even if the app stays inactive.
-+        return if has_linked_menu() && is_page_button() { PopupPress } else { Default };
++        return if has_linked_menu() && is_page_button() { PageMenuPress } else { Default };
++    }
++    if !right
++        && matches!(role, "AXMenuItem" | "AXMenuBarItem")
++        && ancestors[..web].iter().any(|role| matches!(role.as_str(), "AXMenu" | "AXMenuBar"))
++        && prefer_menu_item_press()
++    {
++        return PageMenuPress;
      }
 +    let needs_pointer = if right {
 +        !matches!(role, "AXPopUpButton" | "AXMenuButton") && has_linked_menu()
@@ -206,7 +238,7 @@ index 94be1f5..d991d1e 100644
  }
  
  /// Chromium exposes aria-controls through AXLinkedUIElements. AXPopUpButton
-@@ -2382,38 +2412,69 @@ unsafe fn has_linked_page_menu(element: AXUIElementRef) -> bool {
+@@ -2382,38 +2431,72 @@ unsafe fn has_linked_page_menu(element: AXUIElementRef) -> bool {
      let mut has_menu = false;
      for link in links {
          if !has_menu {
@@ -253,7 +285,7 @@ index 94be1f5..d991d1e 100644
 +    use super::{route_web_click, WebClickRoute::*};
  
      #[test]
-     fn use_exact_window_events_for_web_rows_and_menus() {
+-    fn use_exact_window_events_for_web_rows_and_menus() {
 -        for (role, parents, right, linked, expected) in [
 -            ("AXRow", &["AXOutline", "AXWebArea"][..], false, false, true),
 -            ("AXRow", &["AXOutline", "AXWindow"][..], false, false, false),
@@ -269,28 +301,32 @@ index 94be1f5..d991d1e 100644
 -            ("AXButton", &["AXWindow"][..], false, true, false),
 -            ("AXTable", &["AXWebArea"][..], true, true, true),
 -            ("AXTable", &["AXWebArea"][..], true, false, false),
-+        for (role, parents, right, linked, button, expected) in [
-+            ("AXRow", &["AXOutline", "AXWebArea"][..], false, false, false, WindowPointer),
-+            ("AXRow", &["AXOutline", "AXWindow"][..], false, false, false, Default),
-+            ("AXLink", &["AXRow", "AXWebArea"][..], false, false, false, Default),
-+            ("AXStaticText", &["AXGroup", "AXRow", "AXWebArea"][..], false, false, false, WindowPointer),
-+            ("AXStaticText", &["AXWebArea", "AXRow"][..], false, false, false, Default),
-+            ("AXMenuItem", &["AXMenuBar", "AXWebArea"][..], false, false, false, WindowPointer),
-+            ("AXMenuItem", &["AXMenu", "AXWebArea"][..], false, false, false, WindowPointer),
-+            ("AXMenuItem", &["AXMenu", "AXWindow"][..], false, false, false, Default),
-+            ("AXMenuItem", &["AXPopUpButton", "AXWebArea"][..], false, false, false, Default),
-+            ("AXPopUpButton", &["AXWebArea"][..], false, true, true, PopupPress),
-+            ("AXPopUpButton", &["AXWebArea"][..], false, false, false, Default),
-+            ("AXButton", &["AXWindow"][..], false, true, false, Default),
-+            ("AXTable", &["AXWebArea"][..], true, true, false, WindowPointer),
-+            ("AXTable", &["AXWebArea"][..], true, false, false, Default),
-+            ("AXPopUpButton", &["AXWebArea"][..], false, true, false, Default),
++    fn select_one_background_route_for_web_rows_and_menus() {
++        for (role, parents, right, linked, button, menu_press, expected) in [
++            ("AXRow", &["AXOutline", "AXWebArea"][..], false, false, false, false, WindowPointer),
++            ("AXRow", &["AXOutline", "AXWindow"][..], false, false, false, false, Default),
++            ("AXLink", &["AXRow", "AXWebArea"][..], false, false, false, false, Default),
++            ("AXStaticText", &["AXGroup", "AXRow", "AXWebArea"][..], false, false, false, false, WindowPointer),
++            ("AXStaticText", &["AXWebArea", "AXRow"][..], false, false, false, false, Default),
++            ("AXMenuItem", &["AXMenuBar", "AXWebArea"][..], false, false, false, false, WindowPointer),
++            ("AXMenuItem", &["AXMenu", "AXWebArea"][..], false, false, false, false, WindowPointer),
++            ("AXMenuItem", &["AXMenu", "AXWindow"][..], false, false, false, false, Default),
++            ("AXMenuItem", &["AXPopUpButton", "AXWebArea"][..], false, false, false, false, Default),
++            ("AXPopUpButton", &["AXWebArea"][..], false, true, true, false, PageMenuPress),
++            ("AXPopUpButton", &["AXWebArea"][..], false, false, false, false, Default),
++            ("AXButton", &["AXWindow"][..], false, true, false, false, Default),
++            ("AXTable", &["AXWebArea"][..], true, true, false, false, WindowPointer),
++            ("AXTable", &["AXWebArea"][..], true, false, false, false, Default),
++            ("AXPopUpButton", &["AXWebArea"][..], false, true, false, false, Default),
++            ("AXMenuItem", &["AXMenu", "AXWebArea"][..], false, false, false, true, PageMenuPress),
++            ("AXMenuItem", &["AXMenuBar", "AXWebArea"][..], false, false, false, true, PageMenuPress),
++            ("AXMenuItem", &["AXMenu", "AXWindow"][..], false, false, false, true, Default),
          ] {
              assert_eq!(
 -                web_pointer_route(
 +                route_web_click(
                      role, right, || parents.iter().map(|role| role.to_string()).collect(), || linked,
-+                    || button,
++                    || button, || menu_press,
                  ),
                  expected,
                  "{role} in {parents:?}"
