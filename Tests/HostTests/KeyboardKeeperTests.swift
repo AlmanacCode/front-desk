@@ -76,7 +76,7 @@ struct KeyboardKeeperTests {
         _ = await keeper.before([7])
         #expect(keeper.agentUsed(7))
         #expect(!keeper.agentUsed(8))
-        let last = try? #require(keeper.lastAgentInput())
+        let last = keeper.lastAgentInput()
         #expect(last.map { ContinuousClock.now - $0 < .seconds(1) } == true)
     }
 
