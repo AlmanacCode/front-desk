@@ -18,6 +18,13 @@ Every change a user or an agent can notice, newest first. The format is
   opening instead of suggesting File > New when none has appeared yet.
 - An element ID from before Front Desk restarted is refused with how to read the app again.
 - Supported Chrome toolbar dropdowns open on the first click in a background window.
+- A command no longer stops just because you or the app changed the window after the agent last
+  looked, or because the agent paused. It reads the window once and runs when the change is not
+  in its way. Its output first says what changed and whether you did it, so new messages or your
+  typing are not taken for the agent's work.
+- `app_changed` now means a real clash: you typed in the field the agent writes to (your text is
+  kept), changed the element it named, moved the keyboard focus, opened another page or document,
+  or the window changed under a point from its screenshot. The error says which.
 
 ## [0.1.1]
 

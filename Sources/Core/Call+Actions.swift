@@ -12,7 +12,7 @@ extension Call {
         try refusePasswordField(command, keyboardTarget: keyboardTarget, run)
         switch command {
         case .click(.element(let id), let click):
-            let (focus, node) = try await target(id, line: line, &run)
+            let (focus, node) = try await target(id, line: line, &run, for: .element(id, writes: false))
             if ["AXPopUpButton", "AXMenuButton"].contains(node.element.role), let window = focus.window,
                 await mac.keyboard.reachesRemotePanel(focus.app.pid, window.number)
             {
@@ -23,59 +23,61 @@ extension Call {
                 input: { .clickElement(try locator($0, id), click) })
             return .clicked(label: Self.label(node.element), button: click.button, count: click.count)
         case .click(.point(let point), let click):
-            try await observing(try await current(&run), &run, effect: .click) { _ in
+            try await observing(try await current(&run, for: .point), &run, effect: .click) { _ in
                 .clickPoint(point, click)
             }
             return .clicked(label: nil, button: click.button, count: click.count)
         case .set(let id, let text):
             try mac.macState().checkTyping(line: line)
-            let (focus, node) = try await target(id, line: line, &run)
+            let (focus, node) = try await target(id, line: line, &run, for: .element(id, writes: true))
             if node.element.settable == false { throw CallError.elementNotSettable(id: id, text: node.text) }
             try await deliver(.setValue(try locator(node, id), text), focus, &run, settable: id)
             return .set(label: Self.label(node.element), value: text)
         case .type(let text):
             try mac.macState().checkTyping(line: line)
             if let id = keyboardTarget {
-                let (focus, _) = try await target(id, line: line, &run)
+                let (focus, _) = try await target(id, line: line, &run, for: .element(id, writes: true))
                 try await observing(
                     focus, &run, target: (id, line), effect: .text(text),
                     input: { .typeAt(try locator($0, id), text) })
             } else {
-                try await observing(try await current(&run), &run, effect: .text(text)) { _ in .type(text) }
+                try await observing(try await current(&run, for: .keyboard), &run, effect: .text(text)) { _ in
+                    .type(text)
+                }
             }
             return .typed(text)
         case .paste(let text):
             try mac.macState().checkTyping(line: line)
-            try await paste(text, try await current(&run), &run)
+            try await paste(text, try await current(&run, for: .keyboard), &run)
             return .pasted(text)
         case .key(let chords):
             try mac.macState().checkTyping(line: line)
             if let id = keyboardTarget {
                 for chord in chords {
-                    let (focus, node) = try await target(id, line: line, &run)
+                    let (focus, node) = try await target(id, line: line, &run, for: .element(id, writes: true))
                     try await deliver(.keyAt(try locator(node, id), chord), focus, &run)
                 }
             } else {
-                let focus = try await current(&run)
+                let focus = try await current(&run, for: .keyboard)
                 for chord in chords {
                     try await deliver(.key(chord), focus, &run)
                 }
             }
             return .pressed(chords.map(\.description).joined(separator: " "))
         case .scroll(.element(let id), let direction, let pages):
-            let (focus, node) = try await target(id, line: line, &run)
+            let (focus, node) = try await target(id, line: line, &run, for: .element(id, writes: false))
             try await deliver(
                 .scroll(.element(try locator(node, id)), direction, pages: pages), focus, &run)
             return .scrolled(direction)
         case .scroll(.point(let point), let direction, let pages):
             try await deliver(
-                .scroll(.point(point), direction, pages: pages), try await current(&run), &run)
+                .scroll(.point(point), direction, pages: pages), try await current(&run, for: .point), &run)
             return .scrolled(direction)
         case .drag(let from, let to):
-            try await deliver(.drag(from: from, to: to), try await current(&run), &run)
+            try await deliver(.drag(from: from, to: to), try await current(&run, for: .point), &run)
             return .dragged
         case .select(let id, let text, let selection):
-            let (focus, node) = try await target(id, line: line, &run)
+            let (focus, node) = try await target(id, line: line, &run, for: .element(id, writes: false))
             do {
                 try await deliver(.select(try locator(node, id), text: text, selection), focus, &run)
             } catch EngineError.refused(.textNotFound) {
@@ -85,7 +87,7 @@ extension Call {
             }
             return .selected(text)
         case .action(let id, let name):
-            let (focus, node) = try await target(id, line: line, &run)
+            let (focus, node) = try await target(id, line: line, &run, for: .element(id, writes: false))
             guard let action = ElementText.action(named: name, on: node.element) else {
                 throw CallError.actionNotFound(
                     id: id, name: name, available: ElementText.secondaryActions(node.element))
@@ -93,7 +95,7 @@ extension Call {
             try await deliver(.press(try locator(node, id), action: action), focus, &run)
             return .chose(action: name, label: Self.label(node.element))
         case .menu(let path):
-            let focus = try await current(&run)
+            let focus = try await current(&run, for: .menu)
             do {
                 try await deliver(.menu(path), focus, &run)
             } catch EngineError.refused(.menuUnavailable) {
@@ -112,12 +114,13 @@ extension Call {
     }
 
     /// The element an ID names, in its window's newest revision. Using it makes its app the current
-    /// one, and takes the app for the session.
+    /// one, and takes the app for the session. When the app changed since the agent's last output,
+    /// the window is read again first and the element comes from that read.
     private func target(
-        _ id: ElementID, line: Int?, _ run: inout Progress
+        _ id: ElementID, line: Int?, _ run: inout Progress, for kind: InputKind
     ) async throws -> (SessionState.Focus, Revision.Rendered) {
         guard id.rawValue < run.state.ids.nextValue else { throw CallError.elementUnknown(id: id) }
-        guard let (window, node) = run.state.element(id) else {
+        guard let (window, _) = run.state.element(id) else {
             // IDs keep counting across restarts, so an earlier host's ID is below the next one
             // but was never issued in this record.
             guard let window = run.state.issuedIn[id] else { throw CallError.elementForgotten(id: id, line: line) }
@@ -130,7 +133,11 @@ extension Call {
         try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
         let focus = SessionState.Focus(app: app, window: window)
         run.state.current = focus
-        return (focus, node)
+        try await clearToAct(focus, &run, for: kind)
+        guard let (_, fresh) = run.state.element(id) else {
+            throw CallError.elementGone(id: id, app: app.name, line: line)
+        }
+        return (focus, fresh)
     }
 
     private func locator(_ node: Revision.Rendered?, _ id: ElementID) throws -> ElementLocator {
@@ -140,10 +147,11 @@ extension Call {
         return locator
     }
 
-    /// The app and window used last, held for the session.
-    private func current(_ run: inout Progress) async throws -> SessionState.Focus {
+    /// The app and window used last, held for the session, once the input may go there.
+    private func current(_ run: inout Progress, for kind: InputKind) async throws -> SessionState.Focus {
         let focus = try currentFocus(run)
         try await sessions.acquire(focus.app, for: session, agent: agent, at: clock.now())
+        try await clearToAct(focus, &run, for: kind)
         return focus
     }
 
@@ -165,8 +173,15 @@ extension Call {
         effect: ExpectedEffect, input: (Revision.Rendered?) throws -> EngineInput
     ) async throws {
         let window = try focus.openWindow()
-        try await yieldToUser(focus, &run)
-        let before = try await read(window, app: focus.app, &run)
+        try await clearToAct(focus, &run, for: nil)
+        let before: Revision
+        if let fresh = run.freshRead, fresh.window == window {
+            before = fresh
+        } else {
+            before = try await read(window, app: focus.app, &run)
+        }
+        run.freshRead = nil
+        noteChangesByTheApp(before, focus, &run)
         let node = target.flatMap { before.element($0.id) }
         if let target, node == nil {
             throw CallError.elementGone(id: target.id, app: focus.app.name, line: target.line)
@@ -179,7 +194,7 @@ extension Call {
         case .clickPoint:
             // A screenshot point has no AX target in Core. Require a change
             // if the window contains web content.
-            evidence = Self.webAreas(before.roots).isEmpty ? .receipt : .change
+            evidence = before.webAreas.isEmpty ? .receipt : .change
         default:
             evidence = .receipt
         }
@@ -259,8 +274,7 @@ extension Call {
         case .click:
             guard let after else { return true }
             if before.window != after.window || before.window.title != after.window.title { return true }
-            let urlsChanged =
-                Self.webAreas(before.roots).compactMap(\.url) != Self.webAreas(after.roots).compactMap(\.url)
+            let urlsChanged = before.addresses != after.addresses
             if evidence == .navigation { return urlsChanged }
             let focusChanged: Bool
             if evidence == .change {
@@ -294,12 +308,6 @@ extension Call {
         return nil
     }
 
-    private static func webAreas(_ nodes: [Revision.Rendered]) -> [Element] {
-        nodes.flatMap { node in
-            (node.element.role == "AXWebArea" ? [node.element] : []) + webAreas(node.children)
-        }
-    }
-
     /// Waits for the user if they are using the app, shows the agent cursor if it is not showing,
     /// sends the input (the cursor glides to its target first), and waits for the app to settle so
     /// the next read sees the effect. The input goes to the app where it is: Front Desk never
@@ -330,7 +338,7 @@ extension Call {
             throw CallError.pointsMiss(app: focus.app.name, why: why)
         }
         try await checkTarget(focus)
-        if !yielded { try await yieldToUser(focus, &run) }
+        if !yielded { try await clearToAct(focus, &run, for: nil) }
         await sessions.workingIn(session, focus: focus)
         let tag = await label(&run)
         run.trace.add("checks", since: started, now: clock.now())
@@ -347,6 +355,8 @@ extension Call {
         run.trace.add("cursor", since: started, now: clock.now())
         started = clock.now()
         let pid = focus.app.pid
+        // A look's read shows the window before this input, never after it.
+        run.freshRead = nil
         if run.windowsBefore[pid] == nil {
             run.windowsBefore[pid] = try await AppFinder(engine: engine, mac: mac).windowNumbers(
                 of: pid, deadline: engineDeadline)
@@ -417,7 +427,7 @@ extension Call {
     /// field, so it is refused with `needs_front`.
     private func paste(_ text: String, _ focus: SessionState.Focus, _ run: inout Progress) async throws {
         try await checkTarget(focus)
-        try await yieldToUser(focus, &run)
+        try await clearToAct(focus, &run, for: nil)
         do {
             return try await deliver(.insert(text), focus, &run, yielded: true)
         } catch EngineError.refused(.needsForeground) {

@@ -137,9 +137,10 @@ instead of single commands. It saves a round trip for each step the code decides
   are kept; run the rest. `[waiting_for_person]` means the person was asked: run `computer wait`
   in your shell, then continue in code. Don't catch `[user_stopped]`: stop and tell the user; continue when
   they ask.
-- The user-is-here rules hold inside code: if the user touched an app since your last output (the
-  end of your previous call), or touches it while your code runs, every action on that app throws `[app_changed]` for the rest of
-  the call, and the output shows its new state.
+- The user-is-here rules hold inside code, counted from your last output (the end of your
+  previous call): an action throws `[app_changed]` when what the user changed since then clashes
+  with it, and every action on an app throws it once the user touches that app after your code
+  acted in it. The output shows the app's new state.
 - Codex's names are aliases: `computer.getApp`, `computer.listApps`, and on an app `getAXState`,
   `getScreenshot`, `setValue`, `typeText`, `pressKey`, `selectText`, `performSecondaryAction`.
 
@@ -159,10 +160,16 @@ select the folder if the panel gives you no way to reach or verify it.
 
 - If the user is using the app you need, your command waits. If it ends with `[user_acting]`, run
   it again and don't end your turn.
-- After a pause or `end`, look again before you act: `computer app Slack`, then act in the next
-  call. The first action after a release refuses with `[app_changed]` and prints the state.
-- Don't overwrite what they typed, such as a draft in a message box; ask first. If they touch the
-  app after your last output, your next command does not run and you get the new state instead.
+- If the user or the app changed the window after your last output (they typed, new messages
+  arrived), your command still runs when the change is not in its way, also after a pause or
+  `end`. The output then starts with what changed before it ran, such as "The user typed in Slack
+  after your last output. Before your command ran, element 31 changed." Those changes are not your
+  command's.
+- It stops with `[app_changed]` and prints the state when the change is in its way: the user
+  changed the element you named, typed in the field you write to (their text is kept), moved the
+  keyboard focus, or another page or document opened; or the window changed under a point from
+  your screenshot.
+- Don't overwrite what they typed, such as a draft in a message box; ask first.
 - Never type passwords, card numbers or one-time codes, and don't click through CAPTCHAs or
   security warnings. Ask the person on screen instead (next section).
 
@@ -205,7 +212,8 @@ An error line starts with `error:`, says what happened and what to do next, and 
 such as `[user_acting]`. Do what it says. The ones you will meet most:
 
 - `[user_acting]`: the user kept using that app. Run it again; don't end your turn.
-- `[app_changed]`: the app changed since your last output. The current state follows; decide again.
+- `[app_changed]`: the app changed in a way your command depends on. The error says what changed,
+  and the current state follows; decide again.
 - `[element_gone]`: an element you named no longer exists. Use the state that follows.
 - `[element_covered]`: a sheet (Save, a "keep this document?" question) covers the element, or a
   dialog blocks the whole app. Answer or close it first, using its elements in the state that

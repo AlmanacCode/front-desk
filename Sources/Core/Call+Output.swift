@@ -101,6 +101,8 @@ extension Call {
             parts.append(block)
             if commit { run.state.instructed.insert(bundleID) }
         }
+        if let note = run.external[focus.app.pid]?.text { parts.append(note) }
+        if commit { run.external[focus.app.pid] = nil }
         guard let revision else {
             let opening = run.opening.contains(focus.app.pid)
             parts.append(opening ? StateText.opening(app: focus.app.name) : StateText.noWindow(app: focus.app.name))
@@ -132,7 +134,8 @@ extension Call {
         run.trace.add("focus", since: started, now: clock.now())
         parts.append(body.joined(separator: "\n"))
         if commit {
-            run.state.baselines[window] = StateText.Baseline(revision)
+            run.state.baselines[window] = StateText.Baseline(
+                revision, focused: StateText.focusedElement(in: revision, focus: selection))
             run.state.seen.formUnion(revision.ids)
         }
         if run.screenshotWithState {

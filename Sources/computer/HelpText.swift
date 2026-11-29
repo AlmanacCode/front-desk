@@ -59,10 +59,12 @@ enum HelpText {
 
         When the user is using the app
           A command waits until they pause. If they keep going, it stops with [user_acting]:
-          run it again, and don't end your turn. If they changed the app since your last
-          output, it stops with [app_changed] and prints the state: decide again from it.
-          After a pause or end, look again before you act: app <name>, then act in the next
-          command.
+          run it again, and don't end your turn. If they or the app changed the window since
+          your last output, the command still runs when the change is not in its way, and the
+          output first says what changed. If it is in the way (they typed in the field you
+          write to, changed the element you named, moved the focus, opened another page, or
+          the window changed under your point), it stops with [app_changed] and prints the
+          state: decide again from it.
 
         When you need the person
           A step only they can do (a sign-in, a password field, an app that must be in front)

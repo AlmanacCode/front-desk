@@ -81,6 +81,17 @@ public struct Revision: Sendable {
 
     public var ids: Set<ElementID> { Set(lines.map(\.id)) }
 
+    /// The window's web areas, in tree order.
+    var webAreas: [Element] {
+        func areas(_ nodes: [Rendered]) -> [Element] {
+            nodes.flatMap { ($0.element.role == "AXWebArea" ? [$0.element] : []) + areas($0.children) }
+        }
+        return areas(roots)
+    }
+
+    /// The addresses of the pages the window shows, in tree order: another address is another page.
+    public var addresses: [String] { webAreas.compactMap(\.url) }
+
     private static func match(
         old: [Rendered], new: [Element], replacements: ReplacementIdentities?, allowReplacement: Bool,
         ids: inout ElementIDs, cut: (String) -> String

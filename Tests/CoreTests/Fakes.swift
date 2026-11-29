@@ -16,6 +16,16 @@ actor ScriptedEngine: Engine {
         path: "/System/Applications/Utilities/Keychain Access.app")
     let window = Window(pid: 7, number: 70, title: "Notes", frame: Rect(x: 0, y: 0, width: 800, height: 600))
     var value = "Milk"
+    /// The static text under the text area, which the app can change by itself.
+    var label = "Shopping"
+    /// The window's frame as its own element reports it.
+    var frame: Rect?
+
+    /// The person typed into the text area: its value changed with no input from an agent.
+    func personTyped(_ text: String) { value = text }
+    /// The app changed by itself, as a timer or a new message would.
+    func labelChanges(to text: String) { label = text }
+    func moving(to frame: Rect) { self.frame = frame }
     private var pendingSheet: (index: Int, element: Element)?
     private var sheet: Element?
 
@@ -129,10 +139,10 @@ actor ScriptedEngine: Engine {
             role: "AXButton", identity: ElementIdentity("done"), locator: ElementLocator("done"),
             roleDescription: "button", title: "Done")
         let label = Element(
-            role: "AXStaticText", identity: ElementIdentity("label"), roleDescription: "text", value: "Shopping")
+            role: "AXStaticText", identity: ElementIdentity("label"), roleDescription: "text", value: label)
         let root = Element(
             role: "AXWindow", identity: ElementIdentity("window"), locator: ElementLocator("window"),
-            roleDescription: "standard window", title: "Notes", actions: ["AXRaise"],
+            roleDescription: "standard window", title: "Notes", actions: ["AXRaise"], frame: frame,
             children: [body, done, label] + [sheet].compactMap { $0 }
                 + (password
                     ? [
@@ -264,10 +274,10 @@ final class ManualClock: Sendable {
     }
 }
 
-/// The user, as the activity tap sees them: the instants they pressed a key in an app.
+/// The user, as the activity tap sees them: the instants they pressed a key or clicked in an app.
 final class FakeUser: Sendable {
     private struct State {
-        var presses: [Int32: [ContinuousClock.Instant]] = [:]
+        var inputs: [Int32: [UserInput]] = [:]
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -279,20 +289,24 @@ final class FakeUser: Sendable {
 
     /// Key presses in `pid` at these instants.
     func types(in pid: Int32, at instants: [ContinuousClock.Instant]) {
-        state.withLock { $0.presses[pid, default: []] += instants }
+        state.withLock { $0.inputs[pid, default: []] += instants.map { UserInput(at: $0, typing: true) } }
     }
 
-    /// The latest press at or before the clock's now: the tap knows nothing of the future.
+    /// Clicks in `pid` at these instants.
+    func clicks(in pid: Int32, at instants: [ContinuousClock.Instant]) {
+        state.withLock { $0.inputs[pid, default: []] += instants.map { UserInput(at: $0, typing: false) } }
+    }
+
+    /// The latest input at or before the clock's now: the tap knows nothing of the future.
     func lastInput(_ pid: Int32) -> UserInput? {
         let now = clock.now
-        return state.withLock { $0.presses[pid]?.filter { $0 <= now }.max() }.map { UserInput(at: $0, typing: true) }
+        return state.withLock { $0.inputs[pid]?.filter { $0.at <= now }.max { $0.at < $1.at } }
     }
 
-    /// The latest press in any app.
+    /// The latest input in any app.
     func lastInputAnywhere() -> UserInput? {
         let now = clock.now
-        return state.withLock { $0.presses.values.flatMap { $0 }.filter { $0 <= now }.max() }
-            .map { UserInput(at: $0, typing: true) }
+        return state.withLock { $0.inputs.values.flatMap { $0 }.filter { $0.at <= now }.max { $0.at < $1.at } }
     }
 
     /// How long since the user's last press anywhere.
