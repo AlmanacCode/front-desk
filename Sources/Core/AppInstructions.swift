@@ -45,7 +45,7 @@ public struct AppInstructions: Sendable {
     /// App text that could pass for our tag, in any case or spacing, gets its angle brackets
     /// replaced, so a web page or a note cannot open or close an instructions block.
     public static func neutralise(_ text: String) -> String {
-        guard text.contains("<") || text.contains("＜") else { return text }
+        guard text.unicodeScalars.contains(where: { $0 == "<" || $0 == "＜" }) else { return text }
         let range = NSRange(text.startIndex..., in: text)
         return spoof.stringByReplacingMatches(in: text, range: range, withTemplate: "‹$1\(tag)›")
     }

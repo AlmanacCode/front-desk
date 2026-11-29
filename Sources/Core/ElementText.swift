@@ -127,9 +127,10 @@ public enum ElementText {
         }
         guard needsEscaping else { return text }
         var escaped = ""
-        escaped.reserveCapacity(text.count)
+        escaped.reserveCapacity(text.utf8.count)
         // Neutralised first, so a tag split by a line break or a tab is caught before escaping hides it.
-        let normalised = AppInstructions.neutralise(text).replacingOccurrences(of: "\r\n", with: "\n")
+        let safe = AppInstructions.neutralise(text)
+        let normalised = safe.utf8.contains(0x0D) ? safe.replacingOccurrences(of: "\r\n", with: "\n") : safe
         for character in normalised.unicodeScalars {
             switch character {
             case "\\": escaped += "\\\\"
