@@ -1,3 +1,13 @@
+From 5e7f35f15c873fe0bf4cab8b6a7be4a01368b69a Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:00:11 +0530
+Subject: [PATCH] Calibrate accessibility frame reads per window walk
+
+---
+ .../crates/platform-macos/src/ax/batch.rs     | 116 ++++++++++++++++--
+ .../rust/crates/platform-macos/src/ax/tree.rs |  12 +-
+ 2 files changed, 117 insertions(+), 11 deletions(-)
+
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs
 index edef765..8481ef4 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs
@@ -256,3 +266,6 @@ index 1e98b46..435a7b8 100644
          );
          CFRelease(child as CFTypeRef);
      }
+-- 
+2.54.0 (Apple Git-157)
+
