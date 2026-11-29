@@ -6,6 +6,9 @@ public import Wire
 /// Every duration the host waits for, in one place, each with its reason. Values marked
 /// "initial" are starting points that the hung-app and latency experiments will set.
 public enum Timing {
+    /// Brief pointer travel lets input land while the visible spring settles.
+    public static let cursorGlide: Duration = .milliseconds(32)
+
     /// 10 s: a cold start of the reading-and-input child, its MCP handshake and first reply.
     /// It is a ~50 MB binary that loads AppKit and ScreenCaptureKit before it answers. Initial.
     public static let engineStart: Duration = .seconds(10)
