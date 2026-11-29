@@ -100,8 +100,8 @@ final class SavePad: NSObject, NSApplicationDelegate {
 }
 
 /// Stage Manager draws a window an app shows while it is behind in its strip, where only element
-/// actions reach it.
-let stageManager = UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") == true
+/// actions reach it. The suite passes the setting in: the sandboxed Save pad can't read it.
+let stageManager = ProcessInfo.processInfo.environment["FD_ACCEPTANCE_STAGE_MANAGER"] == "1"
 
 /// The stand-ins' bundle ids: the person's keys go only to them, never to a real app.
 /// Stand-in bundle ids start with this; the sandboxed one carries the run's own suffix (see

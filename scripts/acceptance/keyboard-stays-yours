@@ -40,6 +40,8 @@ command -v computer > /dev/null || { echo "keyboard-stays-yours: no computer com
 
 work=$(mktemp -d)
 export FD_ACCEPTANCE_LOG="$work/log"
+stage_manager=0
+[[ $(defaults read com.apple.WindowManager GloballyEnabled 2> /dev/null) == 1 ]] && stage_manager=1
 mkdir -p "$FD_ACCEPTANCE_LOG"
 failures=0
 gaps=0
@@ -61,7 +63,8 @@ bundle() { # name id sandboxed
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$2</string><key>CFBundleName</key><string>$1</string>
 <key>CFBundleExecutable</key><string>$1</string><key>CFBundlePackageType</key><string>APPL</string>
-<key>LSEnvironment</key><dict><key>FD_ACCEPTANCE_LOG</key><string>$FD_ACCEPTANCE_LOG</string></dict>
+<key>LSEnvironment</key><dict><key>FD_ACCEPTANCE_LOG</key><string>$FD_ACCEPTANCE_LOG</string>
+<key>FD_ACCEPTANCE_STAGE_MANAGER</key><string>$stage_manager</string></dict>
 </dict></plist>
 PLIST
   if [[ $3 == sandboxed ]]; then
@@ -100,7 +103,7 @@ clip_before=$("$helpers" clip)
 # With Stage Manager on, a window an app shows while it is behind goes to the strip, where only
 # element actions reach it. The Save pad comes forward once here, before any case, so its window
 # is on stage; the person's app then opens on another display (see TypingTarget).
-if [[ $(defaults read com.apple.WindowManager GloballyEnabled 2> /dev/null) == 1 ]]; then
+if [[ $stage_manager == 1 ]]; then
   open "$work/Save Pad.app"
 else
   open -g "$work/Save Pad.app"
