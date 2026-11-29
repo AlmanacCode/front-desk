@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 06:35:10 -0800
+Subject: [PATCH] Use Finder row selection before focusing a displayed name
+
+---
+ .../rust/crates/platform-macos/src/tools/click.rs  | 14 +++++++++++++-
+ .../crates/platform-macos/src/tools/set_value.rs   |  2 +-
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+index 1a39fd2..90ea56a 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -2546,9 +2546,17 @@ fn perform_ax_click(
+     let role = unsafe { copy_string_attr(element, "AXRole") }.unwrap_or_default();
+     let title = unsafe { copy_string_attr(element, "AXTitle") }.unwrap_or_default();
+ 
++    // A plain click on Finder's displayed filename selects its item. Giving
++    // the filename field keyboard focus is reserved for the actual rename
++    // editor. Reuse the row-selection path and its AXSelected read-back.
++    let selects_file = ax_action == "AXPress"
++        && modifiers.is_empty()
++        && apps::bundle_id_for_pid(pid).as_deref() == Some("com.apple.finder")
++        && unsafe { super::set_value::file_name_cell(element) };
+     // A text area may return success, unsupported or cannot-complete for a
+     // press that it never advertised. Focus is the click's semantic action.
+     if ax_action == "AXPress" && modifiers.is_empty()
++        && !selects_file
+         && !advertised.iter().any(|action| action == ax_action)
+         && super::type_text::is_text_input_role(&role)
+     {
+@@ -2569,7 +2577,7 @@ fn perform_ax_click(
+     // label child or row that does not advertise AXPress. Prefer a bounded,
+     // read-back-verified AXSelected write over dispatching a known hollow press
+     // or forcing the caller onto a less stable pixel coordinate.
+-    if ax_action == "AXPress" && !advertised.iter().any(|action| action == ax_action) {
++    if ax_action == "AXPress" && (selects_file || !advertised.iter().any(|action| action == ax_action)) {
+         if modifiers.is_empty() {
+             if let Some(selected_role) =
+                 crate::input::ax_actions::select_nearest_container(element_ptr)
+@@ -2677,6 +2685,10 @@ fn perform_ax_click(
+         }
+     }
+ 
++    if selects_file {
++        anyhow::bail!("Finder did not expose a usable selection route for this filename. Read the item row before trying again.");
++    }
++
+     let read_value = || unsafe {
+         crate::ax::bindings::copy_stringish_attr(element, "AXValue").map(|value| value.state_value)
+     };
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs
+index 518c06b..a699ea8 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs
+@@ -477,7 +477,7 @@ const FILE_NAME_NEEDS_RENAME: &str = "file_name_needs_rename";
+ /// Whether `element` is a file's name as a list shows it (Finder's list and
+ /// icon views): a text field that names a file and is not being edited.
+ /// Finder's inline rename editor is focused, so it stays writable.
+-unsafe fn file_name_cell(element: AXUIElementRef) -> bool {
++pub(super) unsafe fn file_name_cell(element: AXUIElementRef) -> bool {
+     copy_string_attr(element, "AXRole").as_deref() == Some("AXTextField")
+         && is_file_name_cell(
+             copy_string_attr(element, "AXFilename").as_deref(),
+-- 
+2.39.5 (Apple Git-154)
+
