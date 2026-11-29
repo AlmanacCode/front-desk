@@ -238,6 +238,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         if mode == "web" { pads["Alpha"]?.showWeb(directory: directory) }
         if mode == "rows" { pads["Alpha"]?.showRows() }
         if mode == "large" { addLargeTree() }
+        if mode == "deep" { addDeepTree() }
         if mode == "swiftui", let pad = pads["Alpha"] {
             var presses = 0
             let hosting = NSHostingView(rootView: FixtureToggleView { [self] selected in
@@ -274,6 +275,19 @@ final class Fixture: NSObject, NSApplicationDelegate {
         if order {
             if mode == "click-benchmark" { pad.window.orderBack(nil) } else { pad.window.orderFront(nil) }
         }
+    }
+
+    func addDeepTree() {
+        guard var parent = pads["Alpha"]?.window.contentView else { return }
+        for level in 1...34 {
+            let child = NSView(frame: NSRect(x: 1, y: 1, width: 60, height: 60))
+            child.setAccessibilityElement(true)
+            child.setAccessibilityRole(.list)
+            child.setAccessibilityLabel("Deep level " + String(level))
+            parent.addSubview(child)
+            parent = child
+        }
+        parent.addSubview(NSButton(title: "Deep sentinel", target: nil, action: nil))
     }
 
     func addLargeTree() {

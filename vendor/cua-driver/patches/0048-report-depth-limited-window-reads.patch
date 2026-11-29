@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 18:02:00 +0530
+Subject: [PATCH] Report controls omitted by the window walk depth limit
+
+The walker records whether it skipped a child at the depth limit. Carry
+that observation separately from the time and node budget diagnostics.
+---
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -741,6 +741,9 @@ impl Tool for GetWindowStateTool {
+         }
+         if let Some(r) = tree_result.as_ref() {
+             r.walk.apply(&mut structured);
++            if r.depth_truncated {
++                structured["depth_truncated"] = serde_json::json!(true);
++            }
+             if scope_matched {
+                 cua_driver_core::element_query::publish_observations(
+                     &mut structured,

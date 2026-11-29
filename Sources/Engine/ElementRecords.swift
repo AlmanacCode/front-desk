@@ -58,7 +58,8 @@ enum ElementRecords {
             window: Window(pid: window.pid, number: window.number, title: title, frame: window.frame),
             appName: structured["app_name"]?.stringValue ?? "Unknown", roots: built, lineage: lineage,
             complete: visited == rows.count && structured["truncated"]?.boolValue != true
-                && structured["observations_truncated"]?.boolValue != true)
+                && structured["observations_truncated"]?.boolValue != true
+                && structured["depth_truncated"]?.boolValue != true)
     }
 
     static func element(_ row: JSONValue, lineage: String) -> Element {

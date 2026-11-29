@@ -27,7 +27,7 @@ struct StateGoldenTests {
             .trimmingCharacters(in: .newlines)
     }
 
-    @Test(arguments: ["truncated", "observations_truncated"])
+    @Test(arguments: ["truncated", "observations_truncated", "depth_truncated"])
     func clippedRowsMarkTheWindowReadIncomplete(_ key: String) {
         let structured: JSONValue = .object([key: .bool(true), "elements": .array([])])
         #expect(!ElementRecords.read(structured, window: window).complete)
