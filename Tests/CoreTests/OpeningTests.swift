@@ -66,19 +66,21 @@ struct OpeningTests {
     }
 }
 
-/// The person brings an app forward with a click or the app switcher; anything else is the app.
+/// The person brings an app forward with a click or the keyboard; with neither just before, the
+/// app came forward by itself.
 struct FrontTakerTests {
     @Test func aClickJustBeforeIsThePersons() {
-        #expect(FrontTaker.of(sinceClick: .milliseconds(200), sinceModifier: nil) == .person)
+        #expect(FrontTaker.of(sinceClick: .milliseconds(200), sinceKey: nil) == .person)
     }
 
-    @Test func lettingGoOfCommandJustBeforeIsThePersons() {
-        #expect(FrontTaker.of(sinceClick: .seconds(40), sinceModifier: .milliseconds(30)) == .person)
+    @Test func aKeyJustBeforeIsThePersons() {
+        // ⌘-Tab switches as ⌘ is let go; a launcher opens an app on Return.
+        #expect(FrontTaker.of(sinceClick: .seconds(40), sinceKey: .milliseconds(30)) == .person)
     }
 
-    @Test func typingOnlyOrNothingIsTheApps() {
-        #expect(FrontTaker.of(sinceClick: nil, sinceModifier: nil) == .app)
-        #expect(FrontTaker.of(sinceClick: .seconds(3), sinceModifier: .seconds(2)) == .app)
+    @Test func nothingFromThePersonIsTheApps() {
+        #expect(FrontTaker.of(sinceClick: nil, sinceKey: nil) == .app)
+        #expect(FrontTaker.of(sinceClick: .seconds(3), sinceKey: .seconds(2)) == .app)
     }
 }
 

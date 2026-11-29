@@ -27,7 +27,8 @@ Sources/Host/Setup/ReadyView.swift | Task.sleep | 5 | the tags printed one by on
 Sources/Host/Setup/Ring.swift | assumeIsolated | 1 | the ring's fade-out completion handler, which AppKit calls on the main thread
 Sources/Host/Setup/Setup.swift | Task { | 1 | setup's quarter-second loop while its window shows
 Sources/Host/Setup/Setup.swift | Task.sleep | 1 | that loop's pause
-Sources/Host/Control/AppOpening.swift | assumeIsolated | 2 | the activation observer of an app just opened and the end of its watch, both delivered on the main queue
+Sources/Host/Control/FrontKeeper.swift | assumeIsolated | 2 | the NSWorkspace activation and launch observers, delivered on the main queue
+Sources/Host/Control/FrontKeeper.swift | Task { | 1 | an observer callback is synchronous: it starts the keyboard keeper's give-back, which is async
 Sources/Host/Setup/Setup.swift | assumeIsolated | 1 | the observer of app activation, registered on the main queue
 Sources/Host/Setup/SetupView.swift | Task.sleep | 1 | the "You're set" screen staying long enough to read before it closes itself
 Sources/Practice/PracticeAgent.swift | Task.sleep | 1 | the practice agent's pauses: while setup's window slides over the postcard, and before running a command again

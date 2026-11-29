@@ -91,6 +91,18 @@ final class KeyboardKeeper: Sendable {
         return await now()
     }
 
+    /// Whether an agent sent input to `pid` within the last `Timing.keyboardWatch`.
+    func agentUsed(_ pid: Int32) -> Bool {
+        let now = ContinuousClock.now
+        return state.withLock { $0.watched[pid].map { $0 > now } ?? false }
+    }
+
+    /// When an agent last sent input to any app, if that was within `Timing.keyboardWatch`.
+    func lastAgentInput() -> ContinuousClock.Instant? {
+        let now = ContinuousClock.now
+        return state.withLock { $0.watched.values.max() }.flatMap { $0 > now ? $0 - Timing.keyboardWatch : nil }
+    }
+
     func now() async -> KeyboardFocus {
         var focus = await onQueue(senses.read)
         (focus.returns, focus.lastReturn) = state.withLock { ($0.returns, $0.lastReturn) }

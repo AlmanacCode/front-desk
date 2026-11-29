@@ -40,6 +40,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     /// Nil in development builds, which have no appcast.
     private var updates: Updates?
     private var socket: HostSocket?
+    /// Puts the person's app back in front when an app comes forward because of an agent.
+    private var front: FrontKeeper?
     private var observers: [any NSObjectProtocol] = []
     private var selfTestFilter: Any?
 
@@ -391,7 +393,11 @@ final class HostApp: NSObject, NSApplicationDelegate {
             doctor.facts = { await setup.facts }
             let sessions = sessions
             let engine = engine
-            var mac = HostMac.access(tap: tap, keeper: keeper, opening: AppOpening(store: paths.opensInFront))
+            let front = FrontKeeper(keyboard: keeper)
+            front.start()
+            self.front = front
+            var mac = HostMac.access(
+                tap: tap, keeper: keeper, opening: AppOpening(store: paths.opensInFront, front: front))
             mac.screenProblem = { await setup.screenProblem }
             let instructions = instructions
             let scripts = scripts

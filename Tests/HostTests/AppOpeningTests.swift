@@ -12,6 +12,12 @@ import Testing
 @MainActor
 struct AppOpeningTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: "fd-opening-\(UUID())")
+    private let front = FrontKeeper(
+        keyboard: KeyboardKeeper(
+            senses: KeyboardKeeper.Senses(
+                read: { KeyboardFocus(front: 1) }, activate: { _ in }, throughEngine: { _, _ in }, cancelEngine: {},
+                responsible: { _ in nil }, readsKeyFocus: true),
+            onReport: { _ in }))
 
     /// A bundle with these frameworks; one named "… Framework" ships Chromium's resource pack.
     private func bundle(_ name: String, frameworks: [String]) throws -> App {
@@ -29,7 +35,7 @@ struct AppOpeningTests {
     }
 
     @Test func anAppBuiltOnChromiumOpensInFront() throws {
-        let opening = AppOpening(store: folder.appending(path: "opens-in-front.json"))
+        let opening = AppOpening(store: folder.appending(path: "opens-in-front.json"), front: front)
         #expect(opening.opensInFront(try bundle("Chat", frameworks: ["Electron Framework", "Squirrel"])))
         #expect(opening.opensInFront(try bundle("Browser", frameworks: ["Browser Framework"])))
         #expect(!opening.opensInFront(try bundle("Notes", frameworks: ["Sparkle"])))
@@ -39,7 +45,7 @@ struct AppOpeningTests {
         let store = folder.appending(path: "opens-in-front.json")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(#"{"apps":["test.Info"]}"#.utf8).write(to: store)
-        let opening = AppOpening(store: store)
+        let opening = AppOpening(store: store, front: front)
         #expect(opening.opensInFront(try bundle("Info", frameworks: [])))
         #expect(!opening.opensInFront(try bundle("Chess", frameworks: [])))
     }
@@ -48,8 +54,24 @@ struct AppOpeningTests {
         let store = folder.appending(path: "opens-in-front.json")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: store)
-        let opening = AppOpening(store: store)
+        let opening = AppOpening(store: store, front: front)
         #expect(opening.opensInFront(try bundle("Chat", frameworks: ["Electron Framework"])))
         #expect(!opening.opensInFront(try bundle("Chess", frameworks: [])))
+    }
+}
+
+/// What the host does when an app comes to the front.
+struct FrontKeeperTests {
+    @Test func anAgentsAppThatCameForwardByItselfIsPutBehind() {
+        #expect(FrontKeeper.response(agents: true, taker: .app, ordinary: true) == .giveBack)
+    }
+
+    @Test func thePersonsSwitchIsTheirs() {
+        #expect(FrontKeeper.response(agents: true, taker: .person, ordinary: true) == .personsChoice)
+        #expect(FrontKeeper.response(agents: false, taker: .app, ordinary: true) == .personsChoice)
+    }
+
+    @Test func aSecurityPromptIsNeverPushedBack() {
+        #expect(FrontKeeper.response(agents: true, taker: .app, ordinary: false) == .leave)
     }
 }
