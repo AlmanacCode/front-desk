@@ -12,8 +12,12 @@ enum HostMac {
         var access = MacAccess(
             focus: { await AppReader.focus($0) },
             focusedWindow: { await AppReader.focusedWindow($0) },
-            watchSettle: { pid, deadline throws(EngineError) in
-                guard let watch = await AppReader.onQueue({ SettleWatch(pid: pid, deadline: deadline) }) else {
+            watchSettle: { destination, siblings, deadline throws(EngineError) in
+                guard
+                    let watch = await AppReader.onQueue({
+                        SettleWatch(destination: destination, siblings: siblings, deadline: deadline)
+                    })
+                else {
                     throw .appUnavailable
                 }
                 return SettleWait { await watch.wait(until: $0) }

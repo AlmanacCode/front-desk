@@ -32,7 +32,10 @@ public struct MacAccess: Sendable {
     public var fileMenuIsReady: @Sendable (_ window: Window, _ titles: [String]) async -> Bool = { _, _ in false }
     /// Starts observing interface changes. The wait follows the app’s update cadence up to
     /// `Timing.settleCap` or the call deadline.
-    public var watchSettle: @Sendable (_ pid: Int32, _ deadline: Deadline) async throws(EngineError) -> SettleWait
+    public var watchSettle:
+        @Sendable (_ destination: Destination, _ siblingWindows: Set<Int>, _ deadline: Deadline)
+            async throws(EngineError) ->
+            SettleWait
     /// Where the person's keyboard is, and giving it back.
     public var keyboard: Keyboard
     /// Whether the screen can be used and typing reaches apps.
@@ -77,7 +80,7 @@ public struct MacAccess: Sendable {
     public init(
         focus: @escaping @Sendable (Window) async -> FocusReading,
         focusedWindow: @escaping @Sendable (Int32) async -> Int?,
-        watchSettle: @escaping @Sendable (Int32, Deadline) async throws(EngineError) -> SettleWait,
+        watchSettle: @escaping @Sendable (Destination, Set<Int>, Deadline) async throws(EngineError) -> SettleWait,
         keyboard: Keyboard,
         macState: @escaping @Sendable () -> MacState,
         lastUserInput: @escaping @Sendable (Int32) -> UserInput?,

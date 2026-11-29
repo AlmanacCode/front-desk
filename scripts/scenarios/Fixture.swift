@@ -243,7 +243,17 @@ final class Fixture: NSObject, NSApplicationDelegate {
             }
         }
         if mode == "first-mouse" { pads["Alpha"]?.canvas.acceptsInactivePress = true }
-        if mode == "two" { add("Beta") }
+        if mode == "two" || mode == "busy-sibling" { add("Beta") }
+        if mode == "busy-sibling", let sibling = pads["Beta"], let target = pads["Alpha"] {
+            target.recordPress = { [weak target] count in target?.text.string = "Confirmed stamp " + String(count) }
+            var ticks = 0
+            Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+                ticks += 1
+                self.update("sibling-ticks", String(ticks))
+                sibling.window.title = "Activity " + String(ticks)
+                NSAccessibility.post(element: sibling.window, notification: .titleChanged)
+            }
+        }
         if mode == "web" { pads["Alpha"]?.showWeb(directory: directory) }
         if mode == "rows" { pads["Alpha"]?.showRows() }
         if mode == "large" { addLargeTree() }
@@ -290,7 +300,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         let pad = Pad(name, origin: NSPoint(x: frame.midX - 280, y: frame.midY - 190))
         pads[name] = pad
         if order {
-            if mode == "click-benchmark" { pad.window.orderBack(nil) } else { pad.window.orderFront(nil) }
+            if mode == "click-benchmark" || mode == "busy-sibling" { pad.window.orderBack(nil) } else { pad.window.orderFront(nil) }
         }
     }
 

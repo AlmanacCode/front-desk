@@ -43,6 +43,25 @@ struct WindowFollowingTests {
             .run()
     }
 
+    @Test(arguments: [false, true])
+    func onlyAClickIgnoresTitlesFromAlreadyKnownSiblingWindows(click: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = focusElsewhere()
+        let scopes = OSAllocatedUnfairLock(initialState: [Set<Int>]())
+        mac.watchSettle = { destination, siblings, _ in
+            #expect(destination.window?.number == 70)
+            scopes.withLock { $0.append(siblings) }
+            return SettleWait { _ in }
+        }
+        await started(engine, sessions, mac)
+        let command: Command =
+            click ? .click(target: .element(id: ElementID(2)), options: Click()) : .set(id: ElementID(2), text: "Eggs")
+        let reply = await call([line(command.line, command)], engine: engine, sessions: sessions, mac: mac).run()
+        #expect(reply.problem == nil)
+        #expect(scopes.withLock { $0 } == [click ? [71] : []])
+    }
+
     @Test func focusIsQueriedOnlyWhenItCanChooseBetweenWindows() async throws {
         let engine = ScriptedEngine()
         var mac = MacAccess.calm()
@@ -251,7 +270,7 @@ struct WindowFollowingTests {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         var mac = MacAccess.calm()
-        mac.watchSettle = { _, _ throws(EngineError) in throw .appUnavailable }
+        mac.watchSettle = { _, _, _ throws(EngineError) in throw .appUnavailable }
         _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions, mac: mac).run()
         let reply = await call([line("type x", .type(text: "x"))], engine: engine, sessions: sessions, mac: mac).run()
         #expect(reply.problem?.type == .appNotResponding)

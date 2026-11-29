@@ -312,7 +312,7 @@ struct CallTests {
         var mac = MacAccess.calm()
         let surface = OSAllocatedUnfairLock(initialState: MacAccess.BrowserSurface.native)
         mac.browserSurface = { _ in surface.withLock { $0 } }
-        mac.watchSettle = { _, _ in
+        mac.watchSettle = { _, _, _ in
             surface.withLock { $0 = .page(url: nil) }
             return SettleWait { _ in }
         }
@@ -329,7 +329,7 @@ struct CallTests {
         let waiting = OSAllocatedUnfairLock(initialState: true)
         let limit = Deadline(fromNow: .seconds(5))
         var mac = MacAccess.calm()
-        mac.watchSettle = { _, deadline in
+        mac.watchSettle = { _, _, deadline in
             #expect(deadline == limit)
             waiting.withLock { $0 = false }
             return SettleWait { _ in }

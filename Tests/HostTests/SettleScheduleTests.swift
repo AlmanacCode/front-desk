@@ -9,7 +9,15 @@ import Wire
 
 struct SettleScheduleTests {
     @Test func anExpiredRequestDoesNotStartObservation() {
-        #expect(SettleWatch(pid: 0, deadline: Deadline(millisecondsSince1970: 0)) == nil)
+        #expect(SettleWatch(destination: .app(0), deadline: Deadline(millisecondsSince1970: 0)) == nil)
+    }
+
+    @Test func resolvingAnEarlierValueCannotShortenALaterQuietPeriod() {
+        let now = ContinuousClock.now
+        var schedule = SettleSchedule()
+        schedule.record(at: now, liveRegion: false)
+        schedule.record(at: now - .milliseconds(100), liveRegion: false)
+        #expect(schedule.quietUntil == now + Timing.settleQuiet)
     }
 
     @Test func liveUpdatesUseTheObservedCadenceWithoutDiscardingOtherChanges() {

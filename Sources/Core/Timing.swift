@@ -127,6 +127,9 @@ public enum Timing {
     /// today, kept short so it never becomes a history of their work.
     public static let recentlyKept: Duration = .seconds(86_400)
 
+    /// Cap the optional lookup of sibling window references before observing a click.
+    public static let settleScopeRead: Duration = .milliseconds(10)
+
     /// 0.25 s: after an action, an app counts as settled once its interface has sent no change
     /// notification for this long. Notifications arrive in bursts; one quiet gap means the
     /// interface stopped moving.

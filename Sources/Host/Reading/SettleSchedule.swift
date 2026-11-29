@@ -17,7 +17,8 @@ struct SettleSchedule: Sendable {
 
     mutating func record(at time: ContinuousClock.Instant, liveRegion: Bool) {
         guard liveRegion else {
-            ordinary = time + Timing.settleQuiet
+            let until = time + Timing.settleQuiet
+            ordinary = max(ordinary ?? until, until)
             return
         }
         let interval = lastLive.map { min(Timing.liveRegionQuiet, max(Timing.settleQuiet, (time - $0) * 2)) }

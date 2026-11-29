@@ -472,7 +472,16 @@ extension Call {
         run.trace.add("windows-before", since: started, now: clock.now())
         started = clock.now()
         guard connected() else { throw CallError.callerLeft }
-        let settle = try await mac.watchSettle(focus.pid, deadline)
+        var siblings: Set<Int> = []
+        if let window = focus.window, window.pid == pid, let known = run.windowsBefore[pid],
+            known.contains(window.number)
+        {
+            switch input {
+            case .clickElement, .clickPoint: siblings = known.subtracting([window.number])
+            default: break
+            }
+        }
+        let settle = try await mac.watchSettle(focus.destination, siblings, deadline)
         run.trace.add("settle-watch", since: started, now: clock.now())
         var unverified: EngineError?
         try await keepingKeyboard(focus, &run) { run in
