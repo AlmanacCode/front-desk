@@ -132,7 +132,8 @@ instead of single commands. It saves a round trip for each step the code decides
   Uncaught, it stops the code; the output shows the current state, the line that failed, and the
   actions that ran, one marked "outcome unknown" if it may or may not have happened.
   `[deadline_reached]` means the shell's time limit (about 10 s in Codex) came first: variables
-  are kept; run the rest. Don't catch `[user_stopped]`: stop and tell the user; continue when
+  are kept; run the rest. `[waiting_for_person]` means the person was asked: run `computer wait`
+  in your shell, then continue in code. Don't catch `[user_stopped]`: stop and tell the user; continue when
   they ask.
 - The user-is-here rules hold inside code: if the user touched an app since your last output (the
   end of your previous call), or touches it while your code runs, every action on that app throws `[app_changed]` for the rest of
