@@ -18,7 +18,9 @@ struct LaunchTests {
         pid: App.notRunning, name: "Clock", bundleID: "com.apple.clock", path: "/System/Applications/Clock.app")
 
     private func run(_ name: String, _ engine: ScriptedEngine) async -> RunReply {
-        await Call(
+        var mac = FakeUser(clock: clock).mac
+        mac.launch = { await engine.open($0) }
+        return await Call(
             session: session, agent: agent,
             request: RunRequest(
                 session: session, shell: .codex, deadline: Deadline(fromNow: .seconds(600)),
@@ -26,7 +28,7 @@ struct LaunchTests {
             engine: engine,
             sessions: Sessions(
                 stops: StopSwitch(file: nil, now: clock.now), protection: ProtectedApps(ownBundleIDs: [])),
-            mac: FakeUser(clock: clock).mac, instructions: AppInstructions(texts: [:]),
+            mac: mac, instructions: AppInstructions(texts: [:]),
             files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")),
             clock: clock.clock
         ).run()

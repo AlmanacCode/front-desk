@@ -391,7 +391,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
             doctor.facts = { await setup.facts }
             let sessions = sessions
             let engine = engine
-            var mac = HostMac.access(tap: tap, keeper: keeper)
+            var mac = HostMac.access(tap: tap, keeper: keeper, opening: AppOpening(store: paths.opensInFront))
             mac.screenProblem = { await setup.screenProblem }
             let instructions = instructions
             let scripts = scripts

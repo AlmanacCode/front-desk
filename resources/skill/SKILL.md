@@ -226,7 +226,9 @@ such as `[user_acting]`. Do what it says. The ones you will meet most:
   select, action), or ask the user.
 - `[waiting_for_person]`: the person has been asked on screen. Run `computer wait`; see above.
 - `[needs_front]`: a point can't reach the window where it is drawn (another desktop, Stage
-  Manager's strip). Use element IDs (click, set, select, action) or `menu` instead.
+  Manager's strip). Use element IDs (click, set, select, action) or `menu` instead. After `app`,
+  the app is not running and comes forward when it opens: ask the user to open it, then run `app`
+  again.
 - `[outcome_unknown]`: check the state of the window the action targeted before sending more input.
   If a Close action opened a sheet, use its buttons only after verifying it belongs to the
   document you meant to close. Discard only a document you own or have permission to discard.

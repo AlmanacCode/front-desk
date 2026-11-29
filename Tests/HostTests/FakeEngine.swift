@@ -17,8 +17,6 @@ struct FakeEngine: Engine {
 
     func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing] { [] }
 
-    func launch(_ app: App, deadline: Deadline) async throws(EngineError) -> App { throw .refused(.appNotFound) }
-
     func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
         throw .refused(.windowGone)
     }

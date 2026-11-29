@@ -17,7 +17,8 @@ enum HelpText {
 
         Pick an app (prints its window)
           app <name>               TextEdit, "Google Chrome", a bundle ID or an .app path.
-                                   Opens it in the background if needed.
+                                   Opens it behind the user's app if needed; an app that comes
+                           forward when it opens is left for the user to open.
           apps                     running and installed apps, with their windows. Agents are
                                    kept out of apps marked (protected)
           window <title>           switch to another window of the current app
