@@ -5,6 +5,8 @@ import Darwin
 import Foundation
 import Wire
 
+let enteredAt = CLITrace.now()
+
 // A host that dies mid-reply must end this command with a Problem, not a signal.
 signal(SIGPIPE, SIG_IGN)
 
@@ -22,7 +24,12 @@ let batch: String? =
     ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : nil
 let session = SessionKey.fromEnvironment(environment, allowOverride: Build.isDebug)
 
-switch Invocation.parse(arguments, batch: batch.flatMap { $0.isEmpty ? nil : $0 }) {
+let parsed = Invocation.parse(arguments, batch: batch.flatMap { $0.isEmpty ? nil : $0 })
+if CLITrace.enabled {
+    let parse = CLITrace.microseconds(since: enteredAt, until: CLITrace.now())
+    CLITrace.emit("entry \(enteredAt) ns; setup-and-parse \(parse) us")
+}
+switch parsed {
 case .failure(let problem):
     exit(Output(json: arguments.first == "--json").fail(problem))
 case .success(let invocation):
@@ -39,10 +46,10 @@ case .success(let invocation):
     case .run(let lines):
         exit(await Run(output: output, shell: shell, deadline: deadline, session: session, lines: lines).run())
     case .evaluate(let code):
-        exit(await Script(output: output, shell: shell, deadline: deadline, session: session).evaluate(code))
+        exit(await Script(output: output, shell: shell, session: session).evaluate(code, deadline: deadline))
     case .mcp:
         exit(await MCPServer.run(shell: shell, session: session))
     case .forget:
-        exit(await Script(output: output, shell: shell, deadline: deadline, session: session).forget())
+        exit(await Script(output: output, shell: shell, session: session).forget(deadline: deadline))
     }
 }

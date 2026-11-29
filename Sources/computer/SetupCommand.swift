@@ -16,7 +16,7 @@ struct SetupCommand {
         case .success(let connected): connection = connected
         case .failure(let problem): return output.fail(problem)
         }
-        switch connection.call(.setup(SetupRequest()), expecting: SetupReply.self) {
+        switch connection.call(.setup(SetupRequest()), expecting: SetupReply.self, deadline: deadline) {
         case .failure(let problem):
             return output.fail(problem)
         case .success(let reply):
