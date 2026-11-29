@@ -197,6 +197,10 @@ if person_in_front A; then
   sleep 0.3
   still A "$start"
   apart A "$start"
+  # Every pointer event of the agent's carries exactly the flags it asked for (none here), whatever
+  # the HID state holds: moves and wheel events made from it once took the person's held keys along.
+  inherited=$(since echo.log "$start" | awk '$1 == "ev" && ($3 == 1 || $3 == 2 || $3 == 3 || $3 == 4 || $3 == 5 || $3 == 6 || $3 == 22) && /mk=1/' | grep -v " mods=0 ")
+  [[ -z $inherited ]] || fail A "the agent's pointer events carried flags it did not ask for: $(head -1 <<< "$inherited")"
   passed "A agent clicks, scrolls, drags and keys leave the pointer, menu bar and front alone"
   # Known, not yet fixed: some routes leave the agent's app believing it is active (its windows look
   # active) after the agent goes quiet. Reported, not counted, until it is fixed.
