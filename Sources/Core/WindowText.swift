@@ -66,7 +66,7 @@ struct WindowText {
         _ run: inout [String], first: inout Revision.Rendered?, depth: Int, parent: ElementID?
     ) {
         guard let node = first else { return }
-        let text = run.count == 1 ? node.text : "text Value: " + run.joined(separator: " ")
+        let text = run.count == 1 ? node.text : "text Value: " + AppInstructions.neutralise(run.joined(separator: " "))
         lines.append(.init(id: node.id, depth: depth, text: text, parent: parent))
         first = nil
         run.removeAll(keepingCapacity: true)
