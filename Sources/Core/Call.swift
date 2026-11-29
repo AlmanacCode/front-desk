@@ -90,6 +90,8 @@ public struct Call: Sendable {
         var notes: [String] = []
         /// Whether the call ends with the state of the current window, and in full.
         var printState = false
+        var explicitState = false
+        var appSelectionPending = false
         var printFull = false
         /// `state --full`: the app's instructions again, for an agent whose context was summarised.
         var repeatInstructions = false
@@ -100,6 +102,7 @@ public struct Call: Sendable {
         /// A final observed action already read the settled window the reply would read again.
         var finalObservation: (at: ContinuousClock.Instant, focus: FocusReading)?
         var screenshot: ScreenshotFile?
+        var lastMenu: Int32?
         var exports: [ScreenshotFile] = []
         /// How long this call has waited for the user so far; the shell's cap covers the whole call.
         var waited: Duration = .zero
@@ -164,19 +167,26 @@ public struct Call: Sendable {
     func perform(_ command: Command, line: Int?, _ run: inout Progress) async throws -> RecentStep? {
         let finder = AppFinder(engine: engine, mac: mac)
         run.finalObservation = nil
+        run.lastMenu = nil
         switch command {
         case .app(let name):
             let finding = clock.now()
             // Checked before the app is opened: an app agents are kept out of is not even launched.
-            let (app, launched) = try await finder.app(named: name, deadline: deadline) {
-                [sessions, session, agent, clock] found in
-                try await sessions.check(found, for: session)
-                guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
-            }
+            let (app, launched, selected) = try await finder.app(
+                named: name, deadline: deadline,
+                canRead: { [sessions] in await !sessions.isProtected($0) },
+                vet: { [sessions, session, agent, clock] found in
+                    try await sessions.check(found, for: session)
+                    guard await sessions.admits(session, agent: agent, at: clock.now()) else {
+                        throw SessionError.stopped
+                    }
+                })
             run.trace.add("app-lookup", since: finding, now: clock.now())
             try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
             let picking = clock.now()
-            var window = try await finder.frontWindow(of: app, deadline: deadline)
+            var window = selected
+            if window == nil { window = try await finder.frontWindow(of: app, deadline: deadline) }
+            if launched { run.notes.append("Opened \(ElementText.clean(app.name)) (PID \(app.pid)).") }
             if window == nil, launched {
                 window = try await firstWindow(of: app, finder)
                 if window == nil { run.opening.insert(app.pid) }
@@ -186,24 +196,37 @@ public struct Call: Sendable {
             run.state.current = SessionState.Focus(app: app, window: window)
             run.printState = true
             run.printFull = true
+            run.appSelectionPending = true
         case .apps:
             run.notes.append(try await appsList())
             return nil
         case .window(let title):
             let current = try currentFocus(run)
-            let window = try await finder.window(titled: title, of: current.app, deadline: deadline)
-            run.state.current = SessionState.Focus(app: current.app, window: window)
+            try await checkTarget(current)
+            let (app, window) = try await finder.window(titled: title, of: current.app, deadline: deadline) {
+                [sessions] in await !sessions.isProtected($0)
+            }
+            try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
+            run.state.apps[app.pid] = app
+            run.state.current = SessionState.Focus(app: app, window: window)
+            run.appSelectionPending = true
             run.printState = true
             run.printFull = run.printFull || run.state.baselines[window] == nil
         case .state(let full, let screenshot):
             _ = try currentFocus(run)
             run.printState = true
+            run.explicitState = true
             run.printFull = run.printFull || full
             run.repeatInstructions = run.repeatInstructions || full
             run.screenshotWithState = run.screenshotWithState || screenshot
         case .find(let words):
             let current = try currentFocus(run)
             let revision = try await read(try current.openWindow(), app: current.app, &run)
+            if run.appSelectionPending, !run.explicitState, !run.acted {
+                run.printState = false
+                run.printFull = false
+                if let instruction = takeInstructions(current.app, &run) { run.notes.append(instruction) }
+            }
             let found = StateText.find(words, in: revision, limit: Limits.findMatches)
             run.state.seen.formUnion(found.shown)
             run.notes.append(found.text)
@@ -217,6 +240,7 @@ public struct Call: Sendable {
             throw CallError.standsAlone(verb: Self.verb(command))
         default:
             let step = try await act(command, line: line, &run)
+            if case .menu = command { run.lastMenu = run.state.current?.app.pid }
             run.acted = true
             run.printState = true
             return step
@@ -332,17 +356,23 @@ public struct Call: Sendable {
         let window = try focus.openWindow()
         try await checkTarget(focus)
         try await checkNotHeld(window)
+        guard !PrivateText.containsSecret(window.title) else { throw CallError.screenshotTitleRedacted }
+        let inStrip = await mac.pointsMiss(window) == .stageStrip
         try files.prepare()
         let tag = await label(&run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
-        let shot: ScreenshotFile
+        let capture: ScreenshotFile
         do {
-            shot = try await engine.screenshot(
+            capture = try await engine.screenshot(
                 window, nameTag: tag, file: files.newFile("shot", extension: "jpg"),
                 longestSide: Self.longestSide(Self.frame(of: window, in: run.state)), deadline: engineDeadline)
         } catch .refused(.screenAccessOff) {
             throw CallError.screenAccessOff
         }
+        let strip = if inStrip { true } else { await mac.pointsMiss(window) == .stageStrip }
+        let shot = ScreenshotFile(
+            path: capture.path, width: capture.width, height: capture.height,
+            notice: strip ? Self.stripScreenshotNotice : nil)
         run.screenshot = shot
         return shot
     }
@@ -364,27 +394,40 @@ public struct Call: Sendable {
         return max(1, Int(limit.rounded(.down)))
     }
 
+    private static let stripScreenshotNotice =
+        CallError.stageStripNotice
+        + " The saved image shows the window contents at capture size."
+
     static func screenshotLine(_ shot: ScreenshotFile, _ window: Window, _ app: App) -> String {
-        "Saved image of \"\(ElementText.clean(window.title))\" in \(ElementText.clean(app.name)): "
+        (shot.notice.map { $0 + "\n" } ?? String())
+            + "Saved image of \"\(ElementText.clean(window.title))\" in \(ElementText.clean(app.name)): "
             + "\(shot.path) (\(shot.width)×\(shot.height) pixels)."
     }
 
     func appsList() async throws -> String {
-        let apps = try await engine.apps(deadline: engineDeadline)
+        let finder = AppFinder(engine: engine, mac: mac)
+        let apps = try await finder.catalog(deadline: engineDeadline)
         var running: [String] = []
         for app in apps where app.isRunning {
+            let name = await label(app)
             if await sessions.isProtected(app) {
-                running.append("  \(await label(app))")
+                running.append("  \(name) — PID \(app.pid)")
                 continue
             }
-            let windows = try await AppFinder(engine: engine, mac: mac).windows(of: app.pid, deadline: engineDeadline)
-                .map(\.window.title).filter { !$0.isEmpty }
-            let titles =
-                windows.isEmpty ? "" : ": " + windows.map { "\"\(ElementText.clean($0))\"" }.joined(separator: ", ")
-            running.append("  \(await label(app))\(titles)")
+            do {
+                let windows = try await finder.windows(of: app.pid, deadline: engineDeadline)
+                let titles = windows.map(\.window.title).filter { !$0.isEmpty }
+                let listed =
+                    titles.isEmpty
+                    ? String() : ": " + titles.map { "\"\(ElementText.clean($0))\"" }.joined(separator: ", ")
+                let count = windows.count == 1 ? "1 window" : "\(windows.count) windows"
+                running.append("  \(name) — PID \(app.pid), \(count)\(listed)")
+            } catch EngineError.refused(.appGone) {
+                continue
+            }
         }
         var installed: [String] = []
-        for app in apps where !app.isRunning {
+        for app in apps where !app.isRunning && !apps.contains(where: { $0.isRunning && finder.same(app, $0) }) {
             installed.append("  \(await label(app))")
         }
         return (["Running:"] + running + ["Installed:"] + installed).joined(separator: "\n")

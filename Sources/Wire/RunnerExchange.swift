@@ -100,13 +100,15 @@ public struct ScriptAppInfo: Sendable, Equatable, Codable {
     public let name: String
     public let bundleId: String
     public let running: Bool
+    public let pid: Int32?
     public let windows: [String]
     public let `protected`: Bool
 
-    public init(name: String, bundleId: String, running: Bool, windows: [String], protected: Bool) {
+    public init(name: String, bundleId: String, running: Bool, pid: Int32? = nil, windows: [String], protected: Bool) {
         self.name = name
         self.bundleId = bundleId
         self.running = running
+        self.pid = pid
         self.windows = windows
         self.protected = `protected`
     }

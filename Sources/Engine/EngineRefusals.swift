@@ -14,6 +14,9 @@ enum EngineRefusals {
         let structured = result["structuredContent"]
         let effect = structured?["effect"]?.stringValue
         let failed = result["isError"]?.boolValue == true
+        // This pre-dispatch refusal also comes from older point tools that omit the effect field.
+        let refusal = classify(structured)
+        if refusal == .screenshotContextMissing { return .refused(refusal) }
         switch effect {
         case "partial", "unknown":
             return .deliveryUnconfirmed
@@ -37,7 +40,7 @@ enum EngineRefusals {
             {
                 return .deliveryUnconfirmed
             }
-            return .refused(classify(structured))
+            return .refused(refusal)
         }
     }
 
@@ -75,6 +78,8 @@ enum EngineRefusals {
             let matches = structured?["matches"]
             let count = matches?.numberValue.map(Int.init) ?? matches?.arrayValue?.count ?? 2
             return .textAmbiguous(count: count)
+        case "screenshot_context_missing", "screenshot_context_stale":
+            return .screenshotContextMissing
         case "screen_recording_not_granted", "direct_capture_consent_required":
             return .screenAccessOff
         case "accessibility_not_granted", "permission_required":
@@ -121,7 +126,8 @@ enum EngineRefusals {
         case .elementGone, .elementCovered, .notSettable, .windowGone, .menuUnavailable, .textNotFound,
             .textAmbiguous, .needsForeground, .notReachable, .notShown:
             return .appGone
-        case .appGone, .appNotFound, .screenAccessOff, .permissionMissing, .screenLocked, .sessionEnded, .other:
+        case .appGone, .appNotFound, .screenAccessOff, .permissionMissing, .screenLocked, .sessionEnded,
+            .screenshotContextMissing, .screenshotTitleRedacted, .other:
             return refusal
         }
     }

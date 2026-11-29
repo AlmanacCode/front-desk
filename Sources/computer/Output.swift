@@ -9,13 +9,13 @@ struct Output {
     let json: Bool
 
     func text(_ text: String) {
-        print(text)
+        FileHandle.standardOutput.write(Data((text + "\n").utf8))
     }
 
     /// Prints a structured result: its JSON with `--json`, else `text`.
     func result(_ value: some Encodable, text: String) {
-        guard json else { return print(text) }
-        print(encoded(value) ?? text)
+        guard json else { return self.text(text) }
+        self.text(encoded(value) ?? text)
     }
 
     /// Prints the Problem and returns the exit status for it.
@@ -26,7 +26,10 @@ struct Output {
 
     /// `error: <detail> [<type>]`, or with `--json` the whole Problem.
     func line(for problem: Problem) -> String {
-        let plain = "error: \(problem.detail) [\(problem.type.rawValue)]"
+        let reason =
+            problem.type == .internalError
+            ? problem.context["reason"]?.stringValue.map { " (reason: \($0))" } ?? String() : String()
+        let plain = "error: \(problem.detail) [\(problem.type.rawValue)]" + reason
         return json ? encoded(problem) ?? plain : plain
     }
 

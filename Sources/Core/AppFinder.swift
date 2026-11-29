@@ -13,28 +13,77 @@ public struct AppFinder: Sendable {
         self.mac = mac
     }
 
-    /// The app named by display name, bundle ID or `.app` path, opened behind the person's app if it
-    /// is not running, and whether this call opened it. `vet` sees the app first and may refuse it,
-    /// before anything opens it. An app that brings itself to the front when it opens is not opened:
-    /// the person opens it.
+    /// A name picks an app family. A PID picks a process. A title picks a running window.
+    /// An installed app opens behind the person's app, unless it would come forward.
     public func app(
-        named name: String, deadline: Deadline, vet: @Sendable (App) async throws -> Void
-    ) async throws -> (app: App, launched: Bool) {
-        let running = matches(name, among: await mac.runningApps(), checkBundleName: false)
-        if running.count == 1, let match = running.first {
-            try await vet(match)
-            return (match, false)
+        named name: String, deadline: Deadline, canRead: @Sendable (App) async -> Bool = { _ in true },
+        vet: @Sendable (App) async throws -> Void
+    ) async throws -> (app: App, launched: Bool, window: Window?) {
+        let running = await mac.runningApps()
+        let pid = Int32(name.hasPrefix("pid:") ? String(name.dropFirst(4)) : name)
+        if let pid, pid > 0 {
+            let listed =
+                if let app = running.first(where: { $0.pid == pid }) { [app] } else {
+                    try await engine.apps(deadline: deadline).filter { $0.pid == pid }
+                }
+            guard let app = listed.first else { throw CallError.appNotFound(name: name) }
+            try await vet(app)
+            return (app, false, nil)
         }
-        let apps = try await engine.apps(deadline: deadline)
-        let distinct = matches(name, among: apps, checkBundleName: true)
-        guard let first = distinct.first else { throw CallError.appNotFound(name: name) }
-        guard distinct.count == 1 else {
-            throw CallError.appAmbiguous(name: name, choices: distinct.map { $0.bundleID ?? $0.path ?? $0.name })
+        var candidates = matches(name, among: running, checkBundleName: false)
+        if candidates.count == 1, let app = candidates.first {
+            try await vet(app)
+            if let window = try await frontWindow(of: app, deadline: deadline) {
+                return (app, false, window)
+            }
         }
-        try await vet(first)
-        if first.isRunning { return (first, false) }
-        if await mac.opensInFront(first) { throw CallError.opensInFront(app: first.name) }
-        return (try await mac.launch(first), true)
+        let catalog = try await catalog(running: running, deadline: deadline)
+        candidates = matches(name, among: catalog, checkBundleName: true)
+        if let first = candidates.first {
+            guard candidates.dropFirst().allSatisfy({ same(first, $0) }) else {
+                let choices = Set(candidates.map { $0.bundleID ?? $0.path ?? $0.name }).sorted()
+                throw CallError.appAmbiguous(name: name, choices: choices)
+            }
+            try await vet(first)
+            if !first.isRunning {
+                if await mac.opensInFront(first) { throw CallError.opensInFront(app: first.name) }
+                return (try await mac.launch(first), true, nil)
+            }
+            if candidates.count > 1 {
+                for app in candidates {
+                    try await vet(app)
+                    do {
+                        if let window = try await frontWindow(of: app, deadline: deadline) {
+                            return (app, false, window)
+                        }
+                    } catch EngineError.refused(.appGone) {
+                        continue
+                    }
+                }
+            }
+            return (first, false, nil)
+        }
+
+        let windows = try await titledWindows(in: catalog.filter(\.isRunning), deadline: deadline, canRead: canRead)
+        let matches = Self.titleMatches(name, in: windows.map(\.window))
+        guard let window = matches.first else { throw CallError.appNotFound(name: name) }
+        guard matches.count == 1, let app = catalog.first(where: { $0.pid == window.pid }) else {
+            throw CallError.appAmbiguous(name: name, choices: matches.map { "pid:\($0.pid)" })
+        }
+        try await vet(app)
+        return (app, false, window)
+    }
+
+    func catalog(deadline: Deadline) async throws -> [App] {
+        try await catalog(running: mac.runningApps(), deadline: deadline)
+    }
+
+    private func catalog(running: [App], deadline: Deadline) async throws -> [App] {
+        let listed = try await engine.apps(deadline: deadline)
+        let runningPIDs = Set(running.map(\.pid))
+        let all = running + listed.filter { !runningPIDs.contains($0.pid) }
+        var seenPIDs: Set<Int32> = []
+        return all.filter { !$0.isRunning || seenPIDs.insert($0.pid).inserted }
     }
 
     private func matches(_ name: String, among apps: [App], checkBundleName: Bool) -> [App] {
@@ -51,10 +100,10 @@ public struct AppFinder: Sendable {
                 ? apps.filter { app in
                     app.path.flatMap(DisplayName.bundleName(ofPath:)).map(DisplayName.key) == key
                 } : [])
-        // One app can be listed twice, once running and once installed.
-        var distinct: [App] = []
-        for app in candidates.sorted(by: { $0.isRunning && !$1.isRunning })
-        where !distinct.contains(where: { same($0, app) }) {
+        // Drop duplicate installed entries and keep every running instance of an app.
+        let running = candidates.filter(\.isRunning).sorted { $0.pid < $1.pid }
+        var distinct = running
+        for app in candidates where !app.isRunning && !distinct.contains(where: { same($0, app) }) {
             distinct.append(app)
         }
         return distinct
@@ -106,18 +155,47 @@ public struct AppFinder: Sendable {
         return newest.window
     }
 
-    /// A window of the app by title: exact, then ignoring case, then containing the words.
-    public func window(titled title: String, of app: App, deadline: Deadline) async throws -> Window {
-        let listings = try await windows(of: app.pid, deadline: deadline)
-        let key = DisplayName.key(title)
-        let match =
-            listings.first { $0.window.title == title }
-            ?? listings.first { DisplayName.key($0.window.title) == key }
-            ?? listings.first { DisplayName.key($0.window.title).contains(key) }
-        guard let match else {
-            throw CallError.windowNotFound(app: app.name, title: title, titles: listings.map(\.window.title))
+    /// Searches the selected process first and its siblings for the best title match.
+    public func window(
+        titled title: String, of app: App, deadline: Deadline, canRead: @Sendable (App) async -> Bool = { _ in true }
+    ) async throws -> (app: App, window: Window) {
+        let current = try await titledWindows(in: [app], deadline: deadline, canRead: canRead)
+        if let exact = current.map(\.window).first(where: {
+            DisplayName.key(PrivateText.redact($0.title)) == DisplayName.key(title)
+        }) {
+            return (app, exact)
         }
-        return match.window
+        let siblings = try await catalog(deadline: deadline)
+            .filter { $0.isRunning && $0.pid != app.pid && same(app, $0) }
+        let family = [app] + siblings.sorted { $0.pid < $1.pid }
+        let listings = current + (try await titledWindows(in: siblings, deadline: deadline, canRead: canRead))
+        let windows = listings.map(\.window)
+        guard let match = Self.titleMatches(title, in: windows).first,
+            let owner = family.first(where: { $0.pid == match.pid })
+        else {
+            throw CallError.windowNotFound(app: app.name, title: title, titles: windows.map(\.title))
+        }
+        return (owner, match)
+    }
+
+    private func titledWindows(
+        in apps: [App], deadline: Deadline, canRead: @Sendable (App) async -> Bool
+    ) async throws -> [WindowListing] {
+        var listings: [WindowListing] = []
+        for app in apps where await canRead(app) {
+            do {
+                listings += try await windows(of: app.pid, deadline: deadline)
+            } catch EngineError.refused(.appGone) {
+                continue
+            }
+        }
+        return listings
+    }
+
+    private static func titleMatches(_ title: String, in windows: [Window]) -> [Window] {
+        let key = DisplayName.key(title)
+        let exact = windows.filter { DisplayName.key(PrivateText.redact($0.title)) == key }
+        return exact.isEmpty ? windows.filter { DisplayName.key(PrivateText.redact($0.title)).contains(key) } : exact
     }
 
     /// The app's windows with their titles, sheets left out: each is part of its owner's tree.
@@ -196,8 +274,8 @@ public struct AppFinder: Sendable {
         }
     }
 
-    private func same(_ a: App, _ b: App) -> Bool {
+    func same(_ a: App, _ b: App) -> Bool {
         if let one = a.bundleID, let other = b.bundleID { return one == other }
-        return a.path != nil && a.path == b.path
+        return a.pid == b.pid && a.isRunning || (a.path != nil && a.path == b.path)
     }
 }

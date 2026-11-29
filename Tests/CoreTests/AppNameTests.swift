@@ -34,6 +34,28 @@ struct AppNameTests {
         #expect(await engine.launched.isEmpty)
     }
 
+    @Test func theWindowedInstanceWinsAndEveryProcessIsStillAddressable() async throws {
+        let engine = ScriptedEngine()
+        let first = App(pid: 98, name: "Fixture", bundleID: "test.fixture")
+        let second = App(pid: 99, name: "Fixture", bundleID: "test.fixture")
+        let title = "Scratch https://example.test/page?token=fixture-secret&view=small"
+        let win = Window(pid: second.pid, number: 90, title: title)
+        await engine.adding([first, second])
+        await engine.listingAlso([WindowListing(window: win, zIndex: 1, onScreen: true)])
+        let finder = AppFinder(engine: engine, mac: .calm())
+        let deadline = Deadline(fromNow: .seconds(5))
+        let catalog = try await finder.catalog(deadline: deadline)
+        #expect(catalog.filter { $0.bundleID == first.bundleID }.map(\.pid) == [98, 99])
+        #expect(try await finder.app(named: "Fixture", deadline: deadline) { _ in }.app == second)
+        let byPID = try await finder.app(named: "pid:98", deadline: deadline) { _ in }
+        #expect(byPID.app == first && !byPID.launched)
+        let selected = try await finder.window(titled: "view=small", of: first, deadline: deadline)
+        #expect(selected.app == second && selected.window == win)
+        let byTitle = try await finder.app(named: PrivateText.redact(title), deadline: deadline) { _ in }
+        #expect(byTitle.window == win && !byTitle.launched)
+        #expect(PrivateText.redact(title) == "Scratch https://example.test/page?token=[redacted]&view=small")
+    }
+
     @Test func anInvisibleMarkLeavesTheName() {
         #expect(whatsApp.name == "WhatsApp")
         #expect(DisplayName.visible("\u{2068}Founders\u{2069} ") == "Founders")

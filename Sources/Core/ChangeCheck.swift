@@ -71,7 +71,12 @@ public enum ChangeCheck {
         let person = actor != .app
         // A page title can count new messages ("(3) Inbox"); only a person's change of title counts
         // as going to another document. A new address is another page, whoever opened it.
-        if saw.addresses != now.addresses || (person && saw.title != now.window.title) {
+        // A bare AX window has no address until the app publishes its tree. With the same
+        // title and frame and no person input, the first address is an observation, not a move.
+        let treeAppeared =
+            actor == .app && saw.texts.count <= 1 && saw.addresses.isEmpty
+            && saw.title == now.window.title && saw.frame == frame(of: now)
+        if (!treeAppeared && saw.addresses != now.addresses) || (person && saw.title != now.window.title) {
             return .navigated(byPerson: person)
         }
         switch kind {

@@ -8,6 +8,8 @@ public import Wire
 /// the 1-based batch line, absent for a single command.
 public enum CallError: Error, Sendable, Equatable {
     case screenAccessOff
+    case screenshotContextMissing
+    case screenshotTitleRedacted
     case appNotFound(name: String)
     case appAmbiguous(name: String, choices: [String])
     case appNotChosen
@@ -51,15 +53,26 @@ public enum CallError: Error, Sendable, Equatable {
                 .invalidCommand,
                 detail: "`\(verb)` can't be a line in a batch, so nothing ran. Run `computer \(verb)` on its own.")
         case .screenAccessOff: .screenAccessOff
+        case .screenshotContextMissing:
+            Problem(
+                .screenshotContextMissing,
+                detail: "Front Desk has no current screenshot for this window, so the point was not sent. "
+                    + "Take a new screenshot and use its coordinates.")
+        case .screenshotTitleRedacted:
+            Problem(
+                .screenshotTitleRedacted,
+                detail: "This window title contains a possible secret. Use the window's text and element actions.")
         case .appNotFound(let name):
             Problem(
                 .appNotFound,
-                detail: "No app named “\(name)” is installed, so nothing ran. Run `computer apps` and use a name "
+                detail:
+                    "No app named “\(PrivateText.redact(name))” is installed, so nothing ran. Run `computer apps` and use a name "
                     + "from that list.")
         case .appAmbiguous(let name, let choices):
             Problem(
                 .appAmbiguous,
-                detail: "Several apps are named “\(name)”, so nothing ran. Use one of these instead: "
+                detail:
+                    "Several apps are named “\(PrivateText.redact(name))”, so nothing ran. Use one of these instead: "
                     + choices.joined(separator: ", ") + ".")
         case .appNotChosen:
             Problem(.appNotChosen, detail: "No app is chosen yet, so nothing ran. Run `computer app <name>` first.")
@@ -75,10 +88,11 @@ public enum CallError: Error, Sendable, Equatable {
         case .windowNotFound(let app, let title, let titles):
             Problem(
                 .windowNotFound,
-                detail: "\(app) has no window titled “\(title)”, so nothing ran. "
+                detail: "\(app) has no window titled “\(PrivateText.redact(title))”, so nothing ran. "
                     + (titles.isEmpty
                         ? "It has no other windows."
-                        : "Its windows are " + titles.map { "“\($0)”" }.joined(separator: ", ") + "."))
+                        : "Its windows are " + titles.map { "“\(PrivateText.redact($0))”" }.joined(separator: ", ")
+                            + "."))
         case .elementGone(let id, let app, let line):
             Problem(
                 .elementGone,
@@ -118,7 +132,7 @@ public enum CallError: Error, Sendable, Equatable {
         case .actionNotFound(let id, let name, let available):
             Problem(
                 .actionNotFound,
-                detail: "Element \(id) has no action “\(name)”, so nothing ran. "
+                detail: "Element \(id) has no action “\(PrivateText.redact(name))”, so nothing ran. "
                     + (available.isEmpty
                         ? "It has no secondary actions; click it instead."
                         : "Use one listed after “Secondary Actions:” on its line: "
@@ -150,6 +164,10 @@ public enum CallError: Error, Sendable, Equatable {
                 .needsFront,
                 detail: "\(app) brings itself to the front when it opens, so Front Desk did not open it: Front Desk "
                     + "never brings an app forward. Ask the user to open \(app), then run `computer app \(app)` again.")
+        case .pointsMiss(let app, .stageStrip):
+            Problem(
+                .windowInStageManagerStrip,
+                detail: Self.stageStripNotice + " Ask the user to click \(app) into the stage.")
         case .pointsMiss(let app, let why):
             Problem(
                 .needsFront,
@@ -170,6 +188,10 @@ public enum CallError: Error, Sendable, Equatable {
                 effect: ran > 0 ? .partial : .none)
         }
     }
+
+    static let stageStripNotice =
+        "Stage Manager shows this window as a thumbnail in its strip. "
+        + "Pixel, key and text input cannot reach it. Use element actions."
 
     private static func placement(_ why: PointsMiss, app: String) -> String {
         switch why {

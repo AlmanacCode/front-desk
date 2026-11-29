@@ -7,7 +7,7 @@ import Wire
 
 @testable import Core
 
-/// A window in Stage Manager's strip is read and acted on in place by its elements and keys; a
+/// A window in Stage Manager's strip is read and acted on in place by its elements; a
 /// point in its screenshot is refused before anything is sent, since the strip shows it elsewhere.
 struct StageStripTests {
     private let agent = Agent(name: "Codex", process: ProcessIdentity(pid: 100, startMicroseconds: 1))
@@ -34,7 +34,13 @@ struct StageStripTests {
     func pixelInputToADisplacedWindowIsRefusedWithNothingSent(placement: PointsMiss) async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
-        _ = await run("app Notes", .app(name: "Notes"), engine, sessions, placement: placement)
+        let opened = await run("app Notes", .app(name: "Notes"), engine, sessions, placement: placement)
+        if placement == .stageStrip {
+            #expect(opened.output.hasPrefix("Stage Manager shows this window as a thumbnail"))
+            let shot = await run("screenshot", .screenshot(file: nil), engine, sessions, placement: placement)
+            #expect(shot.output.hasPrefix("Stage Manager shows this window as a thumbnail"))
+            #expect(shot.screenshot?.notice?.contains("at capture size") == true)
+        }
         let point = ScreenshotPoint(x: 40, y: 40)
         for (text, command) in [
             ("click 40,40", Command.click(target: .point(at: point), options: Click())),
@@ -42,7 +48,8 @@ struct StageStripTests {
             ("drag 40,40 50,50", .drag(from: point, to: ScreenshotPoint(x: 50, y: 50))),
         ] {
             let reply = await run(text, command, engine, sessions, placement: placement)
-            #expect(reply.problem?.type == .needsFront, "\(text)")
+            let expected: ProblemType = placement == .stageStrip ? .windowInStageManagerStrip : .needsFront
+            #expect(reply.problem?.type == expected, "\(text)")
             #expect(reply.problem?.effect == Problem.Effect.none)
             let detail =
                 switch placement {
@@ -56,8 +63,12 @@ struct StageStripTests {
         #expect(await engine.inputs.isEmpty)
         if placement == .stageStrip {
             let typed = await run("type hi", .type(text: "hi"), engine, sessions, placement: placement)
-            #expect(typed.problem == nil)
-            #expect(await engine.inputs == [.type("hi")])
+            let key = await run(
+                "key Escape", .key(chords: [KeyChord(key: .named(.escape))]), engine, sessions,
+                placement: placement)
+            #expect(typed.problem?.type == .windowInStageManagerStrip)
+            #expect(key.problem?.type == .windowInStageManagerStrip)
+            #expect(await engine.inputs.isEmpty)
         }
     }
 }

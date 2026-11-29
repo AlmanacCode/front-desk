@@ -149,10 +149,23 @@ extension Call {
 
     /// The app and window used last, held for the session, once the input may go there.
     private func current(_ run: inout Progress, for kind: InputKind) async throws -> SessionState.Focus {
+        if kind == .point, run.state.current == nil { throw CallError.screenshotContextMissing }
         let focus = try currentFocus(run)
+        if kind == .point { try await checkPlacement(.point, focus) }
+        if kind == .keyboard || kind == .menu { try await checkPlacement(.keyboard, focus) }
         try await sessions.acquire(focus.app, for: session, agent: agent, at: clock.now())
         try await clearToAct(focus, &run, for: kind)
         return focus
+    }
+
+    private enum PlacementCheck {
+        case point, keyboard
+    }
+
+    private func checkPlacement(_ kind: PlacementCheck, _ focus: SessionState.Focus) async throws {
+        if let window = focus.window, let why = await mac.pointsMiss(window), kind == .point || why == .stageStrip {
+            throw CallError.pointsMiss(app: focus.app.name, why: why)
+        }
     }
 
     private enum ExpectedEffect {
@@ -334,8 +347,10 @@ extension Call {
         // A strip window is drawn as a thumbnail elsewhere than its frame, and a window on another
         // desktop is not drawn at all: a point in its picture lands elsewhere (mouse down and up
         // were measured at different places), so it is refused, never sent and hoped for.
-        if input.isPixel, let window = focus.window, let why = await mac.pointsMiss(window) {
-            throw CallError.pointsMiss(app: focus.app.name, why: why)
+        if input.isPixel {
+            try await checkPlacement(.point, focus)
+        } else if !input.reachesHiddenApp {
+            try await checkPlacement(.keyboard, focus)
         }
         try await checkTarget(focus)
         if !yielded { try await clearToAct(focus, &run, for: nil) }
@@ -402,6 +417,12 @@ extension Call {
     ) async throws {
         try await checkTarget(focus)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
+        // Placement can change while waiting for the person or preparing the input.
+        if input.isPixel {
+            try await checkPlacement(.point, focus)
+        } else if !input.reachesHiddenApp {
+            try await checkPlacement(.keyboard, focus)
+        }
         let keysTakeKeyboard = await keysNeedFront(input, focus, run)
         if input.needsFront || keysTakeKeyboard { throw EngineError.refused(.needsForeground) }
         guard deadline.remaining > .zero else { throw EngineError.appUnavailable }
@@ -412,6 +433,7 @@ extension Call {
         do {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
         } catch .refused(.needsForeground) {
+            try await checkPlacement(.keyboard, focus)
             // A hidden app would have to be shown first, which is the person's alone: say that.
             if await mac.isHidden(focus.app.pid) { throw CallError.appHidden(app: focus.app.name, line: nil) }
             throw EngineError.refused(.needsForeground)

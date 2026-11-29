@@ -101,7 +101,9 @@ public enum StateText {
         }
 
         if let text = focus.selectedText, !text.isEmpty {
-            parts.append("Text selection:\n```\n\(AppInstructions.neutralise(text))\n```\n\n\(selectionNote)")
+            parts.append(
+                "Text selection:\n```\n\(AppInstructions.neutralise(PrivateText.redact(text)))\n```\n\n\(selectionNote)"
+            )
         } else {
             let selected = Set(focus.selected.compactMap { match($0.role, $0.frame, in: revision) })
             let lines = revision.lines.filter { selected.contains($0.id) }

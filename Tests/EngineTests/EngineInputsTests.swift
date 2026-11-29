@@ -15,6 +15,17 @@ struct EngineInputsTests {
         EngineInputs.call(for: input, to: .window(window), pixels: pixels ?? window)
     }
 
+    @Test func missingScreenshotContextIsAPreDispatchRefusal() {
+        let result: JSONValue = .object([
+            "isError": .bool(true),
+            "structuredContent": .object(["code": .string("screenshot_context_missing")]),
+        ])
+        let problem = EngineRefusals.failure(in: result, tool: "click", pointClick: true)?.problem
+        #expect(problem?.type == .screenshotContextMissing)
+        #expect(problem?.effect == Problem.Effect.none)
+        #expect(problem?.detail.contains("Take a new screenshot") == true)
+    }
+
     @Test func anAppWithNoWindowIsNamedByItsPidAloneForItsMenuBar() {
         let new = EngineInputs.call(for: .menu(["File", "New"]), to: .app(7), pixels: nil)
         #expect(new.0 == "invoke_menu")

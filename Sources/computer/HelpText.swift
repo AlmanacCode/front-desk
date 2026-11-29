@@ -16,12 +16,12 @@ enum HelpText {
           JS
 
         Pick an app (prints its window)
-          app <name>               TextEdit, "Google Chrome", a bundle ID or an .app path.
-                                   Opens it behind the user's app if needed; an app that comes
-                           forward when it opens is left for the user to open.
-          apps                     running and installed apps, with their windows. Agents are
-                                   kept out of apps marked (protected)
-          window <title>           switch to another window of the current app
+          app <name|pid|title>     name, bundle ID, .app path, PID (e.g. pid:123), or a window title.
+                                   A running instance with a window wins. Opens an app behind
+                                   the user's app if needed. The user opens apps that come forward.
+          apps                     running processes with PIDs and windows, and installed apps.
+                                   Agents are kept out of apps marked (protected).
+          window <title>           switch to a matching window across the app's processes
 
         Read
           state                    what changed since your last output

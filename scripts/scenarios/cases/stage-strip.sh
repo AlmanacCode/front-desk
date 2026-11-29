@@ -9,9 +9,17 @@ read -r thumb_w thumb_h <<<"$("$helper" window-sized "$(cat "$target/Alpha.windo
 (( thumb_w < native_w * 7 / 10 && thumb_h < native_h * 7 / 10 )) || fail "fixture is not in the strip"
 keyboard_is_mine
 target_window
+contains 'Stage Manager shows this window as a thumbnail'
 snapshot Alpha
-(( w > thumb_w * 2 && h > thumb_h * 2 )) || fail "capture was thumbnail-sized: ${w}×${h}"
-fd click "$((w * 35 / 100)),$((h * 84 / 100))"
-within is_value "$target/Alpha.clicks" 1
+contains 'window contents at capture size'
+refusal window_in_stage_manager_strip click 25,50
+refusal window_in_stage_manager_strip key Escape
+refusal window_in_stage_manager_strip type scratch
+refusal window_in_stage_manager_strip scroll 25,50 down
+refusal window_in_stage_manager_strip drag 25,50 35,60
+equals "$target/Alpha.clicks" 0
+id 'Stamp Alpha'
+fd click "$found"
+within is_value "$target/Alpha.presses" 1
 keyboard_is_mine
-evidence="strip bounds ${thumb_w}×${thumb_h}, screenshot ${w}×${h}, exact canvas hit with no foreground switch"
+evidence="strip bounds ${thumb_w}×${thumb_h}; five unsafe input routes refused, semantic stamp delivered"

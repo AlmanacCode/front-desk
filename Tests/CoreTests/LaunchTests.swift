@@ -42,6 +42,7 @@ struct LaunchTests {
         let reply = await run("Clock", engine)
         #expect(reply.problem == nil)
         #expect(await engine.launched.count == 1)
+        #expect(reply.output.contains("Opened Notes (PID 7)."))
         #expect(reply.output.contains("standard window"))
         #expect(clock.now - started < Timing.launchWindow)
     }
