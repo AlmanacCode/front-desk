@@ -49,6 +49,8 @@ enum HelpText {
                                    options: --before  --after  --prefix <text>  --suffix <text>
           action <id> <name>       run one of the element's "Secondary Actions", e.g. action 7 Raise
           menu <item> > <item>     choose from the app's menu bar, e.g. menu File > Save As…
+          menu <id> > <item>       open the pop-up, menu button or page menu <id> and choose
+                                   its item in one call, e.g. menu 12 > Office supplies
 
         Arguments
           <id>     the number that starts an element line. IDs never repeat in a conversation, so
@@ -73,7 +75,9 @@ enum HelpText {
           password, card number or one-time code yourself.
           wait [ask] [--for 30m]   wait for their answer, then print what changed. Exits 75
                                    while they have not answered yet: run it again, and don't
-                                   end your turn. 77 [declined_by_person]: they said not now.
+                                   end your turn, unless it says the person is away: then do
+                                   other work or tell your user. 77 [declined_by_person]: they
+                                   said not now.
           ask <reason> [--until-gone <id>] <words>
                                    ask them yourself, then wait. Reasons: sign-in, captcha,
                                    payment, step. Done once element <id> is gone, if given

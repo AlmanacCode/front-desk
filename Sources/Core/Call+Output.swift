@@ -102,8 +102,15 @@ extension Call {
         if let note = run.external[focus.app.pid]?.text { parts.append(note) }
         if commit { run.external[focus.app.pid] = nil }
         guard let revision else {
-            let opening = run.opening.contains(focus.app.pid)
-            parts.append(opening ? StateText.opening(app: focus.app.name) : StateText.noWindow(app: focus.app.name))
+            let text =
+                if run.opening.contains(focus.app.pid) {
+                    StateText.opening(app: focus.app.name)
+                } else if run.windowlessInput.contains(focus.app.pid) {
+                    StateText.noWindowYet(app: focus.app.name)
+                } else {
+                    StateText.noWindow(app: focus.app.name)
+                }
+            parts.append(text)
             return parts.joined(separator: "\n")
         }
         var started = clock.now()
@@ -186,6 +193,9 @@ extension Call {
         {
             focus = moved(focus, to: shown.window, &run)
         }
+        if focus.window == nil, !exactWindow, run.windowlessInput.contains(focus.app.pid) {
+            focus = moved(focus, to: try await newWindow(of: focus.app, finder), &run)
+        }
         guard let window = focus.window else { return (focus, nil) }
         let readLimit =
             exactWindow
@@ -205,6 +215,19 @@ extension Call {
             focus = moved(focus, to: try await finder.frontWindow(of: focus.app, deadline: deadline), &run)
             guard let front = focus.window else { return (focus, nil) }
             return (focus, try await read(front, app: focus.app, &run))
+        }
+    }
+
+    /// The window an input to a windowless app opened, once the app lists it: New answers before
+    /// the document's window is on screen.
+    private func newWindow(of app: App, _ finder: AppFinder) async throws -> Window? {
+        let started = clock.now()
+        while true {
+            if let window = try await finder.frontWindow(of: app, deadline: deadline) { return window }
+            guard clock.now() - started < Timing.newWindow, deadline.remaining > Timing.launchReserve else {
+                return nil
+            }
+            try await clock.sleep(Timing.launchPoll)
         }
     }
 

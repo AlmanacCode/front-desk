@@ -62,6 +62,13 @@ enum HostMac {
             onScreenWindows: { pid in
                 Set(WindowList.onScreen().lazy.filter { $0.pid == pid && $0.layer == 0 }.map(\.number))
             },
-            clipboard: GeneralPasteboard.clipboard)
+            clipboard: GeneralPasteboard.clipboard,
+            personIdle: {
+                // Hardware input only: agents' events are posted to processes and never reach the
+                // HID system state. Every input event type (C's kCGAnyInputEventType).
+                guard let any = CGEventType(rawValue: ~0) else { return nil }
+                let seconds = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)
+                return seconds.isFinite && seconds >= 0 ? .milliseconds(Int(seconds * 1000)) : nil
+            })
     }
 }

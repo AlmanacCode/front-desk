@@ -99,6 +99,9 @@ public struct Call: Sendable {
         var acted = false
         /// Apps this call opened that had not drawn a window yet when it looked.
         var opening: Set<Int32> = []
+        /// Apps this call sent input to while they had no window open: a New command's window may
+        /// still be on its way when the output looks.
+        var windowlessInput: Set<Int32> = []
         /// A final observed action already read the settled window the reply would read again.
         var finalObservation: (at: ContinuousClock.Instant, focus: FocusReading)?
         var screenshot: ScreenshotFile?
@@ -153,7 +156,8 @@ public struct Call: Sendable {
                 let problem =
                     await stoppedMeanwhile(error)
                     ? SessionError.stopped.problem
-                    : Self.problem(for: error, line: number, app: run.state.current?.app.name)
+                    : Self.problem(
+                        for: error, line: number, app: run.state.current?.app.name, presence: presence())
                 if problem.type == .outcomeUnknown {
                     await sessions.note(.mayNotHaveRun, app: run.state.current?.app.name, session: session)
                 }
@@ -459,13 +463,13 @@ public struct Call: Sendable {
             instance: problem.instance)
     }
 
-    static func problem(for error: any Error, line: Int?, app: String?) -> Problem {
+    static func problem(for error: any Error, line: Int?, app: String?, presence: Presence = .here) -> Problem {
         switch error {
         case let error as CallError: return error.problem
         case let error as SessionError: return error.problem
         case let error as InputError: return error.problem
         case let error as KeyboardError: return error.problem
-        case let error as AskError: return error.problem
+        case let error as AskError: return error.problem(presence: presence)
         case let error as EngineError: return engineProblem(error, line: line, app: app)
         default:
             Log.sessions.error("A call failed: \(error, privacy: .private)")
@@ -481,6 +485,7 @@ public struct Call: Sendable {
         switch error {
         case .refused(.appGone): return CallError.appQuit(app: app).problem
         case .refused(.windowGone): return CallError.windowNotOpen(app: app).problem
+        case .refused(.windowRequired): return CallError.inputNeedsWindow(app: app).problem
         case .refused(.needsForeground), .refused(.notReachable):
             return CallError.needsFront(app: app, line: line).problem
         case .refused(.notShown): return CallError.appHidden(app: app, line: line).problem

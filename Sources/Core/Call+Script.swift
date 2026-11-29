@@ -106,7 +106,7 @@ extension Call {
             let problem =
                 await stoppedMeanwhile(error)
                 ? SessionError.stopped.problem
-                : Self.problem(for: error, line: nil, app: run.state.current?.app.name)
+                : Self.problem(for: error, line: nil, app: run.state.current?.app.name, presence: presence())
             if let command, command.acts, problem.effect == .unknown, let app = run.state.current?.app.name {
                 run.script.actions.append(ScriptProgress.Action(line: command.line, app: app, outcomeUnknown: true))
             }
@@ -302,6 +302,10 @@ extension Call {
             return .done(value: .text(text: text), printed: emit)
         case .click, .set, .type, .paste, .key, .scroll, .drag, .select, .action, .menu:
             try await note(act(command, line: nil, &run, keyboardTarget: keyboardTarget), &run)
+            // What the action's check found ("No visible change yet after clicking “×”") is printed
+            // where it happened, before the state that follows the code.
+            run.script.printed.append(contentsOf: run.notes)
+            run.notes = []
             guard let focus = run.state.current else { return .done(value: .none, printed: false) }
             run.script.actions.append(ScriptProgress.Action(line: command.line, app: focus.app.name))
             if let index = run.script.acted.firstIndex(where: { $0.app.pid == focus.app.pid }) {

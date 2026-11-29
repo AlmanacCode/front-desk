@@ -20,13 +20,21 @@ enum EngineRefusals {
         switch effect {
         case "partial", "unknown":
             return .deliveryUnconfirmed
-        case "suspected_noop" where !failed && !explicitAction && checksEffect(tool):
+        case "suspected_noop" where !failed:
+            // Delivered, and the engine saw nothing change: many inputs change nothing visible (an
+            // operator key, Raise, Scroll To Visible). The call says so beside the state.
             return .effectUnverified
         case "suspected_noop":
             return .deliveryUnconfirmed
         case "unverifiable" where failed:
             return .deliveryUnconfirmed
         default:
+            // The input ran and only the engine's report of it failed (its result did not fit its
+            // own record): "the tool may have executed". A windowless File > New lands here while
+            // it opens the window. Never "nothing ran"; the call reads what happened.
+            if failed, structured?["execution_state"]?.stringValue == "unknown" {
+                return .effectUnverified
+            }
             guard failed || effect == "refused" || structured?["status"]?.stringValue == "refused" else {
                 if effect != "confirmed",
                     pointClick || !explicitAction && checksEffect(tool) && effect == "unverifiable"
@@ -64,6 +72,9 @@ enum EngineRefusals {
             return .notSettable
         case "window_id_not_found", "px_window_not_found", "window_not_found":
             return .windowGone
+        case "window_target_not_found":
+            // An input that needs a window, to an app with none open: nothing was sent.
+            return .windowRequired
         case "ax_window_unresolved", "off_space_or_ax_unresolved":
             return .notReachable
         case "pid_not_found", "process_not_found", "app_not_running":
@@ -123,8 +134,8 @@ enum EngineRefusals {
     static func forProcess(_ refusal: EngineError.Refusal, running: Bool) -> EngineError.Refusal {
         guard !running else { return refusal }
         switch refusal {
-        case .elementGone, .elementCovered, .notSettable, .windowGone, .menuUnavailable, .textNotFound,
-            .textAmbiguous, .needsForeground, .notReachable, .notShown:
+        case .elementGone, .elementCovered, .notSettable, .windowGone, .windowRequired, .menuUnavailable,
+            .textNotFound, .textAmbiguous, .needsForeground, .notReachable, .notShown:
             return .appGone
         case .appGone, .appNotFound, .screenAccessOff, .permissionMissing, .screenLocked, .sessionEnded,
             .screenshotContextMissing, .screenshotTitleRedacted, .other:

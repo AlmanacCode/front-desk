@@ -114,6 +114,31 @@ struct EngineInputsTests {
         #expect(EngineRefusals.failure(in: failure, tool: "click") == .deliveryUnconfirmed)
     }
 
+    /// "Nothing ran" must be true: an engine report that failed after the input ran is a delivered
+    /// input, a suspected no-op is a delivered input, and only a pid-only input refused for want of a
+    /// window sent nothing.
+    @Test func onlyAnInputThatWasNotSentReadsAsNothingRan() {
+        let mismatch = JSONValue.object([
+            "isError": .bool(true),
+            "structuredContent": .object([
+                "code": .string("action_outcome_mismatch"), "execution_state": .string("unknown"),
+            ]),
+        ])
+        #expect(EngineRefusals.failure(in: mismatch, tool: "invoke_menu") == .effectUnverified)
+        let windowless = JSONValue.object([
+            "isError": .bool(true),
+            "structuredContent": .object(["code": .string("window_target_not_found"), "effect": .string("refused")]),
+        ])
+        #expect(EngineRefusals.failure(in: windowless, tool: "hotkey") == .refused(.windowRequired))
+        let noop = JSONValue.object(["structuredContent": .object(["effect": .string("suspected_noop")])])
+        #expect(EngineRefusals.failure(in: noop, tool: "click", explicitAction: true) == .effectUnverified)
+        #expect(EngineRefusals.failure(in: noop, tool: "press_key") == .effectUnverified)
+        let failedNoop = JSONValue.object([
+            "isError": .bool(true), "structuredContent": .object(["effect": .string("suspected_noop")]),
+        ])
+        #expect(EngineRefusals.failure(in: failedNoop, tool: "click") == .deliveryUnconfirmed)
+    }
+
     @Test func pointClickNeedsReceiverEvidenceToSucceed() {
         let posted = JSONValue.object(["structuredContent": .object(["effect": .string("unverifiable")])])
         #expect(EngineRefusals.failure(in: posted, tool: "click", pointClick: true) == .effectUnverified)

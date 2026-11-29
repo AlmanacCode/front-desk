@@ -63,7 +63,9 @@ struct CallTests {
         #expect(shot.screenshot == nil)
     }
 
-    @Test func aClickWithoutDeliveryEvidenceNeedsAVisibleChange() async {
+    /// Calculator's × changes nothing on screen. The click was delivered: the agent gets the state
+    /// and a note, never `outcome_unknown`, and a batch goes on.
+    @Test func aClickWithNoVisibleEffectRunsAndSaysSoBesideTheState() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
@@ -71,8 +73,9 @@ struct CallTests {
 
         await engine.failing(at: 0, with: .effectUnverified)
         let unchanged = await call([click], engine: engine, sessions: sessions).run()
-        #expect(unchanged.problem?.type == .outcomeUnknown)
-        #expect(unchanged.ran.isEmpty)
+        #expect(unchanged.problem == nil)
+        #expect(unchanged.ran == [click.text])
+        #expect(unchanged.output.contains("No visible change yet after clicking"))
         #expect(unchanged.output.contains("No changes in window"))
         #expect(await engine.inputs.count == 1)
 
@@ -81,11 +84,38 @@ struct CallTests {
         let changed = await call([click], engine: engine, sessions: sessions).run()
         #expect(changed.problem == nil)
         #expect(changed.output.contains("Another document"))
+        #expect(!changed.output.contains("No visible change"))
         #expect(await engine.inputs.count == 2)
     }
 
+    @Test func aBatchGoesOnAfterAnInputWithNoVisibleEffect() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let first = line("click 2", .click(target: .element(id: ElementID(2)), options: Click()))
+        let second = line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))
+        await engine.failing(at: 0, with: .effectUnverified)
+        let reply = await call([first, second], engine: engine, sessions: sessions).run()
+        #expect(reply.problem == nil)
+        #expect(reply.ran == [first.text, second.text])
+        #expect(reply.output.contains("No visible change yet after clicking"))
+        #expect(await engine.inputs.count == 2)
+    }
+
+    /// Only a delivery that may not have happened is `outcome_unknown`.
+    @Test func anUncertainDeliveryIsStillOutcomeUnknown() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.failing(at: 0, with: .deliveryUnconfirmed)
+        let click = line("click 2", .click(target: .element(id: ElementID(2)), options: Click()))
+        let reply = await call([click], engine: engine, sessions: sessions).run()
+        #expect(reply.problem?.type == .outcomeUnknown)
+        #expect(reply.ran.isEmpty)
+    }
+
     @Test(arguments: [false, true], [false, true])
-    func selectionAloneDoesNotConfirmClickingAWebRow(advertisesPress: Bool, clickLabel: Bool) async {
+    func aWebRowThatOnlyGotSelectedSaysItDidNotOpen(advertisesPress: Bool, clickLabel: Bool) async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         func sidebar(selected: Bool) -> Element {
@@ -108,13 +138,15 @@ struct CallTests {
         let id = clickLabel ? 6 : 5
         let click = line("click \(id)", .click(target: .element(id: ElementID(id)), options: Click()))
         let reply = await call([click], engine: engine, sessions: sessions).run()
-        #expect(reply.problem?.type == .outcomeUnknown)
+        #expect(reply.problem == nil)
+        #expect(reply.output.contains("Selected it after clicking"))
+        #expect(reply.output.contains("did not open it"))
         #expect(reply.output.contains("row (selected)"))
         #expect(await engine.inputs.count == 2)
     }
 
     @Test(arguments: ["AXMenuItem", "AXPopUpButton", "AXButton"], [false, true])
-    func aWebClickNeedsAnObservedChangeEvenWithASuccessfulReceipt(role: String, byPoint: Bool) async {
+    func aWebClickWithNoObservedChangeSaysSoEvenWithASuccessfulReceipt(role: String, byPoint: Bool) async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         let control = Element(
@@ -138,10 +170,10 @@ struct CallTests {
                 ? FocusReading(focused: ("AXWebArea", frame), selectedText: nil, selected: []) : .none
         }
         let unchanged = await call([click], engine: engine, sessions: sessions, mac: mac).run()
-        #expect(unchanged.problem?.type == .outcomeUnknown)
-        #expect(unchanged.ran.isEmpty)
+        #expect(unchanged.problem == nil)
+        #expect(unchanged.ran == [click.text])
         #expect(unchanged.output.contains("No changes in window"))
-        #expect(unchanged.output.contains("did not show a change"))
+        #expect(unchanged.output.contains("No visible change yet after clicking"))
         #expect(await engine.inputs.count == 2)
 
         let menu = Element(role: "AXMenu", identity: ElementIdentity("menu"), title: "Data actions")
@@ -152,6 +184,78 @@ struct CallTests {
         #expect(changed.ran == [click.text])
         #expect(changed.output.contains("Data actions"))
         #expect(await engine.inputs.count == 3)
+    }
+
+    /// A page's pop-up closes when the call that opened it ends, so its items' IDs never last to the
+    /// next command (three accidental form submits came from agents picking with keys instead).
+    /// `menu <id> > item` opens it and chooses in the same call.
+    @Test func aMenuAnElementOpensIsChosenFromInTheSameCall() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let popup = Element(
+            role: "AXPopUpButton", identity: ElementIdentity("category"), locator: ElementLocator("category"),
+            title: "Category")
+        func item(_ title: String) -> Element {
+            Element(
+                role: "AXMenuItem", identity: ElementIdentity(title), locator: ElementLocator(title), title: title,
+                actions: ["AXPick"])
+        }
+        let menu = Element(
+            role: "AXMenu", identity: ElementIdentity("menu"), children: [item("Travel"), item("Office supplies…")])
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(
+            onInput: 0, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup]))
+        _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
+            .run()
+        await engine.showingSheet(
+            onInput: 1, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup, menu]))
+
+        let choose = line("menu 5 > office supplies", .menu(path: ["5", "office supplies"]))
+        let reply = await call([choose], engine: engine, sessions: sessions).run()
+        #expect(reply.problem == nil)
+        #expect(reply.ran == [choose.text])
+        let inputs = await engine.inputs
+        #expect(inputs.count == 3)
+        // The opener is clicked; the item is picked from the read that showed it.
+        #expect(inputs.dropFirst().first == .clickElement(ElementLocator("category"), Click()))
+        #expect(inputs.last == .press(ElementLocator("Office supplies…"), action: "AXPick"))
+
+        let missing = await call(
+            [line("menu 5 > Food", .menu(path: ["5", "Food"]))], engine: engine, sessions: sessions
+        ).run()
+        #expect(missing.problem?.type == .menuNotFound)
+        #expect(missing.problem?.detail.contains("“Travel”, “Office supplies…”") == true)
+        #expect(missing.problem?.detail.contains("computer menu 5 > <item>") == true)
+    }
+
+    /// In the background a page's `<select>` closes as soon as the click that opened it ends, so
+    /// its item is gone before it can be pressed: the person is asked to choose it.
+    @Test func aPopUpThatClosesBeforeItsItemAsksThePerson() async throws {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let popup = Element(
+            role: "AXPopUpButton", identity: ElementIdentity("category"), locator: ElementLocator("category"),
+            title: "Category")
+        let item = Element(
+            role: "AXMenuItem", identity: ElementIdentity("travel"), locator: ElementLocator("travel"),
+            title: "Travel", actions: ["AXPick"])
+        let menu = Element(role: "AXMenu", identity: ElementIdentity("menu"), children: [item])
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(
+            onInput: 0, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup]))
+        _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
+            .run()
+        await engine.showingSheet(
+            onInput: 1, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup, menu]))
+        await engine.failing(at: 2, with: .refused(.elementGone))
+        let reply = await call(
+            [line("menu 5 > Travel", .menu(path: ["5", "Travel"]))], engine: engine, sessions: sessions
+        )
+        .run()
+        #expect(reply.problem?.type == .waitingForPerson)
+        let id = try #require(
+            reply.problem?.context["ask"].flatMap { if case .string(let id) = $0 { id } else { nil } })
+        #expect(await sessions.ask(id)?.step == "choose “Travel” in “Category”")
     }
 
     @Test func aWebRowCanNavigateAfterTheFirstObservation() async {

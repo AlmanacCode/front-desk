@@ -128,4 +128,67 @@ struct NoWindowTests {
         #expect(typed.problem == nil)
         #expect(await engine.destinations == [.window(untitled)])
     }
+
+    /// TextEdit with no window open: File > New made "Untitled" while the engine's report of the
+    /// press failed ("may have executed"), and the window showed a moment later. The agent heard
+    /// "nothing ran" and "has no open window", and ran New again. Now it sees the window.
+    @Test func aNewCommandInAWindowlessAppShowsTheWindowItOpened() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let user = FakeUser(clock: clock)
+        await engine.closingMain()
+        _ = await run("app Notes", .app(name: "Notes"), engine, sessions, user)
+        await engine.listingAlso([WindowListing(window: untitled, zIndex: 2, onScreen: true)])
+        await engine.drawingFirstWindow(afterReads: await engine.windowReads + 3)
+        await engine.failing(at: 0, with: .effectUnverified)
+        let reply = await run("menu File > New Note", .menu(path: ["File", "New Note"]), engine, sessions, user)
+        #expect(reply.problem == nil)
+        #expect(reply.ran == ["menu File > New Note"])
+        #expect(reply.output.contains("Window \"Untitled\" in Notes."))
+        #expect(!reply.output.contains("has no open window"))
+    }
+
+    @Test func noWindowYetAfterInputNeverTellsTheAgentToOpenOne() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let user = FakeUser(clock: clock)
+        await engine.closingMain()
+        _ = await run("app Notes", .app(name: "Notes"), engine, sessions, user)
+        let started = clock.now
+        let reply = await run("key super+n", .key(chords: [newNote]), engine, sessions, user)
+        #expect(reply.problem == nil)
+        #expect(reply.output.contains("shows no window yet after your input"))
+        #expect(!reply.output.contains("Open one from its menu bar"))
+        #expect(clock.now - started >= Timing.newWindow)
+    }
+
+    @Test func aShortcutTheEngineCannotSendWithoutAWindowSaysToUseTheMenu() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let user = FakeUser(clock: clock)
+        await engine.closingMain()
+        _ = await run("app Notes", .app(name: "Notes"), engine, sessions, user)
+        for refusal in [EngineError.Refusal.windowRequired, .needsForeground] {
+            await engine.refusingBackground(refusal)
+            let reply = await run("key super+n", .key(chords: [newNote]), engine, sessions, user)
+            #expect(reply.problem?.type == .windowNotOpen, "never an ask for the person: \(refusal)")
+            #expect(reply.problem?.detail.contains("computer menu File > New") == true)
+            #expect(reply.problem?.detail.contains("super+n") == false)
+        }
+    }
+
+    /// The window closed with nobody's input (a script, the app itself): the session still pointed
+    /// at it, so ⌘N went to a closed window and came back as a question for the person.
+    @Test func aShortcutAfterTheWindowClosedUnseenGoesToTheApp() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let user = FakeUser(clock: clock)
+        _ = await run("app Notes", .app(name: "Notes"), engine, sessions, user)
+        await engine.closingMain()
+        await engine.opening(WindowListing(window: untitled, zIndex: 2, onScreen: true))
+        let reply = await run("key super+n", .key(chords: [newNote]), engine, sessions, user)
+        #expect(reply.problem == nil)
+        #expect(await engine.destinations == [.app(notesPID)])
+        #expect(reply.output.contains("Window \"Untitled\" in Notes."))
+    }
 }

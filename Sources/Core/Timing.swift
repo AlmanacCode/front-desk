@@ -57,6 +57,11 @@ public enum Timing {
 
     /// How long one call may wait for the user to pause, by the agent's shell. The whole call must
     /// still answer before the shell gives up on it.
+    /// 2 min: a person who has not touched their Mac for this long is treated as away while an
+    /// agent waits on an ask. Long enough that reading or thinking is not "away"; short enough
+    /// that an agent at night stops after its first wait instead of polling until its limit.
+    public static let personAway: Duration = .seconds(120)
+
     public static func userWaitCap(for shell: AgentShell) -> Duration {
         switch shell {
         // Codex's shell yields a command at 10 s; the call needs time left to answer.
@@ -149,6 +154,11 @@ public enum Timing {
 
     /// 0.25 s: how often that wait looks for the window.
     public static let launchPoll: Duration = .milliseconds(250)
+
+    /// 2 s: after input to an app with no window open (File > New, ⌘N), how long the output waits
+    /// for the window it opens. AppKit lists a new document's window within a few hundred
+    /// milliseconds of the menu press; an app in the background can take longer.
+    public static let newWindow: Duration = .seconds(2)
 
     /// 2 s: the wait for a first window stops with this much of the call left, so the window's read
     /// and the reply still fit before the shell gives up.

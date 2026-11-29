@@ -78,6 +78,53 @@ struct AskLoopTests {
         #expect(askID(again) == id, "running the command again must not ask twice")
     }
 
+    /// At night an agent waited 300 s in 8 s polls for a person who was asleep. When the Mac has
+    /// been idle (or is locked), the ask stays open but the agent is told not to wait on it.
+    @Test func anAskSaysWhenThePersonIsAway() async throws {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        var mac = FakeUser(clock: clock).mac
+        mac.personIdle = { .seconds(1_800) }
+        _ = await run("app Notes", .app(name: "Notes"), engine: engine, sessions: sessions)
+        await engine.refusingBackground(.needsForeground)
+        let key = Command.key(chords: [KeyChord(key: .named(.return))])
+        let asked = await run("key Return", key, engine: engine, sessions: sessions, mac: mac)
+        let problem = try #require(asked.problem)
+        #expect(problem.type == .waitingForPerson)
+        #expect(problem.detail.contains("has not used the Mac for 30 minutes"))
+        #expect(!problem.detail.contains("Keep your turn open"))
+        #expect(problem.context["person"] == .string("away"))
+        let id = try #require(askID(asked))
+        let waited = await run("wait \(id)", .wait(ask: id, seconds: nil), engine: engine, sessions: sessions, mac: mac)
+        #expect(waited.problem?.type == .waitingForPerson)
+        #expect(waited.problem?.detail.contains("Don't wait on it now") == true)
+        #expect(waited.problem?.detail.contains("don't end your turn") == false)
+        #expect(await sessions.ask(id) != nil, "the ask stays open for the person")
+    }
+
+    @Test func presenceIsLockedBeforeIdleAndAwayOnlyAfterTwoMinutes() {
+        #expect(Presence.of(screen: .locked, idle: .seconds(1)) == .locked)
+        #expect(Presence.of(screen: .unlocked, idle: .seconds(119)) == .here)
+        #expect(Presence.of(screen: .unlocked, idle: nil) == .here)
+        #expect(Presence.of(screen: .unlocked, idle: .seconds(120)) == .away(idle: .seconds(120)))
+        let locked = Presence.locked.sentence(ask: "a1") ?? ""
+        #expect(locked.contains("screen is locked"))
+        #expect(locked.contains("computer wait a1 --for 30s"))
+    }
+
+    @Test func anAskForAPersonAtTheMacStillSaysToWait() async throws {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        var mac = FakeUser(clock: clock).mac
+        mac.personIdle = { .seconds(20) }
+        _ = await run("app Notes", .app(name: "Notes"), engine: engine, sessions: sessions)
+        await engine.refusingBackground(.needsForeground)
+        let asked = await run(
+            "key Return", .key(chords: [KeyChord(key: .named(.return))]), engine: engine, sessions: sessions, mac: mac)
+        #expect(asked.problem?.detail.contains("Keep your turn open") == true)
+        #expect(asked.problem?.context["person"] == nil)
+    }
+
     @Test func waitReturnsStillWaitingAtTheShellsCap() async throws {
         let engine = ScriptedEngine()
         let sessions = sessions()

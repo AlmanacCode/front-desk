@@ -27,31 +27,39 @@ public enum AskError: Error, Sendable, Equatable {
         case agent
     }
 
-    public var problem: Problem {
+    public var problem: Problem { problem(presence: .here) }
+
+    /// The Problem, saying so when the person is away: then the agent should not wait on the ask.
+    public func problem(presence: Presence) -> Problem {
         switch self {
         case .asked(let ask, let need):
-            let next = "Run `computer wait \(ask.id)`; it returns when they are done. Keep your turn open."
-            let detail: String
+            let lead: String
             switch need {
             case .front(let line):
-                detail =
+                lead =
                     "This needs \(ask.app.name) in front, so \(Self.what(line)) did not run. Front Desk asked the "
-                    + "person to do this step (ask \(ask.id)). " + next
+                    + "person to do this step (ask \(ask.id))."
             case .secureField(let id, let line):
-                detail =
+                lead =
                     "Element \(id) is a password field, which you never type into, so \(Self.what(line)) did not run. "
-                    + "Front Desk asked the person to sign in to \(ask.app.name) (ask \(ask.id)). " + next
+                    + "Front Desk asked the person to sign in to \(ask.app.name) (ask \(ask.id))."
             case .agent:
-                detail = "Front Desk asked the person (ask \(ask.id)); nothing ran yet. " + next
+                lead = "Front Desk asked the person (ask \(ask.id)); nothing ran yet."
             }
-            return Problem(.waitingForPerson, detail: detail, context: Self.context(ask, waited: .zero))
+            let next =
+                (ask.isPersonsTurn ? nil : presence.sentence(ask: ask.id))
+                ?? "Run `computer wait \(ask.id)`; it returns when they are done. Keep your turn open."
+            return Problem(
+                .waitingForPerson, detail: lead + " " + next,
+                context: Self.context(ask, waited: .zero).merging(presence.context) { $1 })
         case .stillWaiting(let ask, let waited):
             let state = ask.isPersonsTurn ? "The person is on it" : "Still waiting for the person"
+            let away = ask.isPersonsTurn ? nil : presence.sentence(ask: ask.id)
             return Problem(
                 .waitingForPerson,
-                detail: "\(state) (ask \(ask.id), \(Self.seconds(waited)) s). Run `computer wait \(ask.id)` again; "
-                    + "don't end your turn.",
-                context: Self.context(ask, waited: waited))
+                detail: "\(state) (ask \(ask.id), \(Self.seconds(waited)) s). "
+                    + (away ?? "Run `computer wait \(ask.id)` again; don't end your turn."),
+                context: Self.context(ask, waited: waited).merging(presence.context) { $1 })
         case .declined(let ask):
             return Problem(
                 .declinedByPerson,

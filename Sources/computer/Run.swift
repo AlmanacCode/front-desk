@@ -35,7 +35,8 @@ struct Run {
         case .failure(let problem): return output.fail(problem)
         }
         connectedAt = .now
-        let request = RunRequest(session: session, shell: shell, deadline: deadline, lines: lines)
+        let request = RunRequest(
+            session: session, shell: shell, deadline: deadline.earlier(by: Timing.replyGrace), lines: lines)
         let result = connection.call(.run(request), expecting: RunReply.self, deadline: deadline)
         repliedAt = .now
         switch result {

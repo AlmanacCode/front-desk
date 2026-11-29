@@ -32,6 +32,9 @@ public enum CallError: Error, Sendable, Equatable {
     case textNotFound(id: ElementID, text: String)
     case textAmbiguous(id: ElementID, text: String, count: Int)
     case menuNotFound(app: String, path: [String])
+    /// `menu <id> > …`: the menu the element opened has no such item. `path` is what was chosen
+    /// before it, `items` what the menu offered.
+    case menuItemMissing(app: String, opener: ElementID, path: [String], item: String, items: [String])
     /// The input works only with its app in front, which Front Desk never does (D28).
     case needsFront(app: String, line: Int?)
     /// The app is not running and brings itself to the front when it opens, so Front Desk did not
@@ -43,6 +46,11 @@ public enum CallError: Error, Sendable, Equatable {
     /// to show it. Only the user shows it.
     case appHidden(app: String, line: Int?)
     case deadlineReached(shell: AgentShell, ran: Int, total: Int)
+    /// A key or text input to an app with no window open: in the background it reaches an app
+    /// only through a window. Its menu bar still takes menu items.
+    case inputNeedsWindow(app: String)
+    /// The input reached the app, but the read that shows its effect got no answer.
+    case unreadAfterInput(app: String)
     /// `wait` or `ask` in a batch, from a client that skipped the CLI's own check.
     case standsAlone(verb: String)
 
@@ -80,11 +88,23 @@ public enum CallError: Error, Sendable, Equatable {
             Problem(
                 .appQuit,
                 detail: "\(app) quit, so nothing ran. Run `computer app \(app)` to open it again if you still need it.")
+        case .inputNeedsWindow(let app):
+            Problem(
+                .windowNotOpen,
+                detail: "\(app) has no window open, and that input needs one, so nothing ran. Choose the item from "
+                    + "its menu bar instead, such as `computer menu File > New` (it may be New Window or New "
+                    + "Document), then act in the window it opens.")
+        case .unreadAfterInput(let app):
+            Problem(
+                .appNotResponding,
+                detail: "Your input reached \(app), but \(app) did not answer the read after it, so its state is not "
+                    + "shown. Run `computer state` when it responds, and check it before you repeat the input.",
+                effect: .applied, category: .unavailable)
         case .windowNotOpen(let app):
             Problem(
                 .windowNotOpen,
-                detail: "\(app) has no open window, so nothing ran. Open one with `computer menu File > New` or "
-                    + "`computer key super+n`, then act in it.")
+                detail: "\(app) has no open window, so nothing ran. Open one with `computer menu File > New` (it may "
+                    + "be New Window or New Document), then act in it.")
         case .windowNotFound(let app, let title, let titles):
             Problem(
                 .windowNotFound,
@@ -153,6 +173,10 @@ public enum CallError: Error, Sendable, Equatable {
                 detail: "\(app) has no menu item “\(path.joined(separator: " > "))” that can be chosen now, so nothing "
                     + "ran. Menu titles must match exactly, including “…”; check them with `computer find`, or use "
                     + "the item's shortcut with `computer key`.")
+        case .menuItemMissing(let app, let opener, let path, let item, let items):
+            Problem(
+                .menuNotFound, detail: Self.missingItem(app: app, opener: opener, path: path, item: item, items: items),
+                effect: .applied)
         case .needsFront(let app, let line):
             Problem(
                 .needsFront,
@@ -200,6 +224,19 @@ public enum CallError: Error, Sendable, Equatable {
         case .minimized: "\(app)'s window is minimised"
         case .unresolved: "Front Desk could not verify where \(app)'s window is drawn"
         }
+    }
+
+    /// What a menu an element opened offered, when it had no item with the title asked for.
+    private static func missingItem(
+        app: String, opener: ElementID, path: [String], item: String, items: [String]
+    ) -> String {
+        let opened = path.isEmpty ? "Element \(opener)" : "“\(path.map(PrivateText.redact).joined(separator: " > "))”"
+        guard !items.isEmpty else {
+            return "\(opened) opened no menu, so nothing was chosen. Run `computer state` to see what it did."
+        }
+        let offered = items.prefix(30).map { "“\(PrivateText.redact($0))”" }.joined(separator: ", ")
+        return "\(opened) opened a menu in \(app) with no item “\(PrivateText.redact(item))”, so nothing was chosen. "
+            + "It offered \(offered). Run `computer menu \(opener) > <item>` again with one of those titles."
     }
 
     private static func what(_ line: Int?) -> String {
