@@ -15,8 +15,7 @@ enum MacStatus {
     static func current() -> MacState {
         let session = CGSessionCopyCurrentDictionary() as NSDictionary?
         return MacState(
-            screen: screen(session), secureInput: secureInput(session), inputMethod: InputMethod.active,
-            modifiersHeld: modifiersHeld())
+            screen: screen(session), secureInput: secureInput(session), modifiersHeld: modifiersHeld())
     }
 
     /// A modifier counts as held when the keyboard's state says so and one of its keys is down: a

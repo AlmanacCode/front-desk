@@ -347,7 +347,6 @@ final class HostApp: NSObject, NSApplicationDelegate {
             }
         }
         observers.append(changed)
-        observers.append(InputMethod.watch())
         selfTestFilter = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             event.cgEvent?.getIntegerValueField(.eventSourceUserData) == UserActivityTap.selfTestMarker ? nil : event
         }

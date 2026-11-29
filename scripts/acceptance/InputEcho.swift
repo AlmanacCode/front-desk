@@ -357,22 +357,19 @@ func addPersonExtras(to window: NSWindow, text: NSTextView) {
     content.addSubview(source)
     content.addSubview(target)
     content.addSubview(secure)
-    // F5 moves the person into the password field (macOS turns secure input on), F6 back out.
-    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-        switch event.keyCode {
-        case 96:
-            window.makeFirstResponder(secure)
-            append("target.log", "secure \(now()) \(IsSecureEventInputEnabled() ? 1 : 0)")
-            return nil
-        case 97:
-            window.makeFirstResponder(text)
-            append("target.log", "secure \(now()) \(IsSecureEventInputEnabled() ? 1 : 0)")
-            return nil
-        default:
-            return event
+    // The person clicks into the password field (macOS turns secure input on) and back out into the
+    // text view; each move is logged with whether secure input is on.
+    NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) {
+        _ in
+        let state = IsSecureEventInputEnabled()
+        if state != secureShown {
+            secureShown = state
+            append("target.log", "secure \(now()) \(state ? 1 : 0)")
         }
     }
 }
+
+private var secureShown = false
 
 // The person's input, as hardware posts it.
 
@@ -472,8 +469,9 @@ func hidRightClick(_ point: CGPoint) {
 }
 
 /// Runs `command` with the person's clipboard kept in memory, and puts it back exactly afterwards,
-/// whatever the command did to it. Prints whether the command changed it. The person's clipboard
-/// never leaves this process: nothing is written to disk or printed.
+/// whatever the command did to it. Prints whether the command left it with other content. The
+/// person's clipboard never leaves this process: nothing is written to disk or printed, and the
+/// command's own output is not passed on (it could quote the clipboard).
 func clipGuard(_ command: [String]) -> Int32 {
     let board = NSPasteboard.general
     let saved: [[NSPasteboard.PasteboardType: Data]] = (board.pasteboardItems ?? []).map { item in
@@ -481,14 +479,21 @@ func clipGuard(_ command: [String]) -> Int32 {
         for type in item.types { types[type] = item.data(forType: type) }
         return types
     }
-    let before = board.changeCount
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/env")
     process.arguments = command
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
     do { try process.run() } catch { return 70 }
     process.waitUntilExit()
     usleep(300_000)
-    let changed = board.changeCount != before
+    // The content, not the change count: putting a clipboard back exactly is a write too.
+    let after: [[NSPasteboard.PasteboardType: Data]] = (board.pasteboardItems ?? []).map { item in
+        var types: [NSPasteboard.PasteboardType: Data] = [:]
+        for type in item.types { types[type] = item.data(forType: type) }
+        return types
+    }
+    let changed = after != saved
     var restored = true
     if changed {
         board.clearContents()
@@ -549,9 +554,20 @@ func hidFlags(_ names: [String], seconds: Double) {
     }
 }
 
+/// Exits 3 when a modifier is down in the HID state: a key posted now would make a chord, and a
+/// chord can be a shortcut of the whole Mac (Stop, Spotlight, Mission Control), not the stand-in's.
+func requireNoModifierHeld() {
+    let held: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn]
+    guard CGEventSource.flagsState(.hidSystemState).isDisjoint(with: held) else {
+        FileHandle.standardError.write(Data("not typing: a modifier is held, a key would make a chord\n".utf8))
+        exit(3)
+    }
+}
+
 func hidKeys(_ codes: [CGKeyCode]) {
     for code in codes {
         requireStandInInFront()
+        requireNoModifierHeld()
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: hid, virtualKey: code, keyDown: down)
             // Flags set by hand: an event made from the HID state carries the state's flags, and a

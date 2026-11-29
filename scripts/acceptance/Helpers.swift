@@ -138,6 +138,7 @@ func post(_ code: CGKeyCode, flags: CGEventFlags = []) {
 func type(_ text: String) {
     for character in text.utf16 {
         requireStandInInFront()
+        requireNoModifierHeld()
         let down = CGEvent(keyboardEventSource: hid, virtualKey: 0, keyDown: true)
         var unit = character
         down?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
