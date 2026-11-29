@@ -111,6 +111,21 @@ public struct Call: Sendable {
         var trace = CallTrace()
         /// When the call began, for its total in the `timing` log.
         var started: ContinuousClock.Instant?
+        /// What the agent had seen of each window when the call began: its last output. Code mode
+        /// prints states while it runs, but the model reads none of them until the call returns.
+        let agentSaw: [Window: StateText.Baseline]
+        /// When this call looked at each app, by pid, because it had changed since the agent's
+        /// last output; the user's input before then is accounted for.
+        var looked: [Int32: ContinuousClock.Instant] = [:]
+        /// The read that look made, which the input that follows uses as its "before".
+        var freshRead: Revision?
+        /// What changed in each app before the call's first input to it, said with its state.
+        var external: [Int32: ExternalChange] = [:]
+
+        init(state: SessionState) {
+            self.state = state
+            agentSaw = state.baselines
+        }
     }
 
     private func runLines(_ run: inout Progress) async -> Problem? {

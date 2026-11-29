@@ -27,7 +27,9 @@ struct ScriptYieldTests {
         func lastInput(_ pid: Int32) -> UserInput? { pid == 9 ? input.withLock { $0 } : nil }
     }
 
-    @Test func theUsersInputSinceThePreviousCallRefusesEveryActionInThisOne() async throws {
+    /// The person typed a first name after the previous call. Code that printed the state and then
+    /// writes both names keeps their first name, and still writes the last one.
+    @Test func theUsersTypingSinceThePreviousCallKeepsTheirFieldAndLetsTheRestRun() async throws {
         let clock = Clock()
         var mac = MacAccess.quiet
         mac.lastUserInput = { clock.lastInput($0) }
@@ -47,18 +49,22 @@ struct ScriptYieldTests {
         _ = await evaluate("const contacts = computer.app(\"Contacts\")")
         clock.advance(.seconds(1))
         clock.userTypes()
+        await engine.personTyped("Bea", in: "first")
         clock.advance(.seconds(9))
-        let refused = await evaluate(
+        let reply = await evaluate(
             """
             contacts.state()
             const types = []
-            for (const id of [1, 2]) { try { contacts.set(id, "Ana") } catch (e) { types.push(e.type) } }
+            for (const [id, name] of [[1, "Ana"], [2, "Lee"]]) {
+              try { contacts.set(id, name) } catch (e) { types.push(e.type) }
+            }
             types
             """)
-        #expect(refused.value == .array([.string("app_changed"), .string("app_changed")]))
-        #expect(refused.ran.isEmpty)
-        #expect(await engine.inputs.isEmpty)
-        // The call's output showed the app as it is now, so the next call may act.
+        #expect(reply.value == .array([.string("app_changed")]))
+        #expect(reply.ran == ["set 2 Lee"])
+        #expect(await engine.values["first"] == "Bea")
+        #expect(await engine.values["last"] == "Lee")
+        // The call's output showed the field as it is now, so the next call may write it.
         let next = await evaluate("contacts.set(1, \"Ana\")")
         #expect(next.problem == nil)
         #expect(next.ran == ["set 1 Ana"])

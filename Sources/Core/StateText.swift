@@ -6,12 +6,22 @@ public import Wire
 /// The text an agent reads about a window: a full tree, what changed since its last output, or a
 /// line saying nothing did, followed by the focus or selection.
 public enum StateText {
-    /// What one output printed of a window, which the next output's diff is taken against.
+    /// What one output printed of a window, which the next output's diff is taken against, and
+    /// what an input checks a changed window against (`ChangeCheck`).
     public struct Baseline: Sendable, Equatable {
         public let texts: [ElementID: String]
+        public let title: String
+        public let addresses: [String]
+        public let frame: Rect?
+        /// The element the output named as having the keyboard focus.
+        public let focused: ElementID?
 
-        public init(_ revision: Revision) {
+        public init(_ revision: Revision, focused: ElementID? = nil) {
             texts = Dictionary(revision.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+            title = revision.window.title
+            addresses = revision.addresses
+            frame = ChangeCheck.frame(of: revision)
+            self.focused = focused
         }
     }
 

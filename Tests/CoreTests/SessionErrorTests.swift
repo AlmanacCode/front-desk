@@ -29,16 +29,35 @@ struct SessionErrorTests {
     }
 
     @Test func aChangedAppAsksTheAgentToDecideAgain() {
-        let byUser = SessionError.appChanged(app: "Slack", byUser: true).problem
+        let byUser = SessionError.appChanged(app: "Slack", why: .byPerson).problem
         #expect(byUser.type == .appChanged)
         #expect(byUser.exitStatus == 80)
         #expect(
             byUser.detail
                 == "The user changed Slack since your last output, so your command did not run. The current state is "
                 + "below; decide your next step from it.")
+        #expect(byUser.context["reason"] == .string("user"))
         #expect(
-            SessionError.appChanged(app: "Slack", byUser: false).problem.detail.hasPrefix(
+            SessionError.appChanged(app: "Slack", why: .unseen).problem.detail.hasPrefix(
                 "Slack may have changed since your last output"))
+    }
+
+    /// Each clash says what changed and the one next step, and names the element for code.
+    @Test func aClashSaysWhatChangedAndKeepsThePersonsText() {
+        let draft = SessionError.appChanged(app: "Slack", why: .draft(ElementID(31))).problem
+        #expect(
+            draft.detail
+                == "The user typed in element 31 in Slack since your last output, so your command did not run and "
+                + "their text is kept. The current state is below; ask them before you change it.")
+        #expect(draft.context["reason"] == .string("draft"))
+        #expect(draft.context["element"] == .number(31))
+        let focus = SessionError.appChanged(app: "Slack", why: .focusMoved(byPerson: true)).problem
+        #expect(focus.detail.hasPrefix("The user moved the keyboard focus in Slack since your last output"))
+        #expect(focus.detail.hasSuffix("click the field you mean first."))
+        let point = SessionError.appChanged(app: "Maps", why: .windowMoved).problem
+        #expect(point.detail.hasSuffix("Use an element ID, or take a new screenshot."))
+        let page = SessionError.appChanged(app: "Chrome", why: .navigated(byPerson: false)).problem
+        #expect(page.detail.hasPrefix("Chrome went to another page or document in Chrome since your last output"))
     }
 
     @Test func anAppInUseNamesTheOtherAgent() {
