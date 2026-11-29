@@ -52,7 +52,8 @@ actor DevToolsChannel {
         posix_spawnattr_setsigdefault(&attributes, &defaults)
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
 
-        let path = executable.path(percentEncoded: false)
+        // Bundle.executableURL can be relative to the bundle's MacOS directory.
+        let path = executable.absoluteURL.path(percentEncoded: false)
         let argv = ([path] + arguments).map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
         let envp: [UnsafeMutablePointer<CChar>?] = [nil]

@@ -53,7 +53,8 @@ defaults delete com.usealmanac.computeruse.dev AgentDesk             # off again
   does. The desk reuses three fixed identities: vendor `0x1A2B`, product `0x0F0D`, serials 1–3.
   Removing those records needs an administrator.
 - The agents' browser profile starts signed out. Front Desk opens its windows over a connection
-  inherited by that Chrome process at launch.
+  inherited by that Chrome process at launch. macOS can show two Chrome icons in the Dock while
+  both browser processes are running.
 - A screen lock stops input on every display, the desk's included.
 
 The design follows the published notes of [Agent Screen](https://github.com/Fanzzzd/agent-screen)

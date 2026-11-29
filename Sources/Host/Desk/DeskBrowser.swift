@@ -47,7 +47,7 @@ final class DeskBrowser {
             channel = try DevToolsChannel(
                 executable: executable,
                 arguments: [
-                    "--user-data-dir=\(profile.path(percentEncoded: false))",
+                    "--user-data-dir=\(profile.absoluteURL.path(percentEncoded: false))",
                     "--no-startup-window",
                     "--no-first-run",
                     "--no-default-browser-check",
@@ -56,7 +56,9 @@ final class DeskBrowser {
                     "--window-size=\(Int(window.width)),\(Int(window.height))",
                 ])
         } catch {
-            Log.desk.error("The agents' browser did not start")
+            if case .spawn(let status) = error {
+                Log.desk.error("The agents' browser did not start (status \(status, privacy: .public))")
+            }
             return nil
         }
         let pid = channel.pid
@@ -69,7 +71,7 @@ final class DeskBrowser {
         let browser = DeskBrowser(
             app: App(
                 pid: pid, name: running.localizedName ?? "Google Chrome", bundleID: bundleID,
-                path: chrome.path(percentEncoded: false)),
+                path: chrome.absoluteURL.path(percentEncoded: false)),
             running: running, channel: channel)
         // AppKit runs a launched app's open-application handling once its main thread first wakes,
         // and windows shown during that handling come forward with it. One read wakes it while the
