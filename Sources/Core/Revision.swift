@@ -12,6 +12,9 @@ public struct Revision: Sendable {
     public let lineage: String
     public let roots: [Rendered]
     private let complete: Bool
+    // Store the sibling array and offset so lookups share the tree’s storage without copying each element.
+    private typealias Location = (siblings: [Rendered], offset: Int)
+    private let locations: [ElementID: Location]
     private let identities: [ElementIdentity: Int]
     /// Every element in tree order, with its depth.
     public let lines: [Line]
@@ -63,20 +66,16 @@ public struct Revision: Sendable {
             replacements: replacements,
             allowReplacement: false, ids: &ids, cut: cut)
         var lines: [Line] = []
-        Self.flatten(roots, depth: 0, parent: nil, into: &lines)
+        var locations: [ElementID: Location] = [:]
+        Self.flatten(roots, depth: 0, parent: nil, into: &lines, locations: &locations)
+        self.locations = locations
         self.lines = lines
     }
 
     /// The rendered element with this ID.
     public func element(_ id: ElementID) -> Rendered? {
-        func find(_ nodes: [Rendered]) -> Rendered? {
-            for node in nodes {
-                if node.id == id { return node }
-                if let found = find(node.children) { return found }
-            }
-            return nil
-        }
-        return find(roots)
+        guard let location = locations[id] else { return nil }
+        return location.siblings[location.offset]
     }
 
     public var ids: Set<ElementID> { Set(lines.map(\.id)) }
@@ -297,11 +296,13 @@ public struct Revision: Sendable {
     }
 
     private static func flatten(
-        _ nodes: [Rendered], depth: Int, parent: ElementID?, into lines: inout [Line]
+        _ nodes: [Rendered], depth: Int, parent: ElementID?, into lines: inout [Line],
+        locations: inout [ElementID: Location]
     ) {
-        for node in nodes {
+        for (offset, node) in nodes.enumerated() {
+            locations[node.id] = (nodes, offset)
             lines.append(Line(id: node.id, depth: depth, text: node.text, parent: parent))
-            flatten(node.children, depth: depth + 1, parent: node.id, into: &lines)
+            flatten(node.children, depth: depth + 1, parent: node.id, into: &lines, locations: &locations)
         }
     }
 

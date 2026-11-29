@@ -50,6 +50,18 @@ struct RevisionTests {
         #expect(ids(second) == ["w": 0, "a": 1, "new": 3, "b": 2])
     }
 
+    @Test func lookupsReadTheRequestedRevisionAfterAnInsertion() {
+        var counter = ElementIDs(startingAt: 1_000_000)
+        let first = Revision(read([group("w", [button("a"), button("b")])]), previous: nil, ids: &counter)
+        let second = Revision(
+            read([group("w", [button("new"), button("a", "Updated"), button("b")])]), previous: first, ids: &counter)
+        let retained = ElementID(1_000_001)
+        #expect(first.element(retained)?.element.title == "a")
+        #expect(second.element(retained)?.element.title == "Updated")
+        #expect(first.element(ElementID(1_000_003)) == nil)
+        #expect(second.element(ElementID(1_000_003))?.element.title == "new")
+    }
+
     @Test func aRemovedIDIsNeverGivenAgain() {
         var counter = ElementIDs()
         let first = Revision(read([group("w", [button("a"), button("b")])]), previous: nil, ids: &counter)
@@ -259,6 +271,27 @@ struct StateTextTests {
             try #require(StateText.trailer(revision, focus: text)).hasPrefix(
                 "Focus: 1 button a\n\nText selection:\n```\nhello\n```\n\nUse the request")
         )
+    }
+
+    @Test func duplicateSelectionsChooseTheFirstMatchingControlInTreeOrder() throws {
+        let firstFrame = Rect(x: 0, y: 0, width: 10, height: 10)
+        let lastFrame = Rect(x: 0, y: 20, width: 10, height: 10)
+        var first = button("first")
+        var duplicate = button("duplicate")
+        var last = button("last")
+        first.frame = firstFrame
+        duplicate.frame = firstFrame
+        last.frame = lastFrame
+        var ids = ElementIDs()
+        let revision = Revision(read([group("list", [first, duplicate]), last]), previous: nil, ids: &ids)
+        let focus = FocusReading(
+            focused: nil, selectedText: nil,
+            selected: [
+                ("AXButton", lastFrame), ("AXButton", firstFrame), ("AXButton", firstFrame), ("AXRow", lastFrame),
+            ])
+        #expect(
+            StateText.trailer(revision, focus: focus)
+                == "Selected elements:\n1 button first\n3 button last\n\n" + StateText.selectionNote)
     }
 
     @Test func findPrintsMatchesWithTheirParentsAndChildren() {
