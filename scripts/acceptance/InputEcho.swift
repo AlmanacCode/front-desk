@@ -722,6 +722,21 @@ func echoCommand(_ arguments: [String]) -> Bool {
         let screens = NSScreen.screens
         let frame = screens.count > 1 ? screens[1].frame : nil
         print(frame.map { "\(Int($0.minX) + 100),\(Int($0.minY) + 100)" } ?? "380,160")
+    case "front-process":
+        // The window server's front process next to the workspace's front app: they differ while an
+        // accessory app is in front.
+        typealias Get = @convention(c) (UnsafeMutableRawPointer) -> Int32
+        typealias PID = @convention(c) (UnsafeRawPointer, UnsafeMutablePointer<pid_t>) -> Int32
+        guard let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+            let get = dlsym(sky, "SLPSGetFrontProcess"),
+            let pidOf = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "GetProcessPID")
+        else { exit(1) }
+        var psn = [UInt32](repeating: 0, count: 2)
+        let status = psn.withUnsafeMutableBytes { unsafeBitCast(get, to: Get.self)($0.baseAddress!) }
+        var pid: pid_t = 0
+        _ = psn.withUnsafeBytes { unsafeBitCast(pidOf, to: PID.self)($0.baseAddress!, &pid) }
+        let workspace = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+        print("windowserver=\(status == 0 ? pid : -1) workspace=\(workspace)")
     case "caps":
         exit(capsLock(arguments.count > 1 ? arguments[1] == "on" : nil))
     case "input-source-off":
