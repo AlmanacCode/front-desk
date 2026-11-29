@@ -1,0 +1,186 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 01:40:02 -0800
+Subject: [PATCH] Recognize closed Chromium page menus before clicking
+
+---
+ .../crates/platform-macos/src/ax/bindings.rs  | 39 ++++++++++
+ .../crates/platform-macos/src/tools/click.rs  | 71 ++++++++++++++-----
+ 2 files changed, 93 insertions(+), 17 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
+index e5baa62..b9a141b 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
+@@ -68,6 +68,12 @@ extern "C" {
+         attribute: CFStringRef,
+         value: *mut CFTypeRef,
+     ) -> AXError;
++    pub fn AXUIElementCopyParameterizedAttributeValue(
++        element: AXUIElementRef,
++        attribute: CFStringRef,
++        parameter: CFTypeRef,
++        value: *mut CFTypeRef,
++    ) -> AXError;
+     pub fn AXUIElementCopyAttributeValues(
+         element: AXUIElementRef,
+         attribute: CFStringRef,
+@@ -763,6 +769,39 @@ pub unsafe fn copy_element_list_attr(
+     retained_elements(value)
+ }
+ 
++/// Whether Chromium's button search includes this exact element.
++///
++/// # Safety
++/// `element` must be a valid, live `AXUIElementRef`.
++pub unsafe fn matches_button_search(element: AXUIElementRef) -> bool {
++    use core_foundation::{dictionary::CFDictionary, number::CFNumber};
++    let query = CFDictionary::from_CFType_pairs(&[
++        (CFStr::new("AXSearchKey"), CFStr::new("AXButtonSearchKey").as_CFType()),
++        (CFStr::new("AXDirection"), CFStr::new("AXDirectionPrevious").as_CFType()),
++        (CFStr::new("AXResultsLimit"), CFNumber::from(2_i32).as_CFType()),
++    ]);
++    let attribute = CFStr::new("AXUIElementsForSearchPredicate");
++    let mut value = std::ptr::null();
++    let status = AXUIElementCopyParameterizedAttributeValue(
++        element,
++        attribute.as_concrete_TypeRef(),
++        query.as_CFTypeRef(),
++        &mut value,
++    );
++    if status != kAXErrorSuccess || value.is_null() {
++        return false;
++    }
++    let Ok(results) = retained_elements(value) else {
++        return false;
++    };
++    let mut matched = false;
++    for result in results {
++        matched |= core_foundation::base::CFEqual(result as CFTypeRef, element as CFTypeRef) != 0;
++        CFRelease(result as CFTypeRef);
++    }
++    matched
++}
++
+ /// Get at most the first `max` children of an AX element. Only those are
+ /// read from the application.
+ ///
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+index 94be1f5..c7a4aaa 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -2334,7 +2334,11 @@ unsafe fn ancestor_roles(element: AXUIElementRef) -> Vec<String> {
+ pub(super) unsafe fn web_element_needs_pointer(element: AXUIElementRef, right: bool) -> bool {
+     let role = copy_string_attr(element, "AXRole").unwrap_or_default();
+     web_pointer_route(
+-        &role, right, || ancestor_roles(element), || has_linked_page_menu(element),
++        &role,
++        right,
++        || ancestor_roles(element),
++        || has_linked_page_menu(element),
++        || is_page_popup_button(element),
+     )
+ }
+ 
+@@ -2343,6 +2347,7 @@ fn web_pointer_route(
+     right: bool,
+     read_ancestors: impl FnOnce() -> Vec<String>,
+     has_linked_menu: impl FnOnce() -> bool,
++    is_page_button: impl FnOnce() -> bool,
+ ) -> bool {
+     if !right && !matches!(role, "AXRow" | "AXStaticText" | "AXMenuBarItem" | "AXMenuItem"
+         | "AXMenuButton" | "AXPopUpButton" | "AXButton")
+@@ -2365,6 +2370,7 @@ fn web_pointer_route(
+         "AXStaticText" => ancestors[..web].iter().any(|role| {
+             matches!(role.as_str(), "AXRow" | "AXMenuBarItem" | "AXMenuItem")
+         }),
++        "AXPopUpButton" => has_linked_menu() && is_page_button(),
+         _ => has_linked_menu(),
+     }
+ }
+@@ -2382,38 +2388,69 @@ unsafe fn has_linked_page_menu(element: AXUIElementRef) -> bool {
+     let mut has_menu = false;
+     for link in links {
+         if !has_menu {
+-            has_menu = copy_string_attr(link, "AXRole").as_deref() == Some("AXMenu");
++            has_menu = match copy_string_attr(link, "AXRole").as_deref() {
++                Some("AXMenu") => true,
++                // Chromium lowers an empty menu to AXGroup, but still
++                // advertises the menu-specific dismiss action.
++                Some("AXGroup") => copy_action_names(link).iter().any(|action| action == "AXCancel"),
++                _ => false,
++            };
+         }
+         CFRelease(link as CFTypeRef);
+     }
+     has_menu
+ }
+ 
++/// Chromium maps buttons and native select comboboxes to AXPopUpButton.
++/// Its scoped button search uses the underlying role, even for a read-only
++/// select. Reject exposed options if a page has overridden the select role.
++unsafe fn is_page_popup_button(element: AXUIElementRef) -> bool {
++    use crate::ax::bindings::{copy_children_checked, matches_button_search};
++
++    if copy_bool_attr(element, "AXEnabled") != Some(true) || !matches_button_search(element) {
++        return false;
++    }
++    let Ok(children) = copy_children_checked(element) else {
++        return false;
++    };
++    let mut has_options = false;
++    for child in children {
++        has_options |= matches!(
++            copy_string_attr(child, "AXRole").as_deref(),
++            None | Some("AXMenuItem" | "AXMenu")
++        );
++        CFRelease(child as CFTypeRef);
++    }
++    !has_options
++}
++
+ #[cfg(test)]
+ mod web_pointer_route_tests {
+     use super::web_pointer_route;
+ 
+     #[test]
+     fn use_exact_window_events_for_web_rows_and_menus() {
+-        for (role, parents, right, linked, expected) in [
+-            ("AXRow", &["AXOutline", "AXWebArea"][..], false, false, true),
+-            ("AXRow", &["AXOutline", "AXWindow"][..], false, false, false),
+-            ("AXLink", &["AXRow", "AXWebArea"][..], false, false, false),
+-            ("AXStaticText", &["AXGroup", "AXRow", "AXWebArea"][..], false, false, true),
+-            ("AXStaticText", &["AXWebArea", "AXRow"][..], false, false, false),
+-            ("AXMenuItem", &["AXMenuBar", "AXWebArea"][..], false, false, true),
+-            ("AXMenuItem", &["AXMenu", "AXWebArea"][..], false, false, true),
+-            ("AXMenuItem", &["AXMenu", "AXWindow"][..], false, false, false),
+-            ("AXMenuItem", &["AXPopUpButton", "AXWebArea"][..], false, false, false),
+-            ("AXPopUpButton", &["AXWebArea"][..], false, true, true),
+-            ("AXPopUpButton", &["AXWebArea"][..], false, false, false),
+-            ("AXButton", &["AXWindow"][..], false, true, false),
+-            ("AXTable", &["AXWebArea"][..], true, true, true),
+-            ("AXTable", &["AXWebArea"][..], true, false, false),
++        for (role, parents, right, linked, button, expected) in [
++            ("AXRow", &["AXOutline", "AXWebArea"][..], false, false, false, true),
++            ("AXRow", &["AXOutline", "AXWindow"][..], false, false, false, false),
++            ("AXLink", &["AXRow", "AXWebArea"][..], false, false, false, false),
++            ("AXStaticText", &["AXGroup", "AXRow", "AXWebArea"][..], false, false, false, true),
++            ("AXStaticText", &["AXWebArea", "AXRow"][..], false, false, false, false),
++            ("AXMenuItem", &["AXMenuBar", "AXWebArea"][..], false, false, false, true),
++            ("AXMenuItem", &["AXMenu", "AXWebArea"][..], false, false, false, true),
++            ("AXMenuItem", &["AXMenu", "AXWindow"][..], false, false, false, false),
++            ("AXMenuItem", &["AXPopUpButton", "AXWebArea"][..], false, false, false, false),
++            ("AXPopUpButton", &["AXWebArea"][..], false, true, true, true),
++            ("AXPopUpButton", &["AXWebArea"][..], false, false, false, false),
++            ("AXButton", &["AXWindow"][..], false, true, false, false),
++            ("AXTable", &["AXWebArea"][..], true, true, false, true),
++            ("AXTable", &["AXWebArea"][..], true, false, false, false),
++            ("AXPopUpButton", &["AXWebArea"][..], false, true, false, false),
+         ] {
+             assert_eq!(
+                 web_pointer_route(
+                     role, right, || parents.iter().map(|role| role.to_string()).collect(), || linked,
++                    || button,
+                 ),
+                 expected,
+                 "{role} in {parents:?}"
