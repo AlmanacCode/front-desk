@@ -219,12 +219,6 @@ extension Call {
         case text(String)
     }
 
-    private enum ClickEvidence {
-        case receipt
-        case change
-        case navigation
-    }
-
     /// Accessibility accepting an action can mean only that it was delivered. Check around
     /// dispatch, with a fresh baseline so updates during the agent's thinking gap cannot count.
     ///
@@ -323,108 +317,11 @@ extension Call {
         run.notes.append(Self.unseenEffect(step, evidence: evidence, target: target?.id, before: before, after: last))
     }
 
-    /// What the agent hears when the window shows no sign of the input's effect. A click on a web
-    /// row that only selected it says so: the row is selected, but nothing opened.
-    private static func unseenEffect(
-        _ step: String, evidence: ClickEvidence, target: ElementID?, before: Revision?, after: Revision?
-    ) -> String {
-        if evidence == .navigation, let before, let after {
-            // The row, or the row the clicked label sits in.
-            let parents = Dictionary(uniqueKeysWithValues: after.lines.map { ($0.id, $0.parent) })
-            var selected = false
-            var current = target
-            while let id = current, !selected {
-                selected = after.element(id)?.element.selected == true && before.element(id)?.element.selected != true
-                current = parents[id] ?? nil
-            }
-            if selected {
-                return "Selected it after \(step), but the window did not open it: its address did not change. "
-                    + "The state below is current."
-            }
-            if !before.lines.elementsEqual(after.lines, by: { $0.depth == $1.depth && $0.text == $1.text }) {
-                return "The window changed after \(step), but it did not open a new page: its address did not change. "
-                    + "The state below is current."
-            }
-        }
-        return noVisibleChange(after: step)
-    }
-
     private func readFocus(_ window: Window, _ run: inout Progress) async -> FocusReading {
         let started = clock.now()
         let focus = await mac.focus(window)
         run.trace.add("focus", since: started, now: clock.now())
         return focus
-    }
-
-    /// Web content can ignore a delivered click. For a navigation target,
-    /// selection can also change while the main view stays on the same page.
-    private static func clickEvidence(_ id: ElementID, button: Click.Button, in revision: Revision) -> ClickEvidence {
-        let parents = Dictionary(uniqueKeysWithValues: revision.lines.map { ($0.id, $0.parent) })
-        var target: ElementID? = id
-        var inNavigation = false
-        var inMenu = button == .right
-        while let current = target {
-            switch revision.element(current)?.element.role {
-            case "AXWebArea": return inNavigation && !inMenu ? .navigation : .change
-            case "AXRow", "AXLink", "AXTab": inNavigation = true
-            case "AXMenu", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton": inMenu = true
-            default: break
-            }
-            target = parents[current] ?? nil
-        }
-        return .receipt
-    }
-
-    private static func confirms(
-        _ effect: ExpectedEffect, evidence: ClickEvidence, before: Revision?, after: Revision?,
-        focusedBefore: FocusReading, focusedAfter: FocusReading
-    ) -> Bool {
-        switch effect {
-        case .text(let text):
-            let oldField = before.flatMap { Self.focusedField($0.roots) }
-            let newField = after.flatMap { Self.focusedField($0.roots) }
-            guard let old = focusedBefore.value ?? oldField?.value,
-                let new = focusedAfter.value ?? newField?.value,
-                let role = focusedBefore.focused?.role ?? oldField?.role,
-                role == (focusedAfter.focused?.role ?? newField?.role)
-            else { return false }
-            return old != new && !text.isEmpty && new.contains(text)
-        case .click:
-            guard let before else { return false }
-            guard let after else { return true }
-            if before.window != after.window || before.window.title != after.window.title { return true }
-            let urlsChanged = before.addresses != after.addresses
-            if evidence == .navigation { return urlsChanged }
-            let focusChanged: Bool
-            if evidence == .change {
-                // Background delivery can make focus readable without changing it.
-                // Compare identified elements, whose frames can also move independently.
-                let oldID = StateText.focusedElement(in: before, focus: focusedBefore)
-                let newID = StateText.focusedElement(in: after, focus: focusedAfter)
-                let valueChanged =
-                    if let old = focusedBefore.value, let new = focusedAfter.value { old != new } else { false }
-                focusChanged =
-                    before.lineage == after.lineage && oldID != nil && newID != nil
-                    && (oldID != newID || valueChanged)
-            } else {
-                focusChanged = focusedBefore != focusedAfter
-            }
-            // Compare what the agent sees, ignoring refreshed element IDs and tokens.
-            return urlsChanged || focusChanged
-                || !before.lines.elementsEqual(after.lines, by: { $0.depth == $1.depth && $0.text == $1.text })
-        }
-    }
-
-    private static func focusedField(_ nodes: [Revision.Rendered]) -> Element? {
-        for node in nodes {
-            if node.element.focused,
-                ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(node.element.role)
-            {
-                return node.element
-            }
-            if let child = focusedField(node.children) { return child }
-        }
-        return nil
     }
 
     /// Waits for the user if they are using the app, shows the agent cursor if it is not showing,
