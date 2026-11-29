@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import Foundation
 import Testing
 import Wire
 
@@ -32,6 +33,33 @@ struct AppNameTests {
         ) { _ in }
         #expect(chosen.app == app && !chosen.launched)
         #expect(await engine.launched.isEmpty)
+    }
+
+    @Test func aUserInstalledAppCanBeChosenThroughItsRealApplicationsFolder() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: UUID().uuidString)
+        let folder = root.appending(path: "Applications")
+        let bundle = folder.appending(path: "Sample.app")
+        let link = root.appending(path: "catalog")
+        try files.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { #expect(throws: Never.self) { try files.removeItem(at: root) } }
+        try files.createSymbolicLink(at: link, withDestinationURL: folder)
+        let app = App(
+            pid: App.notRunning, name: "Sample", bundleID: "local.sample",
+            path: link.appending(path: "Sample.app").path)
+        let engine = ScriptedEngine()
+        await engine.adding([app])
+        var mac = MacAccess.calm()
+        mac.launch = { await engine.open($0) }
+        let finder = AppFinder(engine: engine, mac: mac)
+        let elsewhere = root.appending(path: "Other/Sample.app").path
+        await #expect(throws: CallError.appNotFound(name: elsewhere)) {
+            try await finder.app(named: elsewhere, deadline: Deadline(fromNow: .seconds(5)), vet: { _ in })
+        }
+        let selected = try await finder.app(
+            named: bundle.path, deadline: Deadline(fromNow: .seconds(5)), vet: { _ in })
+        #expect(selected.launched)
+        #expect(await engine.launched == [app])
     }
 
     @Test func anInvisibleMarkLeavesTheName() {

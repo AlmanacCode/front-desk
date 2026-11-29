@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import Foundation
 public import Wire
 
 /// Finds the app an agent names and the window it means.
@@ -43,6 +44,20 @@ public struct AppFinder: Sendable {
         var candidates = apps.filter {
             guard let path = $0.path?.lowercased() else { return false }
             return path == wanted || path == wantedWithSlash
+        }
+        if candidates.isEmpty, name.hasPrefix("/") {
+            // The per-user catalog lists bundles through a link to the user's Applications folder.
+            // Only resolve paths with the requested bundle name; opening every bundle is expensive.
+            let requested = URL(fileURLWithPath: name)
+            let basename = requested.lastPathComponent.lowercased()
+            let resolved = requested.resolvingSymlinksInPath().path.lowercased()
+            candidates = apps.filter { app in
+                guard let path = app.path else { return false }
+                let bundle = URL(fileURLWithPath: path)
+                return bundle.lastPathComponent.lowercased() == basename
+                    && bundle.resolvingSymlinksInPath().path.lowercased() == resolved
+            }
+            if candidates.isEmpty { return [] }
         }
         if candidates.isEmpty { candidates = apps.filter { $0.bundleID?.lowercased() == wanted } }
         if candidates.isEmpty {
