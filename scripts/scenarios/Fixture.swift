@@ -53,6 +53,7 @@ final class Pad: NSObject {
     let secret = NSSecureTextField(frame: NSRect(x: 20, y: 8, width: 300, height: 28))
     let canvas = Canvas(frame: NSRect(x: 160, y: 45, width: 300, height: 40))
     let button: NSButton
+    let receipt = NSTextField(labelWithString: "Press count 0")
     var presses = 0
     var quitAfterStamp = false
     var web: WKWebView?
@@ -83,12 +84,14 @@ final class Pad: NSObject {
         context.addItem(withTitle: "Sample Context Stamp", action: #selector(stamp), keyEquivalent: "").target = self
         button.menu = context
         button.frame = NSRect(x: 20, y: 45, width: 130, height: 35)
-        for view in [text, secret, canvas, button] { window.contentView?.addSubview(view) }
+        receipt.frame = NSRect(x: 320, y: 10, width: 210, height: 20)
+        for view in [text, secret, canvas, button, receipt] { window.contentView?.addSubview(view) }
         window.initialFirstResponder = text
     }
 
     @objc func stamp() {
         presses += 1
+        receipt.stringValue = "Press count \(presses)"
         if quitAfterStamp { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { NSApp.terminate(nil) } }
     }
 

@@ -39,6 +39,8 @@ public struct SessionState: Sendable {
     /// When the agent was last shown each app's state, by the app's pid: input from the user after
     /// this means the agent's picture is out of date.
     public var lastOutput: [Int32: ContinuousClock.Instant] = [:]
+    /// A sibling read does not refresh a window another agent may have edited.
+    var lastWindowOutput: [Window: ContinuousClock.Instant] = [:]
     /// Apps released since the agent last saw them, by pid. Nothing watched them meanwhile, so the
     /// first action on one shows the state instead of acting.
     public var released: Set<Int32> = []

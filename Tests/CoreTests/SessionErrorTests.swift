@@ -60,14 +60,14 @@ struct SessionErrorTests {
         #expect(page.detail.hasPrefix("Chrome went to another page or document in Chrome since your last output"))
     }
 
-    @Test func anAppInUseNamesTheOtherAgent() {
-        let problem = SessionError.appInUse(app: "Slack", holder: "Codex").problem
-        #expect(problem.type == .appInUse)
-        #expect(problem.exitStatus == 75)
+    @Test func aWindowInUseNamesTheOtherAgent() {
+        let problem = SessionError.windowInUse(app: "Slack", holder: "Codex 2", window: "Compose").problem
+        #expect(problem.type == .windowInUse)
+        #expect(problem.exitStatus == 80)
         #expect(
             problem.detail
-                == "Another agent (Codex) is using Slack, so your command did not run. Work in another app, or run it "
-                + "again in a minute.")
+                == "Codex 2 is using the window “Compose” in Slack, so your command did not run. Choose another window."
+        )
     }
 
     @Test func aLockedScreenAsksForTheUser() {

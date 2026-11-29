@@ -34,10 +34,11 @@ struct ControlTests {
 
     private func run(
         _ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions, user: FakeUser? = nil,
-        shell: AgentShell = .claudeCode, connected: @escaping @Sendable () -> Bool = { true }
+        shell: AgentShell = .claudeCode, connected: @escaping @Sendable () -> Bool = { true },
+        mac override: MacAccess? = nil
     ) async -> RunReply {
-        var mac = (user ?? FakeUser(clock: clock)).mac
-        mac.launch = { await engine.open($0) }
+        var mac = override ?? (user ?? FakeUser(clock: clock)).mac
+        if override == nil { mac.launch = { await engine.open($0) } }
         return await Call(
             session: session, agent: agent,
             request: RunRequest(
@@ -200,6 +201,47 @@ struct ControlTests {
         _ = await run(openNotes, engine: engine, sessions: sessions, user: user)
         user.types(in: 99, at: [clock.now])
         #expect(await run(typeX, engine: engine, sessions: sessions, user: user).problem == nil)
+    }
+
+    @Test func aForegroundSiblingAllowsExactWritesButKeepsItsKeyboard() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        var mac = MacAccess.calm()
+        mac.frontmostApp = { 7 }
+        mac.focusedWindow = { _ in 71 }
+        let input = UserInput(at: clock.now, typing: true, window: 71)
+        mac.lastUserInput = { _ in input }
+        mac.lastUserInputInWindow = { window in window.number == input.window ? input : nil }
+        _ = await run(openNotes, engine: engine, sessions: sessions, mac: mac)
+
+        let set = [line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))]
+        #expect(await run(set, engine: engine, sessions: sessions, mac: mac).problem == nil)
+        let blocked = await run(typeX, engine: engine, sessions: sessions, shell: .codex, mac: mac)
+        #expect(blocked.problem?.type == .userActing)
+        #expect(await engine.inputs == [.setValue(ElementLocator("body"), "Milk")])
+
+        mac.focusedWindow = { _ in 70 }
+        let sameWindow = await run(set, engine: engine, sessions: sessions, shell: .codex, mac: mac)
+        #expect(sameWindow.problem?.type == .userActing)
+        #expect(await engine.inputs.count == 1)
+
+        let alpha = Window(pid: notesPID, number: 70, title: nil)
+        let beta = Window(pid: notesPID, number: 71, title: nil)
+        #expect(await sessions.holder(of: alpha)?.session == session)
+        #expect(await sessions.holder(of: beta) == nil)
+
+        var yielded: [WorkingWindow] = []
+        var finishedWaits = 0
+        for await event in sessions.events {
+            if case .yieldedToPerson(let window) = event { yielded.append(window) }
+            // Two waits, one on the app keyboard and one on the person in the held window.
+            if case .working(let working) = event, working.first?.waitingIn == nil {
+                finishedWaits += 1
+                if finishedWaits == 3 { break }
+            }
+        }
+        #expect(yielded.map(\.window) == [alpha])
+        #expect(yielded.map(\.session) == [session])
     }
 
     @Test func stopEndsTheWait() async {

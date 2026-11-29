@@ -63,7 +63,7 @@ replies (`Run`, `Evaluate`, `Hello`, `Doctor`, `Setup`), `Problem` and `ProblemT
 and product versions. Foundation only.
 
 **`Sources/Core`**: every decision, in plain Swift with no AppKit. `Sessions` (an actor) is the
-one authority on who is working: it admits or refuses each call, holds app leases, applies Stop,
+one authority on who is working: it admits or refuses each call, holds window leases, applies Stop,
 the yield rule and the kept-out apps, and emits `SessionEvent`s for the UI. `Call` is one
 agent-visible call (a command, a batch or a `js` run). `StateText`, `ElementText` and `Revision`
 render windows and diffs; `ElementIDs` keeps IDs from repeating. `ProtectedApps` has three tiers.
@@ -72,8 +72,8 @@ render windows and diffs; `ElementIDs` keeps IDs from repeating. `ProtectedApps`
 **`Sources/Engine`**: the adapter, and the only module that knows cua-driver exists.
 `CuaDriverEngine` spawns and supervises the child (`EngineProcess`, `posix_spawn` with
 close-on-exec), speaks multiplexed MCP over stdio (`MCPMessage`), gives each request a deadline, and restarts a
-crashed child with backoff. An expired mutation keeps its app reserved until the native call
-answers. Other apps can continue. The adapter maps records and refusals to Core types
+crashed child with backoff. An expired mutation keeps its destination reserved until the native call answers. Different
+windows can accept independent input and reads. Keyboard and menu commands share an app turn. The adapter maps records and refusals to Core types
 (`ElementRecords`, `EngineRefusals`).
 
 **`Sources/Host`**: the app, by feature folder. `App/` (lifetime, single instance, updates),
@@ -164,7 +164,7 @@ Actors own mutable state (`Sessions`, `CuaDriverEngine`); the UI is `@MainActor`
 | user | the person at the Mac |
 | session | one agent conversation's use of the Mac, keyed by its thread ID |
 | call | one agent-visible request: a command, a batch, or a `js` run |
-| lease | one session's hold on an app; another session gets `app_in_use` |
+| lease | one session's hold on a window (or on the app menu when no window is open); another session gets `window_in_use` for a conflicting action |
 | Stop | the user ends an agent's work (⌃⌘⎋, the menu, the live view) |
 | yield | the agent waits while the user uses its app |
 | kept-out apps | `ProtectedApps`: built in, on by default, or chosen by the user |

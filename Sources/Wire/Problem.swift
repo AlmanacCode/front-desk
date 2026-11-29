@@ -109,7 +109,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case userStopped = "user_stopped"
     case userActing = "user_acting"
     case appChanged = "app_changed"
-    case appInUse = "app_in_use"
+    case windowInUse = "window_in_use"
     case appProtected = "app_protected"
     case inputBlocked = "input_blocked"
     case screenLocked = "screen_locked"
@@ -159,7 +159,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .userStopped: "The user stopped you"
         case .userActing: "The user is using the app"
         case .appChanged: "The app changed since your last output"
-        case .appInUse: "Another agent is using the app"
+        case .windowInUse: "Another agent is using the window"
         case .appProtected: "Agents are kept out of the app"
         case .inputBlocked: "Typing is blocked"
         case .screenLocked: "The Mac is locked"
@@ -213,9 +213,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
             .elementNotSettable, .actionNotFound, .textNotFound, .menuNotFound:
             .invalid
         case .scriptError, .scriptReset: .invalid
-        case .userActing, .appInUse, .deadlineReached, .setupInProgress, .computerUpdating, .waitingForPerson:
-            .transient
-        case .appChanged, .elementGone, .elementCovered, .screenshotStale: .conflict
+        case .userActing, .deadlineReached, .setupInProgress, .computerUpdating, .waitingForPerson: .transient
+        case .appChanged, .windowInUse, .elementGone, .elementCovered, .screenshotStale: .conflict
         case .outcomeUnknown, .internalError, .keyboardReturned: .outcomeUnknown
         }
     }

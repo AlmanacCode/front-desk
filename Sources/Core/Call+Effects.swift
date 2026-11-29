@@ -58,18 +58,33 @@ extension Call {
 
     static func confirms(
         _ effect: ExpectedEffect, evidence: ClickEvidence, before: Revision?, after: Revision?,
-        focusedBefore: FocusReading, focusedAfter: FocusReading
+        focusedBefore: FocusReading, focusedAfter: FocusReading, target: ElementID?
     ) -> Bool {
         switch effect {
         case .text(let text):
+            guard let after, !text.isEmpty else { return false }
+            if let before, before.window != after.window { return false }
             let oldField = before.flatMap { Self.focusedField($0.roots) }
-            let newField = after.flatMap { Self.focusedField($0.roots) }
-            guard let old = focusedBefore.value ?? oldField?.value,
+            let newField = Self.focusedField(after.roots)
+            if let old = focusedBefore.value ?? oldField?.value,
                 let new = focusedAfter.value ?? newField?.value,
                 let role = focusedBefore.focused?.role ?? oldField?.role,
-                role == (focusedAfter.focused?.role ?? newField?.role)
-            else { return false }
-            return old != new && !text.isEmpty && new.contains(text)
+                role == (focusedAfter.focused?.role ?? newField?.role),
+                old != new, new.contains(text)
+            {
+                return true
+            }
+            // A background document can accept text while exposing no focused element.
+            // Confirm an exact append to one stable text field in the intended window.
+            guard let before, before.lineage == after.lineage else { return false }
+            let expected = target ?? StateText.focusedElement(in: before, focus: focusedBefore)
+            return after.lines.lazy.filter { line in
+                guard expected == nil || expected == line.id,
+                    let old = before.element(line.id)?.element, let new = after.element(line.id)?.element,
+                    old.role == new.role, textRoles.contains(new.role), let value = new.value
+                else { return false }
+                return value == (old.value ?? String()) + text
+            }.prefix(2).count == 1
         case .click:
             guard let before else { return false }
             guard let after else { return true }
@@ -96,11 +111,11 @@ extension Call {
         }
     }
 
+    static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
+
     static func focusedField(_ nodes: [Revision.Rendered]) -> Element? {
         for node in nodes {
-            if node.element.focused,
-                ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(node.element.role)
-            {
+            if node.element.focused, textRoles.contains(node.element.role) {
                 return node.element
             }
             if let child = focusedField(node.children) { return child }

@@ -40,7 +40,7 @@ improve, the types are [public API](public-api.md).
 | <a id="user_stopped"></a>`user_stopped` | The user stopped you | `needs_auth` | 81 |
 | <a id="user_acting"></a>`user_acting` | The user is using the app | `transient` | 75 |
 | <a id="app_changed"></a>`app_changed` | The app changed since your last output | `conflict` | 80 |
-| <a id="app_in_use"></a>`app_in_use` | Another agent is using the app | `transient` | 75 |
+| <a id="window_in_use"></a>`window_in_use` | Another agent is using the window | `conflict` | 80 |
 | <a id="app_protected"></a>`app_protected` | Agents are kept out of the app | `invalid` | 64 |
 | <a id="input_blocked"></a>`input_blocked` | Typing is blocked | `needs_auth` | 77 |
 | <a id="screen_locked"></a>`screen_locked` | The Mac is locked | `unavailable` | 69 |
@@ -82,6 +82,10 @@ improve, the types are [public API](public-api.md).
 An action whose effect nothing in the window shows yet is not a Problem: it exits 0 with the state
 and a note, `No visible change yet after …`, and a batch goes on. `outcome_unknown` is kept for an
 input that may not have been delivered: Front Desk or the app stopped responding while it was sent.
+
+`window_in_use` names the other agent and, for a window conflict, the window. Choose another
+window or wait for its owner to finish. App menus and application shortcuts need exclusive use
+of the app while the command runs.
 
 ## Asks
 

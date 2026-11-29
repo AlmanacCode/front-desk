@@ -16,7 +16,7 @@ public enum SessionError: Error, Sendable, Equatable {
     /// The app changed after the agent's last output in a way the input depends on (`why`).
     case appChanged(app: String, why: AppChange)
     /// Another session holds the app; `holder` is that session's agent.
-    case appInUse(app: String, holder: String)
+    case windowInUse(app: String, holder: String, window: String? = nil)
     /// The user keeps agents out of the app, or it is one agents are always kept out of.
     case appProtected(app: String)
     /// The screen is locked or another user is on it.
@@ -41,11 +41,18 @@ public enum SessionError: Error, Sendable, Equatable {
                     + "so your command did not run. Run it again, and don't end your turn.")
         case .appChanged(let app, let why):
             Problem(.appChanged, detail: Self.changed(app, why), context: Self.context(why))
-        case .appInUse(let app, let holder):
-            Problem(
-                .appInUse,
-                detail: "Another agent (\(holder)) is using \(app), so your command did not run. "
-                    + "Work in another app, or run it again in a minute.")
+        case .windowInUse(let app, let holder, let window):
+            if let window {
+                Problem(
+                    .windowInUse,
+                    detail: "\(holder) is using "
+                        + (window.isEmpty ? "this window in \(app)" : "the window “\(window)” in \(app)")
+                        + ", so your command did not run. Choose another window.")
+            } else {
+                Problem(
+                    .windowInUse,
+                    detail: "\(holder) is using \(app), so your command did not run. Wait for them to finish.")
+            }
         case .appProtected(let app):
             Problem(
                 .appProtected,

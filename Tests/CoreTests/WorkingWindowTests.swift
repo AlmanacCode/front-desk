@@ -14,9 +14,9 @@ struct WorkingWindowTests {
 
     @Test func aCallThatShowsTheAgentAWindowNamesIt() async throws {
         let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
-        try await sessions.acquire(mail, for: thread, agent: claude, at: start)
-        var state = try await sessions.checkOut(thread, agent: claude, at: start)
         let window = Window(pid: mail.pid, number: 42, title: "Inbox")
+        try await sessions.acquire(mail, window: window, for: thread, agent: claude, at: start)
+        var state = try await sessions.checkOut(thread, agent: claude, at: start)
         state.current = SessionState.Focus(app: mail, window: window)
         state.lastOutput[mail.pid] = start + .seconds(1)
         await sessions.checkIn(thread, state: state, at: start + .seconds(1))

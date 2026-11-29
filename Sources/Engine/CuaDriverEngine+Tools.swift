@@ -144,7 +144,10 @@ extension CuaDriverEngine {
         }
         _ = try await callTool(
             tool, arguments.merging(["session": .string(nameTag)]) { ours, _ in ours }, deadline,
-            mutationPID: destination.pid, screenshot: screenshot)
+            mutation: Mutation(
+                destination: destination, appWide: input.requiresWholeApp || destination.window == nil,
+                usesKeyboard: input.usesAppKeyboard),
+            screenshot: screenshot)
     }
 
     /// The person's window key again. For a window that is already in front this makes it key

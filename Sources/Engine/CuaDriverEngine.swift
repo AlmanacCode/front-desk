@@ -73,7 +73,7 @@ public actor CuaDriverEngine: Engine {
     /// Calls one tool. A refusal (`isError`, or an action result whose effect is `refused`) is
     /// thrown as `.refused`, classified once from the tool's error code.
     func callTool(
-        _ name: String, _ arguments: [String: JSONValue], _ deadline: Deadline, mutationPID: Int32? = nil,
+        _ name: String, _ arguments: [String: JSONValue], _ deadline: Deadline, mutation: Mutation? = nil,
         screenshot: ScreenshotTarget? = nil
     ) async throws(EngineError) -> JSONValue {
         let started = ContinuousClock.now
@@ -93,7 +93,7 @@ public actor CuaDriverEngine: Engine {
         }
         let operationDeadline = min(deadline, Deadline(fromNow: Timing.engineCall))
         guard operationDeadline.remaining > .zero else { throw .appUnavailable }
-        if let mutationPID, pending.values.contains(where: { $0.mutationPID == mutationPID }) {
+        if let mutation, pending.values.contains(where: { $0.mutation.map(mutation.overlaps) == true }) {
             throw .appUnavailable
         }
         if let screenshot, !screenshot.matches(ScreenshotTarget.Frame.current(screenshot.window)) {
@@ -103,8 +103,8 @@ public actor CuaDriverEngine: Engine {
         do {
             result = try await request(
                 "tools/call", MCP.toolCall(name, arguments: arguments), on: generation, by: operationDeadline,
-                mutationPID: mutationPID)
-        } catch .crashed where mutationPID == nil {
+                mutation: mutation)
+        } catch .crashed where mutation == nil {
             throw .appUnavailable
         }
         if Log.timingEnabled, let parts = result["_meta"]?["usealmanac.com/front_desk_timing_ms"] {
@@ -119,7 +119,7 @@ public actor CuaDriverEngine: Engine {
             // The tool's message can echo window titles and page content. Keep only the code.
             let code = EngineRefusals.code(structured) ?? structured?["effect"]?.stringValue ?? "no_code"
             Log.engine.notice("\(name, privacy: .public) failed: \(code, privacy: .public)")
-            if mutationPID != nil, case .refused(.other(let code)) = failure,
+            if mutation != nil, case .refused(.other(let code)) = failure,
                 ["none", "tool_invocation_failed", "tool_output_invalid"].contains(code)
             {
                 throw .deliveryUnconfirmed
@@ -146,11 +146,11 @@ public actor CuaDriverEngine: Engine {
             .joined()
     }
 
-    /// Each app request expires independently. An expired mutation keeps its PID reserved until
+    /// Each request expires independently. An expired mutation keeps its destination reserved until
     /// its reply arrives: the native operation may still be in progress and must not be replayed.
     private func request(
         _ method: String, _ params: JSONValue, on generation: Generation, by deadline: Deadline,
-        mutationPID: Int32? = nil
+        mutation: Mutation? = nil
     ) async throws(EngineError) -> JSONValue {
         lastRequestID += 1
         let id = lastRequestID
@@ -164,7 +164,7 @@ public actor CuaDriverEngine: Engine {
             return try await withCheckedThrowingContinuation { continuation in
                 pending[id] = PendingCall(
                     generation: generation.number,
-                    mutationPID: mutationPID,
+                    mutation: mutation,
                     continuation: continuation,
                     timer: Task { [weak self] in
                         do {
@@ -206,7 +206,7 @@ public actor CuaDriverEngine: Engine {
     private func expire(_ id: Int) {
         guard let call = pending[id], let continuation = call.continuation else { return }
         Log.engine.error("An engine call passed its deadline in generation \(call.generation, privacy: .public)")
-        if call.mutationPID != nil {
+        if call.mutation != nil {
             pending[id]?.continuation = nil
             continuation.resume(throwing: EngineError.timedOut)
         } else {
@@ -319,7 +319,7 @@ public actor CuaDriverEngine: Engine {
         guard let id = reply.id else { return }
         if let failure = reply.error {
             Log.engine.error("Engine error \(failure.code, privacy: .public)")
-            finish(id, with: .failure(pending[id]?.mutationPID == nil ? .appUnavailable : .deliveryUnconfirmed))
+            finish(id, with: .failure(pending[id]?.mutation == nil ? .appUnavailable : .deliveryUnconfirmed))
         } else {
             finish(id, with: .success(reply.result ?? .null))
         }
@@ -374,9 +374,20 @@ public actor CuaDriverEngine: Engine {
         }
     }
 
+    struct Mutation {
+        let destination: Destination
+        let appWide: Bool
+        let usesKeyboard: Bool
+
+        func overlaps(_ other: Mutation) -> Bool {
+            guard destination.pid == other.destination.pid else { return false }
+            return appWide || other.appWide || destination == other.destination || (usesKeyboard && other.usesKeyboard)
+        }
+    }
+
     private struct PendingCall {
         let generation: Int
-        let mutationPID: Int32?
+        let mutation: Mutation?
         var continuation: CheckedContinuation<JSONValue, any Error>?
         let timer: Task<Void, Never>
     }

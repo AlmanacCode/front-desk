@@ -71,7 +71,7 @@ final class HostModel {
             let open = all.filter(\.isOpen)
             guard open != asks else { return }
             asks = open
-        case .released, .workingIn:
+        case .released, .workingIn, .yieldedToPerson:
             return
         }
         onChange()

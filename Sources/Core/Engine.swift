@@ -54,7 +54,7 @@ public protocol Engine: Sendable {
 /// Where an input goes: one window, or an app with no window open. An app without a window still
 /// has its menu bar, and the shortcuts of its menu items run through it, so `menu` and a key
 /// combination reach it (File > New opens the window everything else needs).
-public enum Destination: Sendable, Equatable {
+public enum Destination: Sendable, Hashable {
     case window(Window)
     case app(Int32)
 
@@ -111,6 +111,24 @@ public enum EngineInput: Sendable, Equatable {
 }
 
 extension EngineInput {
+    /// Menu commands and shortcuts can affect siblings even when a window supplies their context.
+    public var requiresWholeApp: Bool {
+        switch self {
+        case .menu: true
+        case .key(let chord), .keyAt(_, let chord):
+            chord.modifiers.contains(.command) || chord.modifiers.contains(.control)
+        default: false
+        }
+    }
+
+    /// Does the input use the app's single keyboard responder? AX insert does not post keys.
+    public var usesAppKeyboard: Bool {
+        switch self {
+        case .type, .typeAt, .key, .keyAt: true
+        default: false
+        }
+    }
+
     /// Whether the input works only with its app in front, so it is refused before anything is
     /// sent: a click with a key held needs the live modifier state, which macOS gives only the app
     /// in front.

@@ -81,7 +81,8 @@ public struct AppFinder: Sendable {
             return (first, false, nil)
         }
 
-        let windows = try await titledWindows(in: catalog.filter(\.isRunning), deadline: deadline, canRead: canRead)
+        let windows = try await titledWindows(
+            in: catalog.filter(\.isRunning), exactTitle: name, deadline: deadline, canRead: canRead)
         let matches = Self.titleMatches(name, in: windows.map(\.window))
         guard let window = matches.first else { throw CallError.appNotFound(name: name) }
         guard matches.count == 1, let app = catalog.first(where: { $0.pid == window.pid }) else {
@@ -187,7 +188,7 @@ public struct AppFinder: Sendable {
         titled title: String, of app: App, deadline: Deadline, acrossProcesses: Bool = true,
         canRead: @Sendable (App) async -> Bool = { _ in true }
     ) async throws -> (app: App, window: Window) {
-        let current = try await titledWindows(in: [app], deadline: deadline, canRead: canRead)
+        let current = try await titledWindows(in: [app], exactTitle: title, deadline: deadline, canRead: canRead)
         let wanted = PrivateText.redact(title)
         if let exact = current.first(where: { PrivateText.redact($0.window.title) == wanted }) {
             return (app, exact.window)
@@ -201,7 +202,8 @@ public struct AppFinder: Sendable {
                 [App]()
             }
         let family = [app] + siblings
-        let listings = current + (try await titledWindows(in: siblings, deadline: deadline, canRead: canRead))
+        let listings =
+            current + (try await titledWindows(in: siblings, exactTitle: title, deadline: deadline, canRead: canRead))
         let windows = listings.map(\.window)
         guard let match = Self.titleMatches(title, in: windows).first,
             let owner = family.first(where: { $0.pid == match.pid })
@@ -212,12 +214,23 @@ public struct AppFinder: Sendable {
     }
 
     private func titledWindows(
-        in apps: [App], deadline: Deadline, canRead: @Sendable (App) async -> Bool
+        in apps: [App], exactTitle: String, deadline: Deadline, canRead: @Sendable (App) async -> Bool
     ) async throws -> [WindowListing] {
         var listings: [WindowListing] = []
+        let wanted = PrivateText.redact(exactTitle)
         for app in apps where await canRead(app) {
             do {
-                listings += try await windows(of: app.pid, deadline: deadline)
+                let windows = try await appWindows(of: app.pid, deadline: deadline)
+                let discoverable = windows.listings
+                listings += discoverable
+                // An explicit title may name a real Accessibility window as small as a strip thumbnail.
+                if !wanted.isEmpty, !discoverable.contains(where: { PrivateText.redact($0.window.title) == wanted }) {
+                    let exact = windows.all.filter {
+                        PrivateText.redact($0.window.title) == wanted && windows.accessible.contains($0.window.number)
+                            && windows.owners[$0.window.number] == nil
+                    }
+                    if exact.count == 1, let exact = exact.first { listings.append(exact) }
+                }
             } catch EngineError.refused(.appGone) {
                 continue
             }
