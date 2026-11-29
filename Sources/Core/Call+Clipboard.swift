@@ -43,6 +43,9 @@ extension Call {
                 do { try await clock.sleep(Timing.copyPoll) } catch { break }
                 count = mac.clipboard.count()
             }
+            // The count moves when the app declares what it copies, and the data follows within the
+            // same event; one more look lets it land before it is read.
+            if count != before.count { try? await clock.sleep(Timing.copyPoll) }
         }
         guard count != before.count else { return false }
         // The person was at work meanwhile and may have copied something themselves: putting back
