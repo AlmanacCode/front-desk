@@ -472,18 +472,34 @@ func hidRightClick(_ point: CGPoint) {
 /// whatever the command did to it. Prints whether the command left it with other content. The
 /// person's clipboard never leaves this process: nothing is written to disk or printed, and the
 /// command's own output is not passed on (it could quote the clipboard).
-func clipGuard(_ command: [String]) -> Int32 {
+func clipGuard(_ arguments: [String]) -> Int32 {
     let board = NSPasteboard.general
-    let saved: [[NSPasteboard.PasteboardType: Data]] = (board.pasteboardItems ?? []).map { item in
-        var types: [NSPasteboard.PasteboardType: Data] = [:]
-        for type in item.types { types[type] = item.data(forType: type) }
-        return types
+    func read() -> [[NSPasteboard.PasteboardType: Data]] {
+        (board.pasteboardItems ?? []).map { item in
+            var types: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types { types[type] = item.data(forType: type) }
+            return types
+        }
     }
+    let real = read()
+    // --person TEXT: for the command's length the person's clipboard is TEXT, a stand-in, so the
+    // command's output can be shown and a paste of the person's clipboard recognised.
+    var command = arguments
+    var standIn: String?
+    if command.first == "--person", command.count > 1 {
+        standIn = command[1]
+        command = Array(command.dropFirst(2))
+        board.clearContents()
+        board.setString(standIn ?? "", forType: .string)
+    }
+    let saved = read()
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/env")
     process.arguments = command
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
+    if standIn == nil {
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+    }
     do { try process.run() } catch { return 70 }
     process.waitUntilExit()
     usleep(300_000)
@@ -495,9 +511,9 @@ func clipGuard(_ command: [String]) -> Int32 {
     }
     let changed = after != saved
     var restored = true
-    if changed {
+    if changed || standIn != nil {
         board.clearContents()
-        let items = saved.map { types in
+        let items = real.map { types in
             let item = NSPasteboardItem()
             for (type, data) in types { item.setData(data, forType: type) }
             return item

@@ -359,16 +359,23 @@ if person_in_front J; then
   begin
   fd set "$id_text" "copy me" > /dev/null 2>&1
   fd select "$id_text" "copy me" > /dev/null 2>&1
-  verdict=$("$helpers" clip-guard env -u T3CODE_THREAD_ID -u CLAUDE_CODE_SESSION_ID \
-    CODEX_THREAD_ID=acceptance-pointer-keys computer menu "Edit > Copy")
-  [[ $verdict == *changed=0* ]] || fail J "the agent's copy changed the person's clipboard ($verdict)"
-  fd window "Echo Pad Two" > /dev/null 2>&1
-  id_two=$(fd state 2>&1 | grep -m1 "Description: Second text" | awk '{print $1}')
-  fd click "$id_two" > /dev/null 2>&1
-  verdict=$("$helpers" clip-guard env -u T3CODE_THREAD_ID -u CLAUDE_CODE_SESSION_ID \
-    CODEX_THREAD_ID=acceptance-pointer-keys computer key cmd+v)
-  [[ $verdict == *changed=0* ]] || fail J "the agent's paste changed the person's clipboard ($verdict)"
+  # For this case the person's clipboard is a stand-in text (theirs is kept in memory and put back),
+  # so what the agent's commands print can be shown, and a paste of the person's text recognised.
+  cat > "$work/copy-paste" << 'STEPS'
+#!/bin/bash
+fd() { env -u T3CODE_THREAD_ID -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=acceptance-pointer-keys computer "$@"; }
+fd menu "Edit > Copy"
+fd window "Echo Pad Two" > /dev/null
+id=$(fd state --full | grep -m1 "Description: Second text" | awk '{print $1}')
+fd click "$id" > /dev/null
+fd key cmd+v
+STEPS
+  chmod +x "$work/copy-paste"
+  verdict=$("$helpers" clip-guard --person "the person's own copy" "$work/copy-paste" 2> "$log/copy-paste.err")
+  echo "  J: $(tr '\n' ' ' <<< "$verdict" | cut -c1-300)"
+  [[ $verdict == *changed=0* ]] || fail J "the agent's copy and paste changed the person's clipboard"
   [[ $(last_text echo.log two) == *"copy me"* ]] || fail J "Echo Pad Two holds \"$(last_text echo.log two)\""
+  [[ $(last_text echo.log two) != *"person's own copy"* ]] || fail J "the agent's paste put in the person's clipboard"
   fd window "Echo Pad" > /dev/null 2>&1
   passed "J the agent's copy and paste leave the person's clipboard alone"
 fi
@@ -382,6 +389,14 @@ if person_in_front K; then
     [[ $source == *Kotoeri* ]] && "$helpers" input-source com.apple.inputmethod.Kotoeri.RomajiTyping > /dev/null
     "$helpers" input-source "$source" > /dev/null || { gap K "could not select $source"; continue; }
     sleep 0.4
+    if [[ $source == *Kotoeri* ]]; then
+      # Only a live input method proves anything: the person's own n-i-h-o-n must compose.
+      "$helpers" hid-keys 45,34,4,31,45
+      sleep 0.4
+      composing=$(since target.log "$start" | awk '$1 == "text" && $3 == "person"' | tail -1 | field marked)
+      "$helpers" hid-keys 53
+      [[ -n $composing && $composing != - ]] || { gap K "$source did not compose the person's typing: not live"; continue; }
+    fi
     fd set "$id_text" "-" > /dev/null 2>&1
     focus_text
     fd type "konnichiwa नमस्ते 42" > /dev/null 2>&1

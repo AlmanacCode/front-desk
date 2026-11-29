@@ -8,8 +8,9 @@ public import Wire
 public struct MacState: Sendable, Equatable {
     public let screen: ScreenState
     public let secureInput: SecureInput
-    /// Whether the person is holding Shift, Control, Option or Command: every app sees those as held
-    /// while it handles an input, the agent's too.
+    /// Whether the person is holding Shift, Control, Option or Command (every app sees those as held
+    /// while it handles an input, the agent's too), or a mouse button: they are in the middle of a
+    /// click, a selection or a drag, whose events must all stay theirs.
     public let modifiersHeld: Bool
 
     public init(

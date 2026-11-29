@@ -115,8 +115,8 @@ public enum Timing {
     /// today, kept short so it never becomes a history of their work.
     public static let recentlyKept: Duration = .seconds(86_400)
 
-    /// 2 s: how long an input waits for the person to let go of a held Shift, Control, Option or
-    /// Command. A shortcut or a Shift-click takes well under a second; holding longer is
+    /// 2 s: how long an input waits for the person to let go of a held Shift, Control, Option,
+    /// Command or mouse button. A shortcut or a Shift-click takes well under a second; holding longer is
     /// someone at work, and the agent is told to run its command again.
     public static let heldModifierWait: Duration = .seconds(2)
 
