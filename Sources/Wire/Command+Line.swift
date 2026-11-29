@@ -28,6 +28,10 @@ extension Command {
                 + (selection.placement == .text ? "" : " --\(selection.placement.rawValue)")
         case .action(let id, let name): "action \(id) \(name)"
         case .menu(let path): "menu " + path.joined(separator: " > ")
+        case .wait(let ask, let seconds):
+            "wait" + (ask.map { " \($0)" } ?? String()) + (seconds.map { " --for \($0)s" } ?? String())
+        case .ask(let reason, let untilGone, let words):
+            "ask \(reason.rawValue)" + (untilGone.map { " --until-gone \($0)" } ?? String()) + " \(Self.escaped(words))"
         }
     }
 

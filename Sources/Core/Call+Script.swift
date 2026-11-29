@@ -102,6 +102,7 @@ extension Call {
             }
             return try await answer(request.operation, &run)
         } catch {
+            let error = await askedIfNeeded(error, command, line: nil, &run)
             let problem =
                 await stoppedMeanwhile(error)
                 ? SessionError.stopped.problem
@@ -304,6 +305,8 @@ extension Call {
                 run.script.acted.append(focus)
             }
             return .done(value: .none, printed: false)
+        case .wait, .ask:
+            throw CallError.standsAlone(verb: Self.verb(command))
         }
     }
 

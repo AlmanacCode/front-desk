@@ -12,6 +12,8 @@ import Wire
 @Observable
 final class HostModel {
     private(set) var working: [WorkingSession] = []
+    /// The asks waiting for the person or in their hands, oldest first.
+    private(set) var asks: [Ask] = []
     /// One row per session per app, the newest first.
     private(set) var recent: [RecentRow] = []
     private(set) var switchesOff: [Permission] = []
@@ -50,7 +52,7 @@ final class HostModel {
     }
 
     var glyph: Glyph {
-        if !switchesOff.isEmpty || cardWaiting || keyboardElsewhere { return .needsYou }
+        if !switchesOff.isEmpty || cardWaiting || keyboardElsewhere || !asks.isEmpty { return .needsYou }
         return working.isEmpty ? .idle : .working
     }
 
@@ -65,6 +67,10 @@ final class HostModel {
                 recent.prefix(Limits.recentlyEntries)
                     .filter { now.timeIntervalSince($0.latest) < Timing.recentlyKept.timeInterval })
             return
+        case .asks(let all):
+            let open = all.filter(\.isOpen)
+            guard open != asks else { return }
+            asks = open
         case .released, .workingIn:
             return
         }

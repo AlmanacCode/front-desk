@@ -111,6 +111,9 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case screenAccessOff = "screen_access_off"
     case permissionMissing = "permission_missing"
     case keyboardReturned = "keyboard_returned"
+    case waitingForPerson = "waiting_for_person"
+    case declinedByPerson = "declined_by_person"
+    case askExpired = "ask_expired"
     case deadlineReached = "deadline_reached"
     case scriptError = "script_error"
     case scriptReset = "script_reset"
@@ -151,6 +154,9 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .permissionMissing: "A switch was turned off"
         case .screenAccessOff: "Screen access is off"
         case .keyboardReturned: "The user's keyboard was given back"
+        case .waitingForPerson: "The person has been asked"
+        case .declinedByPerson: "The person said not now"
+        case .askExpired: "The ask ended unanswered"
         case .deadlineReached: "The shell's time limit came first"
         case .scriptError: "Your code threw an error"
         case .scriptReset: "Your code was ended"
@@ -162,17 +168,17 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     public var category: Problem.Category {
         switch self {
         case .computerNotRunning, .versionMismatch, .screenLocked, .appQuit, .appNotResponding, .windowNotOpen,
-            .windowNotVisible:
+            .windowNotVisible, .askExpired:
             .unavailable
         case .sandboxBlocked, .userStopped, .inputBlocked, .permissionMissing, .screenAccessOff, .setupDeclined,
-            .needsFront:
+            .needsFront, .declinedByPerson:
             .needsAuth
         case .invalidCommand, .appProtected, .appNotFound, .appAmbiguous, .appNotChosen, .windowNotFound,
             .elementUnknown,
             .elementNotSettable, .actionNotFound, .textNotFound, .menuNotFound:
             .invalid
         case .scriptError, .scriptReset: .invalid
-        case .userActing, .appInUse, .deadlineReached, .setupInProgress: .transient
+        case .userActing, .appInUse, .deadlineReached, .setupInProgress, .waitingForPerson: .transient
         case .appChanged, .elementGone, .elementCovered: .conflict
         case .outcomeUnknown, .internalError, .keyboardReturned: .outcomeUnknown
         }

@@ -57,6 +57,7 @@ public struct Call: Sendable {
     }
 
     public func run() async -> RunReply {
+        if lines.count == 1, lines[0].command.waitsForPerson { return await runWaiting(lines[0]) }
         let started = clock.now()
         let state: SessionState
         do {
@@ -130,6 +131,7 @@ public struct Call: Sendable {
                 run.ran.append(line.text)
                 if let step { await sessions.note(step, app: run.state.current?.app.name, session: session) }
             } catch {
+                let error = await askedIfNeeded(error, line.command, line: number, &run)
                 let problem =
                     await stoppedMeanwhile(error)
                     ? SessionError.stopped.problem
@@ -196,6 +198,8 @@ public struct Call: Sendable {
             if file != nil { run.exports.append(shot) }
             run.notes.append(Self.screenshotLine(shot, try current.openWindow(), current.app))
             return .screenshot
+        case .wait, .ask:
+            throw CallError.standsAlone(verb: Self.verb(command))
         default:
             let step = try await act(command, line: line, &run)
             run.acted = true
@@ -224,6 +228,7 @@ public struct Call: Sendable {
     /// Reads a window and stores the revision; the baseline does not move.
     func read(_ window: Window, app: App, _ run: inout Progress, by limit: Deadline? = nil) async throws -> Revision {
         try await checkTarget(SessionState.Focus(app: app, window: window))
+        try await checkNotHeld(window)
         let tag = await label(&run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
         let readStarted = clock.now()
@@ -311,6 +316,7 @@ public struct Call: Sendable {
         if await mac.screenProblem() != nil { throw CallError.screenAccessOff }
         let window = try focus.openWindow()
         try await checkTarget(focus)
+        try await checkNotHeld(window)
         try files.prepare()
         let tag = await label(&run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
@@ -397,6 +403,7 @@ public struct Call: Sendable {
         case let error as SessionError: return error.problem
         case let error as InputError: return error.problem
         case let error as KeyboardError: return error.problem
+        case let error as AskError: return error.problem
         case let error as EngineError: return engineProblem(error, line: line, app: app)
         default:
             Log.sessions.error("A call failed: \(error, privacy: .private)")

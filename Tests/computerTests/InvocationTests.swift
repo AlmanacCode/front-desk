@@ -64,7 +64,7 @@ struct InvocationTests {
         #expect(HelpText.text.contains("click <id|x,y>"))
         #expect(HelpText.text.contains("js <code>"))
         #expect(HelpText.text.contains("doctor"))
-        #expect(HelpText.text.contains("  end              release your apps now"))
+        #expect(HelpText.text.contains("  end              release your apps when your task is done"))
         #expect(HelpText.text.contains("81 the user stopped you"))
     }
 }

@@ -308,7 +308,7 @@ struct CallTests {
         #expect(typed.problem == nil)
         #expect(await engine.inputs.last == .type("hi"))
         let lines = await call([line("paste a", .paste(text: "a\r\nb"))], engine: engine, sessions: sessions).run()
-        #expect(lines.problem?.type == .needsFront)
+        #expect(lines.problem?.type == .waitingForPerson)
         #expect(await engine.inputs.last == .type("hi"))
     }
 

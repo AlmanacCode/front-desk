@@ -212,7 +212,8 @@ struct ControlTests {
 
     /// "whatever is running is taking over what I was working on": an input the app takes only in
     /// front is refused with `needs_front`, sent once in the background and never again in front.
-    @Test func anInputOnlyTheFrontTakesIsRefusedAndNothingComesForward() async {
+    /// Front Desk never brings the app forward itself: the person is asked, and nothing is sent.
+    @Test func anInputOnlyTheFrontTakesAsksThePersonAndNothingComesForward() async {
         let engine = ScriptedEngine()
         let sessions = sessions()
         _ = await run(openNotes, engine: engine, sessions: sessions)
@@ -220,9 +221,10 @@ struct ControlTests {
         let reply = await run(
             [line("key super+s", .key(chords: [KeyChord(modifiers: [.command], key: .character("s"))]))],
             engine: engine, sessions: sessions)
-        #expect(reply.problem?.type == .needsFront)
-        #expect(reply.problem?.exitStatus == 77)
-        #expect(reply.problem?.detail.contains("Front Desk never brings an app forward") == true)
+        #expect(reply.problem?.type == .waitingForPerson)
+        #expect(reply.problem?.exitStatus == 75)
+        #expect(reply.problem?.detail.contains("This needs Notes in front") == true)
+        #expect(await sessions.ask("a7f3")?.reason == .front)
         #expect(!reply.output.contains("forward briefly"))
         #expect(await engine.inputs.isEmpty)
     }
@@ -247,7 +249,7 @@ struct ControlTests {
         _ = await run(openNotes, engine: engine, sessions: sessions)
         await engine.refusingBackground(.notReachable)
         let reply = await run(typeX, engine: engine, sessions: sessions)
-        #expect(reply.problem?.type == .needsFront)
+        #expect(reply.problem?.type == .waitingForPerson)
         #expect(await engine.inputs.isEmpty)
     }
 
@@ -269,7 +271,7 @@ struct ControlTests {
         let reply = await run(
             [line("click 2 --with super", .click(target: .element(id: ElementID(2)), options: click))],
             engine: engine, sessions: sessions)
-        #expect(reply.problem?.type == .needsFront)
+        #expect(reply.problem?.type == .waitingForPerson)
         #expect(await engine.inputs.isEmpty)
     }
 

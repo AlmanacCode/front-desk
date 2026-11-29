@@ -25,6 +25,8 @@ public actor Sessions {
     /// Which session holds each app, by the app's pid. One at a time: two agents typing into one
     /// window would corrupt both their tasks.
     private var holders: [Int32: SessionKey] = [:]
+    /// The moments agents need the person (`Sessions+Asks.swift`).
+    var asks: Asks
 
     /// One session can have several calling processes: subagents of one conversation share its key.
     /// IDs and windows stay session-wide; each process has its own current app, and lets go only of
@@ -55,9 +57,11 @@ public actor Sessions {
         var pausedUntil: ContinuousClock.Instant?
     }
 
+    /// `askStart` seeds ask ids: the host picks it at random, so an id from before a restart names
+    /// no ask now.
     public init(
         stops: StopSwitch, protection: ProtectedApps, savedIDs: SavedElementIDs = SavedElementIDs(file: nil),
-        alive: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
+        askStart: Int = 0xA7F2, alive: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
         running: @escaping @Sendable (Int32) -> Bool = { _ in true }
     ) {
         self.stops = stops
@@ -65,6 +69,7 @@ public actor Sessions {
         self.savedIDs = savedIDs
         self.alive = alive
         self.running = running
+        asks = Asks(start: askStart)
         (events, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
     }
 
@@ -249,6 +254,7 @@ public actor Sessions {
         let named = records.filter { key, record in
             marks.contains { $0.session == key || $0.agent == record.agent.process }
         }
+        if asks.stopped(Set(named.keys), at: now) { publishAsks() }
         for (key, record) in named.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             let apps = release(key)
             // Recently lists the agents the user actually interrupted, not every session that
@@ -267,6 +273,7 @@ public actor Sessions {
     /// may wait minutes for the user.
     public func sweep(at now: ContinuousClock.Instant) {
         stops.clearExpired(at: now)
+        if asks.sweep(at: now) { publishAsks() }
         for (key, record) in records where !record.apps.isEmpty && !record.busy {
             if now - record.lastCall >= Timing.idleRelease {
                 if Log.timingEnabled { Log.timing.info("Presence idle release") }
@@ -296,7 +303,7 @@ public actor Sessions {
 
     /// The gate every session-bound call passes first: a stopped agent goes no further, by its
     /// session or by its process. Records the call, which keeps the session's apps held.
-    private func begin(_ session: SessionKey, agent: Agent, at now: ContinuousClock.Instant) throws(SessionError) {
+    func begin(_ session: SessionKey, agent: Agent, at now: ContinuousClock.Instant) throws(SessionError) {
         guard stops.admit(session, agent: agent, at: now) else {
             Log.sessions.info("Refused a call from \(agent.name, privacy: .public): stopped by the user")
             throw .stopped
@@ -377,6 +384,19 @@ public actor Sessions {
 
     private func publishWorking() {
         continuation.yield(.working(working))
+    }
+
+    func publishAsks() {
+        continuation.yield(.asks(asks.all))
+    }
+
+    /// The name the session's cursor wears, for its asks.
+    func nameTag(of session: SessionKey) -> String? {
+        records[session].map { $0.state.nameTag ?? $0.agent.name }
+    }
+
+    func agentName(of session: SessionKey) -> String? {
+        records[session]?.agent.name
     }
 }
 
