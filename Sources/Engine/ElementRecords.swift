@@ -61,7 +61,8 @@ enum ElementRecords {
             appName: structured["app_name"]?.stringValue ?? "Unknown", roots: built, lineage: lineage,
             complete: visited == rows.count && structured["truncated"]?.boolValue != true
                 && structured["observations_truncated"]?.boolValue != true
-                && structured["depth_truncated"]?.boolValue != true)
+                && structured["depth_truncated"]?.boolValue != true
+                && !rows.contains { ($0["omitted_children"]?.numberValue ?? .zero) > 0 })
     }
 
     static func element(_ row: JSONValue, lineage: String) -> Element {
@@ -86,7 +87,8 @@ enum ElementRecords {
             expanded: row["expanded"]?.boolValue,
             focused: row["focused"]?.boolValue == true,
             actions: (row["actions"]?.arrayValue ?? []).compactMap(\.stringValue) + customActions,
-            frame: frame(row["frame"]))
+            frame: frame(row["frame"]),
+            omittedChildren: row["omitted_children"]?.numberValue.flatMap(Int.init(exactly:)) ?? .zero)
     }
 
     static func frame(_ value: JSONValue?) -> Rect? {

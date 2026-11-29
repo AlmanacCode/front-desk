@@ -138,7 +138,9 @@ actor ScriptedEngine: Engine {
         return notes
     }
 
-    func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
+    func read(
+        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+    ) async throws(EngineError) -> WindowRead {
         treeReads += 1
         if let readRefusal { throw .refused(readRefusal) }
         lastReadBudget = deadline.remaining

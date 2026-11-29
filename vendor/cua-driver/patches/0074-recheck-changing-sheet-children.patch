@@ -1,4 +1,4 @@
-From 4def1ccf7661d35f03627d2421e5f339a59d33ae Mon Sep 17 00:00:00 2001
+From 44fd88f460428263c100d1ff00f98ffc258c8b8a Mon Sep 17 00:00:00 2001
 From: Front Desk contributors <contributors@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 20:40:55 +0530
 Subject: [PATCH] Recheck changing window children before admitting a press

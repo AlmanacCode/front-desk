@@ -37,6 +37,8 @@ public struct Element: Sendable, Equatable {
     /// Screen points, top-left origin.
     public var frame: Rect?
     public var children: [Element]
+    /// Direct children skipped by the list preview.
+    public var omittedChildren: Int
 
     public init(
         role: String,
@@ -60,7 +62,8 @@ public struct Element: Sendable, Equatable {
         focused: Bool = false,
         actions: [String] = [],
         frame: Rect? = nil,
-        children: [Element] = []
+        children: [Element] = [],
+        omittedChildren: Int = 0
     ) {
         self.role = role
         self.identity = identity
@@ -84,6 +87,7 @@ public struct Element: Sendable, Equatable {
         self.actions = actions
         self.frame = frame
         self.children = children
+        self.omittedChildren = omittedChildren
     }
 
     /// The kinds of value macOS reports, as state text names them.

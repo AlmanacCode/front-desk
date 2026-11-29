@@ -168,7 +168,7 @@ extension Call {
         watch.lastLook = now
         do {
             // Front Desk's own look: never shown to the agent, and never a picture.
-            let read = try await engine.read(window, nameTag: ask.nameTag, deadline: engineDeadline)
+            let read = try await engine.read(window, nameTag: ask.nameTag, maxChildren: nil, deadline: engineDeadline)
             guard read.complete, read.lineage == gone.lineage else { return nil }
             return Self.contains(read.roots, identity) ? nil : .elementGone
         } catch .refused(.windowGone) {

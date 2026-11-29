@@ -1,4 +1,4 @@
-From f745e9e63f5772bd65748847699ff4f895c92bdd Mon Sep 17 00:00:00 2001
+From 0279fc89d2349da03ce097246ead32f31d8eb89a Mon Sep 17 00:00:00 2001
 From: Front Desk contributors <contributors@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 20:42:19 +0530
 Subject: [PATCH] Use the observed click rectangle for the cursor and its
@@ -86,10 +86,10 @@ index b9a141b..538b99e 100644
  
  /// Read the on-screen bounding rect of an AX element.
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
-index d8792c1..24f3756 100644
+index dc882d4..df134e6 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
-@@ -1047,15 +1047,12 @@ impl ClickTool {
+@@ -1071,15 +1071,12 @@ impl ClickTool {
              let center_guard = element_guard.clone();
              // The element's screen rect rides along on the glide so motion
              // styles can time by target size and highlight the target.

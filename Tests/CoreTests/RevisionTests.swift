@@ -314,6 +314,24 @@ struct StateTextTests {
                 """)
     }
 
+    @Test func aListPreviewKeepsPromotedIDsAndDoesNotReportHiddenRowsAsRemoved() throws {
+        var counter = ElementIDs()
+        let first = button("first", "First")
+        let late = button("late", "Row 317")
+        let hidden = button("hidden", "Hidden")
+        let expanded = Revision(read([group("list", [first, hidden, late])]), previous: nil, ids: &counter)
+        let lateID = try #require(expanded.lines.last?.id)
+        var list = group("list", [late, first])
+        list.omittedChildren = 300
+        let preview = Revision(read([list]), previous: expanded, ids: &counter)
+        let view = WindowText(preview)
+
+        #expect(preview.lines[1].id == lateID)
+        #expect(view.overflowText(since: nil) == ["300 more children under 0. Use `computer find <words>` or scroll."])
+        let diff = try #require(StateText.diff(preview, since: StateText.Baseline(expanded), seen: expanded.ids))
+        #expect(diff.removed.isEmpty)
+    }
+
     @Test func countsReadLikeProse() {
         #expect(StateText.count(1_212) == "1,212")
         #expect(StateText.count(999) == "999")

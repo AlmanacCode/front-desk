@@ -1,4 +1,4 @@
-From a96722af13bcd4b83f1801b466433b04d5c3728b Mon Sep 17 00:00:00 2001
+From c05e5be9b6f1af0a3851b3f457ab6f31e5f9b115 Mon Sep 17 00:00:00 2001
 From: Front Desk contributors <contributors@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 17:00:11 +0530
 Subject: [PATCH] Calibrate accessibility frame reads per window walk
@@ -188,7 +188,7 @@ index edef765..8481ef4 100644
      fn only_an_unanswered_attribute_is_a_failed_read() {
          use super::super::bindings::*;
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
-index 6fbe8ee..1407c31 100644
+index cf2e8e1..9dc18fd 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
 @@ -14,7 +14,7 @@
@@ -200,7 +200,7 @@ index 6fbe8ee..1407c31 100644
  use super::bindings::*;
  use super::element_keys::ReadKeys;
  use super::launch::{is_still_launching, LaunchStep, LaunchWait};
-@@ -386,6 +386,7 @@ fn walk_tree_with_web_content(
+@@ -408,6 +408,7 @@ fn walk_tree_with_web_content(
      let mut lines: Vec<(usize, String)> = Vec::new(); // (depth, line)
      let mut index_counter = 0usize;
      let mut depth_truncated = false;
@@ -208,23 +208,23 @@ index 6fbe8ee..1407c31 100644
      let mut window_scope: Option<WindowScope> = None;
      let mut ax_enumeration: Option<AXEnumerationSummary> = None;
  
-@@ -498,6 +499,7 @@ fn walk_tree_with_web_content(
-                 &mut depth_truncated,
+@@ -521,6 +522,7 @@ fn walk_tree_with_web_content(
                  max_depth,
                  include_web_content,
+                 max_children,
 +                &mut frames,
              );
          }
  
-@@ -736,6 +738,7 @@ unsafe fn walk_element(
-     depth_truncated: &mut bool,
+@@ -761,6 +763,7 @@ unsafe fn walk_element(
      max_depth: usize,
      include_web_content: bool,
+     max_children: Option<usize>,
 +    frames: &mut FrameRead,
  ) {
      if walk_depth > max_depth {
          *depth_truncated = true;
-@@ -753,7 +756,7 @@ unsafe fn walk_element(
+@@ -778,7 +781,7 @@ unsafe fn walk_element(
  
      // One round trip for every attribute this node can need (see
      // `super::batch`); the reads below only convert the reply.
@@ -233,23 +233,23 @@ index 6fbe8ee..1407c31 100644
      let role = attrs
          .string(NodeAttr::Role)
          .unwrap_or_else(|| "AXUnknown".into());
-@@ -810,6 +813,7 @@ unsafe fn walk_element(
-                 depth_truncated,
+@@ -836,6 +839,7 @@ unsafe fn walk_element(
                  max_depth,
                  include_web_content,
+                 max_children,
 +                frames,
              );
              CFRelease(child as CFTypeRef);
          }
-@@ -887,6 +891,7 @@ unsafe fn walk_element(
-                 depth_truncated,
+@@ -914,6 +918,7 @@ unsafe fn walk_element(
                  max_depth,
                  include_web_content,
+                 max_children,
 +                frames,
              );
              CFRelease(child as CFTypeRef);
          }
-@@ -897,7 +902,7 @@ unsafe fn walk_element(
+@@ -924,7 +929,7 @@ unsafe fn walk_element(
      // The row prints this element's own attributes (a collapsed container
      // emits no row), so the row is keyed by this element.
      let element_key = keys.key_for(element as CFTypeRef);
@@ -258,10 +258,10 @@ index 6fbe8ee..1407c31 100644
      // AXRoleDescription and AXFocused ride in the batched reply, so they cost
      // nothing there; without a batch, only actionable rows pay a round trip.
      let read_extra = is_actionable || attrs.is_batch();
-@@ -1066,6 +1071,7 @@ unsafe fn walk_element(
-             depth_truncated,
+@@ -1121,6 +1126,7 @@ unsafe fn walk_element(
              max_depth,
              include_web_content,
+             max_children,
 +            frames,
          );
          CFRelease(child as CFTypeRef);

@@ -18,6 +18,7 @@ public struct Revision: Sendable {
     private let identities: [ElementIdentity: Int]
     /// Every element in tree order, with its depth.
     public let lines: [Line]
+    let prunedLists: Set<ElementID>
 
     public struct Rendered: Sendable {
         public let id: ElementID
@@ -70,6 +71,7 @@ public struct Revision: Sendable {
         Self.flatten(roots, depth: 0, parent: nil, into: &lines, locations: &locations)
         self.locations = locations
         self.lines = lines
+        prunedLists = Self.prunedLists(in: roots)
     }
 
     /// The rendered element with this ID.
@@ -78,7 +80,32 @@ public struct Revision: Sendable {
         return location.siblings[location.offset]
     }
 
+    func hasWebAreaAncestor(of id: ElementID) -> Bool {
+        let parentIDs = Dictionary(
+            uniqueKeysWithValues: lines.compactMap { line in
+                line.parent.map { (line.id, $0) }
+            })
+        var ancestor = parentIDs[id]
+        while let parent = ancestor {
+            if element(parent)?.element.role == "AXWebArea" { return true }
+            ancestor = parentIDs[parent]
+        }
+        return false
+    }
+
     public var ids: Set<ElementID> { Set(lines.map(\.id)) }
+
+    private static func prunedLists(in nodes: [Rendered]) -> Set<ElementID> {
+        var result: Set<ElementID> = []
+        func visit(_ nodes: [Rendered]) {
+            for node in nodes {
+                if node.element.omittedChildren > 0 { result.insert(node.id) }
+                visit(node.children)
+            }
+        }
+        visit(nodes)
+        return result
+    }
 
     /// The window's web areas, in tree order.
     var webAreas: [Element] {
@@ -93,7 +120,7 @@ public struct Revision: Sendable {
 
     private static func match(
         old: [Rendered], new: [Element], replacements: ReplacementIdentities?, allowReplacement: Bool,
-        ids: inout ElementIDs, cut: (String) -> String
+        ids: inout ElementIDs, cut: (String) -> String, priorityOrder: Bool = false
     ) -> [Rendered] {
         var result: [Rendered] = []
         var prefix = 0
@@ -132,7 +159,7 @@ public struct Revision: Sendable {
             claimed.insert(identity)
             positions.append((index, hit.offset))
         }
-        let kept = Set(longestIncreasingRun(positions))
+        let kept = Set(priorityOrder ? positions.map(\.index) : longestIncreasingRun(positions))
         for (index, element) in rest.enumerated() {
             if kept.contains(index), let offset = rebuilt[index + prefix] {
                 // The target was rebuilt. Only reuse its own ID, since the old child path ended.
@@ -162,7 +189,8 @@ public struct Revision: Sendable {
             id: old.id, element: bare, text: ElementText.line(element, cut: cut),
             children: match(
                 old: matchChildren ? old.children : [], new: element.children,
-                replacements: replacements, allowReplacement: replacements != nil, ids: &ids, cut: cut))
+                replacements: replacements, allowReplacement: replacements != nil, ids: &ids, cut: cut,
+                priorityOrder: element.omittedChildren > 0 || old.element.omittedChildren > 0))
     }
 
     private struct ReplacementIdentities {

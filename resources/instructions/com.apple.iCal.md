@@ -1,0 +1,2 @@
+- To find the next event, start with the toolbar's Today button if the date view is elsewhere. Read the date, time and visible calendar scope, then use the next-date arrow beside Today if the view contains only past starts.
+- Read the event from the date view. Report the date, start time and time zone when shown, and name the dates checked if no upcoming event is visible.

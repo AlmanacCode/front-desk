@@ -1,4 +1,4 @@
-From 9218984e8123246b108db31955504266e87fa1a9 Mon Sep 17 00:00:00 2001
+From 6cd6d558fb9082400798a5a033f89c607672f1d5 Mon Sep 17 00:00:00 2001
 From: Front Desk contributors <noreply@computer-use.invalid>
 Date: Sun, 29 Nov 2026 17:23:23 +0530
 Subject: [PATCH] Identify a new window opened by an AppKit button that
@@ -9,7 +9,7 @@ Subject: [PATCH] Identify a new window opened by an AppKit button that
  1 file changed, 50 insertions(+)
 
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
-index 1a39fd2..d8792c1 100644
+index 883069c..dc882d4 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
 @@ -78,6 +78,23 @@ unsafe fn ensure_sheet_clear(element: AXUIElementRef) -> anyhow::Result<()> {
@@ -36,7 +36,7 @@ index 1a39fd2..d8792c1 100644
  #[derive(Debug)]
  struct ObservedIdentityChanged;
  impl std::fmt::Display for ObservedIdentityChanged {
-@@ -1479,6 +1496,16 @@ impl ClickTool {
+@@ -1503,6 +1520,16 @@ impl ClickTool {
                          ax_click_structured(path, selection_verified, suspicion, &changes);
                      ToolResult::text(msg).with_structured(structured)
                  }
@@ -53,7 +53,7 @@ index 1a39fd2..d8792c1 100644
                  Ok(Err(e)) if e.downcast_ref::<SheetBlockedTarget>().is_some() => {
                      sheet_refusal_for(&e).expect("checked")
                  }
-@@ -2770,6 +2797,12 @@ fn perform_ax_click(
+@@ -2827,6 +2854,12 @@ fn perform_ax_click(
                  false,
              ));
          }
@@ -66,7 +66,7 @@ index 1a39fd2..d8792c1 100644
          anyhow::bail!("AXUIElementPerformAction({ax_action}) returned {err}");
      }
  
-@@ -3110,6 +3143,23 @@ mod tests {
+@@ -3167,6 +3200,23 @@ mod tests {
          }
      }
  

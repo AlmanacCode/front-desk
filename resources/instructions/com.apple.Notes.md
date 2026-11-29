@@ -1,6 +1,5 @@
 Notes
-- `key super+n` (File > New Note) makes a new note in the selected folder; `menu File > New Note` does the same. While Notes is behind other windows it can keep this unavailable: the command then ends with [needs_front], and Notes is never brought forward. Ask the user, or try the other of the two.
-- Behind other windows, Notes shows its toolbar buttons as (disabled), New Note among them. That is Notes's own state, not an error: use the key or the menu, not the toolbar.
+- Select the requested folder. Click the toolbar's New Note button when enabled. If the toolbar is disabled, use File > New Note if available. When Notes needs to be in front to create the note, ask the person.
 - The first line of a note becomes its title in the list.
 - The note's body is a text entry area. Use `paste` for several lines; `set` replaces the whole note, title included.
 - `find <words>` finds a note in the list by its title; click its row to open it.

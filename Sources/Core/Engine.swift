@@ -18,8 +18,10 @@ public protocol Engine: Sendable {
     /// An app's windows, including minimised and off-screen ones.
     func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing]
 
-    /// The window's elements.
-    func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead
+    /// The window's elements. Pass nil to walk each list without a child limit.
+    func read(
+        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+    ) async throws(EngineError) -> WindowRead
 
     /// A JPEG of the window at `file`, its longest side at most `longestSide` pixels.
     func screenshot(

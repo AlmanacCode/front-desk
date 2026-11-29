@@ -19,10 +19,30 @@ extension Call {
     /// Clicks the opener, then each item of the path in the menu the previous click opened.
     func choose(from opener: ElementID, path: [String], line: Int?, _ run: inout Progress) async throws {
         let (focus, node) = try await target(opener, line: line, &run, for: .element(opener, writes: false))
-        let before = focus.window.flatMap { run.state.revisions[$0]?.ids } ?? []
+        let revision = focus.window.flatMap { run.state.revisions[$0] }
+        if node.element.role == "AXPopUpButton", let revision,
+            revision.hasWebAreaAncestor(of: opener)
+        {
+            guard path.count == 1, let option = path.first else {
+                throw CallError.needsFront(app: focus.app.name, line: line)
+            }
+            try await deliver(.setValue(try locator(node, opener), option), focus, &run)
+            // The write's transport receipt alone cannot tell us what the renderer selected.
+            run.acted = true
+            let (_, after) = try await look(&run, exactWindow: true)
+            if after?.element(opener)?.element.value != option {
+                run.notes.append(Self.noVisibleChange(after: "choosing “\(ElementText.clean(option))”"))
+            }
+            return
+        }
+        let before = revision?.ids ?? []
         try await observing(
             focus, &run, target: (opener, line), effect: .click, step: Self.clicking(node.element, id: opener),
             input: { .clickElement(try locator($0, opener), Click()) })
+        if run.finalObservation == nil {
+            run.acted = true
+            _ = try await look(&run, exactWindow: false)
+        }
         var chosen: [String] = []
         for title in path {
             guard let window = run.state.current?.window, let revision = run.state.revisions[window] else {

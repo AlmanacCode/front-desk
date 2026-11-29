@@ -18,6 +18,7 @@ public enum StateText {
         /// The compact output can combine passive rows that input checks still compare individually.
         let previewTexts: [ElementID: String]?
         let more: [ElementID: Int]
+        let parents: [ElementID: ElementID]
 
         public init(_ revision: Revision, focused: ElementID? = nil) {
             self.init(revision, focused: focused, view: nil)
@@ -33,6 +34,10 @@ public enum StateText {
                 Dictionary($0.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
             }
             more = view?.more ?? [:]
+            parents = Dictionary(
+                uniqueKeysWithValues: revision.lines.compactMap { line in
+                    line.parent.map { (line.id, $0) }
+                })
         }
     }
 
@@ -102,7 +107,16 @@ public enum StateText {
             }
         }
         let current = revision.ids
-        let removed = baseline.texts.keys.filter { !current.contains($0) && seen.contains($0) }
+        let removed = baseline.texts.keys.filter { id in
+            guard !current.contains(id), seen.contains(id) else { return false }
+            // A missing child of a previewed list may still be present in the app.
+            var ancestor = baseline.parents[id]
+            while let parent = ancestor, !revision.prunedLists.isEmpty {
+                if revision.prunedLists.contains(parent) { return false }
+                ancestor = baseline.parents[parent]
+            }
+            return true
+        }
         if lines.isEmpty && removed.isEmpty { return Diff(lines: [], removed: []) }
         guard lines.count + (removed.isEmpty ? 0 : 1) < displayed.count else { return nil }
         return Diff(lines: lines, removed: removed.sorted())

@@ -1,4 +1,4 @@
-From 78d76187c24eb1122702b19dcbbd4cf644739dc4 Mon Sep 17 00:00:00 2001
+From 05e8105e7444387830c6830108c6c0a95da4482f Mon Sep 17 00:00:00 2001
 From: Front Desk contributors <contributors@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 19:24:27 +0530
 Subject: [PATCH] Avoid revisiting an accessibility element in its own ancestry
@@ -8,10 +8,10 @@ Subject: [PATCH] Avoid revisiting an accessibility element in its own ancestry
  1 file changed, 67 insertions(+), 6 deletions(-)
 
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
-index 1407c31..e001a0a 100644
+index 9dc18fd..46dcaad 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
-@@ -485,7 +485,10 @@ fn walk_tree_with_web_content(
+@@ -507,7 +507,10 @@ fn walk_tree_with_web_content(
          for (position, child) in walk_these.into_iter().enumerate() {
              budget.release(shares.of(position));
              walk_element(
@@ -23,7 +23,7 @@ index 1407c31..e001a0a 100644
                  0,
                  0,
                  None,
-@@ -722,9 +725,36 @@ fn child_walk_depth(role: &str, walk_depth: usize) -> usize {
+@@ -746,9 +749,36 @@ fn child_walk_depth(role: &str, walk_depth: usize) -> usize {
      }
  }
  
@@ -61,8 +61,8 @@ index 1407c31..e001a0a 100644
      depth: usize,
      walk_depth: usize,
      parent_index: Option<usize>,
-@@ -740,6 +770,10 @@ unsafe fn walk_element(
-     include_web_content: bool,
+@@ -765,6 +795,10 @@ unsafe fn walk_element(
+     max_children: Option<usize>,
      frames: &mut FrameRead,
  ) {
 +    if path.repeats_ancestor() {
@@ -72,7 +72,7 @@ index 1407c31..e001a0a 100644
      if walk_depth > max_depth {
          *depth_truncated = true;
          return;
-@@ -799,7 +833,7 @@ unsafe fn walk_element(
+@@ -824,7 +858,7 @@ unsafe fn walk_element(
          for (position, child) in children.into_iter().enumerate() {
              budget.release(shares.of(position));
              walk_element(
@@ -81,7 +81,7 @@ index 1407c31..e001a0a 100644
                  depth,
                  walk_depth,
                  parent_index,
-@@ -877,7 +911,7 @@ unsafe fn walk_element(
+@@ -903,7 +937,7 @@ unsafe fn walk_element(
          for (position, child) in children.into_iter().enumerate() {
              budget.release(shares.of(position));
              walk_element(
@@ -90,7 +90,7 @@ index 1407c31..e001a0a 100644
                  child_depth,
                  child_walk_depth,
                  parent_index,
-@@ -1057,7 +1091,7 @@ unsafe fn walk_element(
+@@ -1111,7 +1145,7 @@ unsafe fn walk_element(
      for (position, child) in children.into_iter().enumerate() {
          budget.release(shares.of(position));
          walk_element(
@@ -99,7 +99,7 @@ index 1407c31..e001a0a 100644
              depth + 1,
              child_walk_depth(&role, walk_depth),
              next_parent,
-@@ -1138,7 +1172,10 @@ mod exact_value_tests {
+@@ -1225,7 +1259,10 @@ mod exact_value_tests {
      fn a_value_keeps_its_line_breaks_and_spaces() {
          assert_eq!(exact_value(Some("Abc\n".into())).as_deref(), Some("Abc\n"));
          assert_eq!(exact_value(Some("\n".into())).as_deref(), Some("\n"));
@@ -111,7 +111,7 @@ index 1407c31..e001a0a 100644
      }
  
      #[test]
-@@ -1466,6 +1503,30 @@ mod tests {
+@@ -1556,6 +1593,30 @@ mod tests {
  
      /// Issue #4039: an unresolved scope reports how many top-level AXWindows
      /// the SPI mapped to any CGWindowID, apart from how many there were.

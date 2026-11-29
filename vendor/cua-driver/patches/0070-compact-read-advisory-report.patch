@@ -1,4 +1,4 @@
-From 03c6c084769a4be33ede15d4f0bce62787032381 Mon Sep 17 00:00:00 2001
+From a2792573167e6e8361e5165d7411e104ef1f0e96 Mon Sep 17 00:00:00 2001
 From: Front Desk contributors <contributors@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 17:58:00 +0530
 Subject: [PATCH] Skip the advisory input report when the window read discards
@@ -12,7 +12,7 @@ reads. The input paths still gather their own current target facts.
  2 files changed, 27 insertions(+), 3 deletions(-)
 
 diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs
-index 70b1b7e..50f141b 100644
+index 298912c..fcb3e69 100644
 --- a/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs
 +++ b/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs
 @@ -211,6 +211,13 @@ impl ViewOptions {
@@ -29,7 +29,7 @@ index 70b1b7e..50f141b 100644
      /// Node budget for the walk. An explicit `max_elements` always wins;
      /// otherwise a model-facing read gets [`DEFAULT_MAX_ELEMENTS`], while
      /// `full_output` and internal observation reads keep the platform default.
-@@ -624,14 +631,14 @@ fn trim_metadata(opts: &ViewOptions, structured: &mut Value) {
+@@ -625,14 +632,14 @@ fn trim_metadata(opts: &ViewOptions, structured: &mut Value) {
      if opts.verbose {
          return;
      }
@@ -46,7 +46,7 @@ index 70b1b7e..50f141b 100644
              obj.remove("background_input");
          }
      }
-@@ -1202,6 +1209,22 @@ mod tests {
+@@ -1204,6 +1211,22 @@ mod tests {
          ViewOptions::from_args(&args).unwrap()
      }
  
@@ -70,10 +70,10 @@ index 70b1b7e..50f141b 100644
      fn display_only_is_advertised_in_every_backend_schema() {
          let schema = extend_input_schema(json!({"type": "object", "properties": {}}));
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
-index 7e506c7..3eb4a5d 100644
+index aa8dd6f..16e51fe 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
-@@ -903,7 +903,8 @@ impl Tool for GetWindowStateTool {
+@@ -915,7 +915,8 @@ impl Tool for GetWindowStateTool {
          // not a promise. Old consumers ignore the extra field.
          // A display-only frame cannot ground input, so skip the input probe:
          // previews poll several times a second.

@@ -276,14 +276,16 @@ public struct Call: Sendable {
     }
 
     /// Reads a window and stores the revision; the baseline does not move.
-    func read(_ window: Window, app: App, _ run: inout Progress, by limit: Deadline? = nil) async throws -> Revision {
+    func read(
+        _ window: Window, app: App, _ run: inout Progress, by limit: Deadline? = nil, maxChildren: Int? = nil
+    ) async throws -> Revision {
         try await checkTarget(SessionState.Focus(app: app, window: window))
         try await checkNotHeld(window)
         let tag = await label(&run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
         let readStarted = clock.now()
         let readDeadline = min(engineDeadline, limit ?? deadline)
-        let read = try await engine.read(window, nameTag: tag, deadline: readDeadline)
+        let read = try await engine.read(window, nameTag: tag, maxChildren: maxChildren, deadline: readDeadline)
         run.trace.add("read", since: readStarted, now: clock.now())
         let revision = Revision(read, previous: run.state.revisions[window], ids: &run.state.ids, cut: cutValue)
         run.state.store(revision)
