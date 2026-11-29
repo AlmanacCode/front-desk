@@ -132,7 +132,7 @@ extension Call {
             let lines = showEveryChild ? revision.lines : view.lines
             body = [StateText.header(revision)] + StateText.full(lines)
         }
-        body = cut(body + overflow, revision)
+        body = cut(body, revision, overflow: overflow)
         run.trace.add("render", since: started, now: clock.now())
         started = clock.now()
         let selection: FocusReading
@@ -259,22 +259,24 @@ extension Call {
     }
 
     /// Keeps an output inside about 5,000 tokens: lines up to the budget, then where the whole tree is.
-    private func cut(_ body: [String], _ revision: Revision) -> [String] {
-        let total = body.reduce(0) { $0 + $1.count + 1 }
-        guard total > Limits.outputCharacters else { return body }
+    private func cut(_ body: [String], _ revision: Revision, overflow: [String]) -> [String] {
+        // Put list counts next to the window heading so a clipped reply still tells the agent
+        // where to search, even when the first list consumes the remaining text budget.
+        var lines = Array(body.prefix(1)) + overflow
+        lines.append(contentsOf: body.dropFirst())
+        let total = lines.reduce(0) { $0 + $1.count + 1 }
+        guard total > Limits.outputCharacters else { return lines }
         var kept: [String] = []
         var size = 0
-        for line in body {
+        for line in lines {
             guard size + line.count + 1 <= Limits.outputCharacters - Self.cutNoteRoom else { break }
             kept.append(line)
             size += line.count + 1
         }
-        let whole =
-            ([StateText.header(revision)] + StateText.full(revision) + WindowText(revision).overflowText(since: nil))
-            .joined(separator: "\n")
+        let whole = ([StateText.header(revision)] + StateText.full(revision)).joined(separator: "\n")
         let place =
             files.save(whole, stem: "tree").map { "The read is saved in \($0)" } ?? "The rest could not be saved"
-        let printed = max(0, kept.count - 1)
+        let printed = max(0, kept.count - 1 - overflow.count)
         kept.append(
             "Printed \(StateText.count(printed)) of \(StateText.count(revision.lines.count)) lines. \(place); use "
                 + "computer find <words> to see the elements you need.")
