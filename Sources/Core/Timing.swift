@@ -9,6 +9,15 @@ public enum Timing {
     /// Brief pointer travel lets input land while the visible spring settles.
     public static let cursorGlide: Duration = .milliseconds(32)
 
+    /// Short drags still cross several display frames so controls can track them. A full-window
+    /// drag keeps the existing half-second travel budget.
+    public static func dragTravel(from: ScreenshotPoint, to: ScreenshotPoint) -> Duration {
+        let dx = to.x - from.x
+        let dy = to.y - from.y
+        let pixels = (dx * dx + dy * dy).squareRoot()
+        return .milliseconds(min(500, max(120, (pixels / 2).rounded())))
+    }
+
     /// 10 s: a cold start of the reading-and-input child, its MCP handshake and first reply.
     /// It is a ~50 MB binary that loads AppKit and ScreenCaptureKit before it answers. Initial.
     public static let engineStart: Duration = .seconds(10)
