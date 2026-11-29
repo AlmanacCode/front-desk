@@ -11,8 +11,54 @@ struct EngineInputsTests {
     private let window = Window(pid: 7, number: 70, title: "Notes")
     private let panel = Window(pid: 9, number: 90, title: "Open")
 
+    @Test func panelPixelsRequireOneMatchingWindowOfAnOwnedPanelProcess() {
+        let frame = Rect(x: 20, y: 30, width: 400, height: 250)
+        let panel = Window(pid: 9, number: 90, title: window.title, frame: frame)
+        let other = Window(pid: 10, number: 91, title: window.title, frame: frame)
+        let listings = [other, panel].map { WindowListing(window: $0, zIndex: nil, onScreen: true) }
+        #expect(CuaDriverEngine.panelWindow(for: window, frame: frame, owners: [], in: listings) == window)
+        #expect(CuaDriverEngine.panelWindow(for: window, frame: frame, owners: [9], in: listings) == panel)
+        #expect(CuaDriverEngine.panelWindow(for: window, frame: frame, owners: [9, 10], in: listings) == window)
+    }
+
     private func call(_ input: EngineInput, pixels: Window? = nil) -> (String, [String: JSONValue]) {
         EngineInputs.call(for: input, to: .window(window), pixels: pixels ?? window)
+    }
+
+    @Test func dragSuccessRequiresConfirmationFromTheReceiver() {
+        let posted = JSONValue.object([
+            "structuredContent": .object(["effect": .string("unverifiable"), "verified": .bool(false)])
+        ])
+        #expect(EngineRefusals.failure(in: posted, tool: "drag") == .effectUnverified)
+        #expect(EngineRefusals.failure(in: .object([:]), tool: "drag") == .effectUnverified)
+        let confirmed = JSONValue.object(["structuredContent": .object(["effect": .string("confirmed")])])
+        #expect(EngineRefusals.failure(in: confirmed, tool: "drag") == nil)
+        let incomplete = JSONValue.object([
+            "isError": .bool(true),
+            "structuredContent": .object(["effect": .string("no_drop"), "code": .string("background_unavailable")]),
+        ])
+        #expect(EngineRefusals.failure(in: incomplete, tool: "drag") == .deliveryUnconfirmed)
+    }
+
+    @Test func aFailedPressNamesOneWindowForIndependentVerification() {
+        func reply(_ windows: [JSONValue]) -> JSONValue {
+            .object([
+                "structuredContent": .object([
+                    "effect": .string("unverifiable"), "press_returned_error": .bool(true),
+                    "new_windows": .array(windows),
+                ])
+            ])
+        }
+        let window: JSONValue = .object(["pid": .number(7), "window_id": .number(72)])
+        let valid = reply([window])
+        #expect(EngineRefusals.failure(in: valid, tool: "click") == .verifyOpenedWindow(pid: 7, number: 72))
+        #expect(EngineRefusals.failure(in: valid, tool: "click", explicitAction: true) == .deliveryUnconfirmed)
+        #expect(EngineRefusals.failure(in: valid, tool: "click", pointClick: true) == .deliveryUnconfirmed)
+        for reply in [
+            reply([]), reply([window, window]), reply([.object(["pid": .number(7), "window_id": .number(-1)])]),
+        ] {
+            #expect(EngineRefusals.failure(in: reply, tool: "click") == .deliveryUnconfirmed)
+        }
     }
 
     @Test func missingScreenshotContextIsAPreDispatchRefusal() {

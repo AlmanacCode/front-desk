@@ -167,6 +167,34 @@ extension Call {
         return block
     }
 
+    func verifyOpenedWindow(
+        _ pid: Int32, _ number: Int, after sentAt: ContinuousClock.Instant, focus: SessionState.Focus,
+        _ run: inout Progress
+    ) async throws {
+        run.acted = true
+        guard pid == focus.app.pid, pid == focus.pid, number != focus.window?.number,
+            run.windowsBefore[pid]?.contains(number) == false
+        else { throw EngineError.deliveryUnconfirmed }
+        do {
+            let started = clock.now()
+            let limit = min(deadline, Deadline(fromNow: Timing.ambiguousObservation))
+            let listed = try await AppFinder(engine: engine, mac: mac).windows(of: pid, deadline: limit)
+            guard let window = listed.first(where: { $0.onScreen && $0.window.number == number })?.window
+            else { throw EngineError.deliveryUnconfirmed }
+            let result = try await read(window, app: focus.app, &run, by: limit)
+            let selection = await mac.focus(window)
+            // A person working in a sibling window could have opened the reported window.
+            guard result.window == window, lastUserInput(focus, wholeApp: true).map({ $0.at >= sentAt }) != true else {
+                throw EngineError.deliveryUnconfirmed
+            }
+            run.state.current = SessionState.Focus(app: focus.app, window: result.window)
+            run.finalObservation = (started, selection)
+        } catch {
+            if await stoppedMeanwhile(error) { throw SessionError.stoppedAfterRunning }
+            throw EngineError.deliveryUnconfirmed
+        }
+    }
+
     static func quitAfterMenu(_ app: App) -> Problem {
         Problem(.appQuit, detail: "\(ElementText.clean(app.name)) quit after the menu action.", effect: .applied)
     }

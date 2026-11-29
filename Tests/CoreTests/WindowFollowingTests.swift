@@ -84,6 +84,33 @@ struct WindowFollowingTests {
         #expect(await engine.windowReads == reads + 3)
     }
 
+    @Test(arguments: [71, 72, 74], [false, true])
+    func aFailedButtonPressOnlyFollowsItsNewlyReportedWindow(received: Int, personUsedSibling: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = focusElsewhere()
+        let input = OSAllocatedUnfairLock<UserInput?>(initialState: nil)
+        mac.lastUserInputInWindow = { _ in nil }
+        mac.lastUserInput = { pid in pid == 7 ? input.withLock { $0 } : nil }
+        await started(engine, sessions, mac)
+        let fresh = Window(pid: 7, number: 72, title: "Opened 72", frame: otherFrame)
+        await engine.opening(WindowListing(window: fresh, zIndex: 3, onScreen: true))
+        if personUsedSibling {
+            await engine.during { input.withLock { $0 = UserInput(at: .now, typing: false, window: 71) } }
+        }
+        await engine.failing(at: 0, with: .verifyOpenedWindow(pid: 7, number: received))
+        let click = line("click 3", .click(target: .element(id: ElementID(3)), options: Click()))
+        let result = await call([click], engine: engine, sessions: sessions, mac: mac).run()
+        if received == 72 && !personUsedSibling {
+            #expect(result.problem == nil)
+            #expect(result.output.contains("Window \"Opened 72\""))
+        } else {
+            #expect(result.problem?.type == .outcomeUnknown)
+            #expect(result.output.contains("in window \"Notes\""))
+        }
+        #expect(await engine.inputs.count == 1)
+    }
+
     @Test func anActionThatOpensAWindowShowsTheNewWindow() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))

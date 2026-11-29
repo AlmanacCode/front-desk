@@ -65,6 +65,19 @@ struct CallTests {
         #expect(shot.screenshot == nil)
     }
 
+    @Test func anUnconfirmedDragKeepsItsUnknownOutcomeWithoutRetrying() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.failing(at: 0, with: .effectUnverified)
+        let from = ScreenshotPoint(x: 40, y: 40)
+        let to = ScreenshotPoint(x: 50, y: 50)
+        let drag = line("drag 40,40 50,50", .drag(from: from, to: to))
+        let reply = await call([drag], engine: engine, sessions: sessions).run()
+        #expect(reply.problem?.type == .outcomeUnknown)
+        #expect(await engine.inputs == [.drag(from: from, to: to)])
+    }
+
     @Test func aBackgroundTextAppendCanBeConfirmedWithoutReadableFocus() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))

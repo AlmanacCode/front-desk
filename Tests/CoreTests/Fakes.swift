@@ -218,7 +218,10 @@ actor ScriptedEngine: Engine {
             self.pendingSheet = nil
         }
         let result = failure.flatMap { $0.index == inputs.count ? $0.error : nil }
-        if let result, result != .effectUnverified { throw result }
+        switch result {
+        case nil, .effectUnverified, .verifyOpenedWindow: break
+        case let error?: throw error
+        }
         if let nextTitle {
             if deferTitleOnInput {
                 deferredTitle = nextTitle

@@ -23,7 +23,13 @@ public actor CuaDriverEngine: Engine {
     /// app's Open and Save panels), so pixel input lands where the agent looked.
     var captures: [String: [Window: ScreenshotTarget]] = [:]
 
-    public init(launch: EngineLaunch, pidFile: EnginePIDFile) {
+    let panelProcesses: @Sendable (Int32) -> Set<Int32>
+
+    public init(
+        launch: EngineLaunch, pidFile: EnginePIDFile,
+        panelProcesses: @escaping @Sendable (Int32) -> Set<Int32> = { _ in [] }
+    ) {
+        self.panelProcesses = panelProcesses
         self.launch = launch
         self.pidFile = pidFile
     }

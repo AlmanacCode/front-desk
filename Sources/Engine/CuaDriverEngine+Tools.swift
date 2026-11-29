@@ -84,13 +84,13 @@ extension CuaDriverEngine {
             ], deadline)
         let structured = result["structuredContent"]
         guard let path = structured?["screenshot_file_path"]?.stringValue,
-            let width = structured?["screenshot_width"]?.numberValue,
-            let height = structured?["screenshot_height"]?.numberValue
+            let width = structured?["screenshot_width"]?.numberValue.flatMap(Int.init(exactly:)), width > 0,
+            let height = structured?["screenshot_height"]?.numberValue.flatMap(Int.init(exactly:)), height > 0
         else { throw .refused(.other(code: "no_screenshot")) }
         let current = ScreenshotTarget.Frame.current(capture)
         captures[nameTag, default: [:]][window] = ScreenshotTarget(
             window: capture, geometry: geometry == current ? geometry : nil)
-        return ScreenshotFile(path: path, width: Int(width), height: Int(height))
+        return ScreenshotFile(path: path, width: width, height: height)
     }
 
     /// The window to photograph and to send pixel input to. A sandboxed app's Open and Save panels
@@ -112,11 +112,19 @@ extension CuaDriverEngine {
         guard let rootFrame = ElementRecords.frame(root?["frame"]),
             let frame = window.frame, !Self.sameSize(rootFrame, frame)
         else { return window }
+        let owners = panelProcesses(window.pid)
+        guard !owners.isEmpty else { return window }
         let all = Self.listings(try await callTool("list_windows", [:], deadline))
-        return all.first {
-            $0.window.pid != window.pid && $0.window.title == window.title
-                && Self.sameSize($0.window.frame ?? frame, rootFrame)
-        }?.window ?? window
+        return Self.panelWindow(for: window, frame: rootFrame, owners: owners, in: all)
+    }
+
+    static func panelWindow(for window: Window, frame: Rect, owners: Set<Int32>, in listings: [WindowListing]) -> Window
+    {
+        let matches = listings.filter {
+            owners.contains($0.window.pid) && $0.window.title == window.title
+                && $0.window.frame.map { Self.sameSize($0, frame) } == true
+        }
+        return matches.count == 1 ? matches[0].window : window
     }
 
     private static func sameSize(_ a: Rect, _ b: Rect) -> Bool {
