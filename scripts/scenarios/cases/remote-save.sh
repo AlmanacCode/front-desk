@@ -17,4 +17,4 @@ id "Cancel"
 fd click "$found"
 within is_value "$target/Alpha.sheet" cancel
 keyboard_is_mine
-evidence="sandboxed Save sheet received End and then Cancel, no file written, key holder restored"
+evidence="a key into the sandboxed Save sheet asked the person instead; Cancel by ID closed it, no file written, key holder restored"

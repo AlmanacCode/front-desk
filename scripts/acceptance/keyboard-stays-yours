@@ -224,8 +224,9 @@ for _ in 1 2 3; do
   sleep 20
 done
 [[ $state == *"Save Pad"* && $state != *"error:"* ]] || fail setup "computer app Save Pad: $state"
-name_id=$(grep "ID: saveAsNameTextField" <<< "$state" | awk '{print $1}')
-save_id=$(grep "ID: OKButton" <<< "$state" | awk '{print $1}')
+# The sheet's name field and Save button, as the output shows them (it prints no developer IDs).
+name_id=$(grep -E $'^[\t ]*[0-9]+ text field \\(settable\\) Save As:' <<< "$state" | awk '{print $1}' | head -1)
+save_id=$(grep -E $'^[\t ]*[0-9]+ button Save$' <<< "$state" | awk '{print $1}' | head -1)
 [[ -n $name_id && -n $save_id ]] || fail setup "the Save sheet's name field and Save button are not in the state"
 
 # A. The incident: a key into an app whose Save sheet another process draws. Keys cannot reach that
