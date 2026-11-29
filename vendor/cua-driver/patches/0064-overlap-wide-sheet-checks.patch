@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 20:49:59 +0530
+Subject: [PATCH] Overlap role lookups when a window has thousands of direct
+ children
+
+---
+ .../platform-macos/src/ax/exact_target.rs     | 67 ++++++++++++++++---
+ 1 file changed, 57 insertions(+), 10 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
+index 9afa83b..9968e43 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
+@@ -518,13 +518,13 @@ pub unsafe fn element_blocked_by_sheet(element: AXUIElementRef) -> Option<bool>
+ 
+ /// The ancestry walk behind [`element_blocked_by_sheet`], over any element
+ /// type so tests can drive it with a fake tree.
+-fn blocked_by_sheet<E>(
++fn blocked_by_sheet<E: Sync>(
+     start: E,
+-    role: impl Fn(&E) -> Option<String>,
++    role: impl Fn(&E) -> Option<String> + Sync,
+     parent: impl Fn(&E) -> Option<E>,
+     absent: impl Fn(&E, &str) -> bool,
+     children: impl Fn(&E) -> Option<Vec<E>>,
+-    same: impl Fn(&E, &E) -> bool,
++    same: impl Fn(&E, &E) -> bool + Sync,
+ ) -> Option<bool> {
+     let mut ancestry = vec![start];
+     for _ in 0..MAX_ANCESTRY_DEPTH {
+@@ -533,10 +533,10 @@ fn blocked_by_sheet<E>(
+         if matches!(current_role.as_str(), "AXWindow" | "AXSheet") {
+             let mut listed = children(current)?;
+             for attempt in 0..2 {
+-                for child in &listed {
+-                    if role(child)? == "AXSheet" && !ancestry.iter().any(|a| same(a, child)) {
+-                        return Some(true);
+-                    }
++                if children_block(&listed, |child| {
++                    Some(role(child)? == "AXSheet" && !ancestry.iter().any(|a| same(a, child)))
++                })? {
++                    return Some(true);
+                 }
+                 // A sheet can attach while its owner's other child roles are being read.
+                 // Reuse the newer list for one retry, including equal-length replacements.
+@@ -568,6 +568,39 @@ fn blocked_by_sheet<E>(
+     None
+ }
+ 
++/// Keep common windows and early sheets on the calling thread. On a flat, large
++/// window a second outstanding AX request lets the provider process one read
++/// while the first reader receives its reply.
++fn children_block<E: Sync>(children: &[E], blocks: impl Fn(&E) -> Option<bool> + Sync) -> Option<bool> {
++    use std::sync::atomic::{AtomicBool, Ordering};
++    let stop = AtomicBool::new(false);
++    let scan = |items: &[E], secondary: bool| {
++        for item in items {
++            if secondary && stop.load(Ordering::Relaxed) { break; }
++            if blocks(item)? { return Some(true); }
++        }
++        Some(false)
++    };
++    if children.len() < 1024 {
++        return scan(children, false);
++    }
++    let (prefix, rest) = children.split_at(32);
++    if scan(prefix, false)? { return Some(true); }
++    let (left, right) = rest.split_at(rest.len() / 2);
++    std::thread::scope(|scope| {
++        let tail = std::thread::Builder::new().spawn_scoped(scope, || scan(right, true));
++        let first = scan(left, false);
++        if first != Some(false) { stop.store(true, Ordering::Relaxed); }
++        let last = match tail {
++            Ok(thread) => thread.join().ok().flatten(),
++            Err(_) if first == Some(false) => scan(right, false),
++            Err(_) => None,
++        };
++        // A later unreadable role must not hide an earlier sheet, or vice versa.
++        if first == Some(false) { last } else { first }
++    })
++}
++
+ /// The process's focused AX element, but only when it provably belongs to the
+ /// requested window. Returns a retained element the caller must release.
+ ///
+@@ -1041,21 +1074,35 @@ mod tests {
+ 
+     #[test]
+     fn a_sheet_replacing_a_sibling_during_the_role_scan_blocks_the_press() {
+-        let scanned = std::cell::Cell::new(false);
++        let scanned = std::sync::atomic::AtomicBool::new(false);
+         let blocked = super::blocked_by_sheet(
+             1,
+             |&i| {
+-                if i == 2 { scanned.set(true); }
++                if i == 2 { scanned.store(true, std::sync::atomic::Ordering::Relaxed); }
+                 Some(["AXWindow", "AXButton", "AXGroup", "AXSheet"][i].to_owned())
+             },
+             |&i| (i != 0).then_some(0),
+             |_, _| false,
+-            |_| Some(vec![1, if scanned.get() { 3 } else { 2 }]),
++            |_| Some(vec![1, if scanned.load(std::sync::atomic::Ordering::Relaxed) { 3 } else { 2 }]),
+             |a, b| a == b,
+         );
+         assert_eq!(blocked, Some(true));
+     }
+ 
++    #[test]
++    fn wide_sibling_checks_preserve_the_first_sheet_or_unreadable_role() {
++        let children: Vec<_> = (0..4096).collect();
++        for (sheet, unreadable, expected) in [
++            (1, 3000, Some(true)), (400, 3000, Some(true)), (3000, 400, None),
++            (3000, 3001, Some(true)), (3500, 3200, None), (5000, 5001, Some(false)),
++        ] {
++            let result = super::children_block(&children, |&id| {
++                (id != unreadable).then_some(id == sheet)
++            });
++            assert_eq!(result, expected);
++        }
++    }
++
+     #[test]
+     fn a_window_without_a_sheet_blocks_nothing() {
+         let tree = [
