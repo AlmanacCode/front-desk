@@ -45,6 +45,13 @@ actor ScriptedEngine: Engine {
     var stopDuringNextInput: (@Sendable () -> Void)?
 
     func failing(at index: Int, with error: EngineError) { failure = (index, error) }
+    /// Notes quit: like the adapter, every read, listing and input names the app gone.
+    var quit = false
+    var firstWindowAfterReads: Int?
+    func drawingFirstWindow(afterReads reads: Int?) { firstWindowAfterReads = reads }
+    var quitsOnNextInput = false
+    func quitting() { quit = true }
+    func quittingDuringNextInput() { quitsOnNextInput = true }
     func refusingBackground(_ refusal: EngineError.Refusal?) { backgroundRefusal = refusal }
     /// Refuses every Accessibility insert, like an app whose fields take text only as keys.
     func refusingInserts() { refusesInserts = true }
@@ -60,7 +67,10 @@ actor ScriptedEngine: Engine {
     func apps(deadline: Deadline) async throws(EngineError) -> [App] { [notes, keychain] + moreApps }
 
     func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing] {
+        if quit { throw .refused(.appGone) }
         windowReads += 1
+        // A launched app draws its first window only after a few looks.
+        if let drawsAfter = firstWindowAfterReads, windowReads <= drawsAfter { return [] }
         let listed = listedTitle.map { Window(pid: window.pid, number: window.number, title: $0, frame: window.frame) }
         let main =
             mainClosed || mainUnlisted
@@ -107,6 +117,7 @@ actor ScriptedEngine: Engine {
     func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
         lastReadBudget = deadline.remaining
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
+        if quit { throw .refused(.appGone) }
         if mainClosed, window.number == self.window.number { throw .refused(.windowGone) }
         let body = Element(
             role: "AXTextArea", identity: ElementIdentity("body"), locator: ElementLocator("body"),
@@ -122,6 +133,8 @@ actor ScriptedEngine: Engine {
             children: [body, done, label] + [sheet].compactMap { $0 })
         // Another window of the app reads as a plain window of its own.
         guard window.number == self.window.number else {
+            // A window that closed is refused, as the real engine refuses it.
+            guard others.contains(where: { $0.window.number == window.number }) else { throw .refused(.windowGone) }
             let other = Element(
                 role: "AXWindow", identity: ElementIdentity("window-\(window.number)"),
                 roleDescription: "standard window",
@@ -150,6 +163,11 @@ actor ScriptedEngine: Engine {
         _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
     ) async throws(EngineError) {
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
+        if quit { throw .refused(.appGone) }
+        if quitsOnNextInput {
+            quitsOnNextInput = false
+            quit = true
+        }
         if let backgroundRefusal { throw .refused(backgroundRefusal) }
         if refusesInserts, case .insert = input { throw .refused(.needsForeground) }
         defer {

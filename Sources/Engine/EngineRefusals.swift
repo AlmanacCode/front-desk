@@ -110,6 +110,22 @@ enum EngineRefusals {
         }
     }
 
+    /// The refusal as the rest of the host should hear it, given whether the process it names still
+    /// runs. The child reports the windows and elements of an app that quit or crashed as missing,
+    /// which would read as "the app has no window open" and send an agent to File > New in a
+    /// process that is gone. Only refusals that say nothing ran change: an uncertain delivery stays
+    /// uncertain, and a Stop, a locked screen or a switch turned off say more than the app's exit.
+    static func forProcess(_ refusal: EngineError.Refusal, running: Bool) -> EngineError.Refusal {
+        guard !running else { return refusal }
+        switch refusal {
+        case .elementGone, .elementCovered, .notSettable, .windowGone, .menuUnavailable, .textNotFound,
+            .textAmbiguous, .needsForeground, .notReachable, .notShown:
+            return .appGone
+        case .appGone, .appNotFound, .screenAccessOff, .permissionMissing, .screenLocked, .sessionEnded, .other:
+            return refusal
+        }
+    }
+
     /// Whether the refusal says the same input would work with the app in front. It leaves the advice
     /// out where bringing the app forward would not help, or would switch the user's Space.
     static func advisesForeground(_ structured: JSONValue?) -> Bool {

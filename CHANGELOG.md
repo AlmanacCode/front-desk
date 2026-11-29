@@ -6,6 +6,18 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+- An app that quits or crashes now answers `app_quit` with how to open it again. Before, its
+  state said it had no window open and suggested File > New.
+- A dialog that blocks its app (an alert, an Open panel) is now the app's state, even when it
+  opened between commands. Input to the app's other windows is refused with `element_covered`
+  until the dialog is answered, instead of ending with an unknown outcome.
+- The display stays on while an agent works in an app, so an unattended Mac no longer locks
+  part way through a task. `computer doctor` says whether it is being kept on.
+- Apps in your own Applications folder can be opened by name while they are not running.
+- `app` waits up to 4 s for the first window of an app it just opened, and says the app is still
+  opening instead of suggesting File > New when none has appeared yet.
+- An element ID from before Front Desk restarted is refused with how to read the app again.
+
 ## [0.1.1]
 
 - Improved first-run setup. Front Desk works in limited mode without Screen Recording.

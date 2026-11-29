@@ -117,8 +117,10 @@ extension Call {
     ) async throws -> (SessionState.Focus, Revision.Rendered) {
         guard id.rawValue < run.state.ids.nextValue else { throw CallError.elementUnknown(id: id) }
         guard let (window, node) = run.state.element(id) else {
-            let window = run.state.issuedIn[id]
-            let app = window.flatMap { run.state.revisions[$0]?.appName } ?? run.state.current?.app.name ?? "the app"
+            // IDs keep counting across restarts, so an earlier host's ID is below the next one
+            // but was never issued in this record.
+            guard let window = run.state.issuedIn[id] else { throw CallError.elementForgotten(id: id, line: line) }
+            let app = run.state.revisions[window]?.appName ?? run.state.current?.app.name ?? "the app"
             throw CallError.elementGone(id: id, app: app, line: line)
         }
         let app =
@@ -311,6 +313,14 @@ extension Call {
         // A hidden app is never shown for an agent: only what Accessibility does in place runs.
         if !input.reachesHiddenApp, await mac.isHidden(focus.app.pid) {
             throw CallError.appHidden(app: focus.app.name, line: nil)
+        }
+        // AppKit drops input to the other windows of an app running a modal dialog (a click only
+        // beeps), and the effect check could then only say "may have run". Its menus are the
+        // app's own to refuse.
+        if let window = focus.window, !input.reachesAppWithoutWindow,
+            let dialog = await mac.modalWindow(focus.app.pid), dialog != window.number
+        {
+            throw CallError.behindDialog(app: focus.app.name, line: nil)
         }
         // A strip window is drawn as a thumbnail elsewhere than its frame, and a window on another
         // desktop is not drawn at all: a point in its picture lands elsewhere (mouse down and up

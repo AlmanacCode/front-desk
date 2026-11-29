@@ -52,7 +52,7 @@ improve, the types are [public API](public-api.md).
 | <a id="window_not_visible"></a>`window_not_visible` | The window is not visible | `unavailable` | 69 |
 | <a id="needs_front"></a>`needs_front` | The app must be in front | `needs_auth` | 77 |
 | <a id="element_gone"></a>`element_gone` | The element no longer exists | `conflict` | 80 |
-| <a id="element_covered"></a>`element_covered` | A sheet covers the element | `conflict` | 80 |
+| <a id="element_covered"></a>`element_covered` | A sheet or dialog covers the element | `conflict` | 80 |
 | <a id="element_unknown"></a>`element_unknown` | No element has that ID | `invalid` | 64 |
 | <a id="element_not_settable"></a>`element_not_settable` | The element cannot take a value | `invalid` | 64 |
 | <a id="action_not_found"></a>`action_not_found` | The element has no such action | `invalid` | 64 |

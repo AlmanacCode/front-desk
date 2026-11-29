@@ -15,10 +15,15 @@ public enum CallError: Error, Sendable, Equatable {
     case windowNotOpen(app: String)
     case windowNotFound(app: String, title: String, titles: [String])
     case elementGone(id: ElementID, app: String, line: Int?)
+    /// The ID was shown before Front Desk restarted, or before the conversation's record was
+    /// dropped after a long quiet spell: which window it named is no longer known.
+    case elementForgotten(id: ElementID, line: Int?)
     /// A sheet attached to the element's window covers it. `sheet` is the sheet's name, when it has one.
     case elementCovered(id: ElementID, app: String, sheet: String?, line: Int?)
     case elementUnknown(id: ElementID)
     case elementNotSettable(id: ElementID, text: String)
+    /// The app shows an app-modal dialog: its other windows take no input until it is answered.
+    case behindDialog(app: String, line: Int?)
     /// A line with nothing to act on: text or an image the app shows but does not let anyone press.
     case elementInert(id: ElementID, text: String)
     case actionNotFound(id: ElementID, name: String, available: [String])
@@ -70,6 +75,17 @@ public enum CallError: Error, Sendable, Equatable {
                 .elementGone,
                 detail: "Element \(id) no longer exists in \(app), so \(Self.what(line)) did not run. Find what you "
                     + "need in the state below.")
+        case .elementForgotten(let id, let line):
+            Problem(
+                .elementGone,
+                detail: "Element \(id) comes from an output Front Desk no longer has (it restarted, or this "
+                    + "conversation was quiet for over half an hour), so \(Self.what(line)) did not run. Run "
+                    + "`computer app <name>` and use the new IDs.")
+        case .behindDialog(let app, let line):
+            Problem(
+                .elementCovered,
+                detail: "\(app) shows a dialog that blocks its other windows, so \(Self.what(line)) did not run. "
+                    + "Answer the dialog first; its elements are in the state below.")
         case .elementCovered(let id, let app, let sheet, let line):
             Problem(
                 .elementCovered,

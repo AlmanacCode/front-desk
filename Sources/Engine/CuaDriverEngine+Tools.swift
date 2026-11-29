@@ -22,7 +22,11 @@ extension CuaDriverEngine {
 
     public func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing] {
         let result = try await callTool("list_windows", ["pid": .number(Double(pid))], deadline)
-        return Self.listings(result).filter { $0.window.pid == pid }
+        let listings = Self.listings(result).filter { $0.window.pid == pid }
+        // An app that quit lists no windows, as an app with none open does; only one of them can
+        // open a window from its menu.
+        if listings.isEmpty, !Self.isRunning(pid) { throw .refused(.appGone) }
+        return listings
     }
 
     /// Ordinary windows only: layer 0 and bigger than a point, which leaves out the helper windows

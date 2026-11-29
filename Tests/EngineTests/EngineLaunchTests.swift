@@ -12,6 +12,7 @@ struct EngineLaunchTests {
         hostBundleID: "com.usealmanac.computeruse",
         hostPID: 4242,
         home: URL(filePath: "/Users/u/Library/Application Support/com.usealmanac.computeruse/engine"),
+        userApplications: URL(filePath: "/Users/u/Applications"),
         hostEnvironment: [
             "PATH": "/usr/bin:/bin",
             "LANG": "en_GB.UTF-8",
@@ -82,5 +83,34 @@ struct EngineLaunchTests {
         #expect(environment["CUA_DRIVER_EMBEDDED_HOST_PID"] == "4242")
         #expect(environment["CUA_DRIVER_RS_HOME"] == home)
         #expect(environment["HOME"] == home)
+    }
+
+    /// The child's home is its own folder, so its `~/Applications` is empty unless it links to the
+    /// user's. Live, an app in the user's Applications folder was "not installed" until it ran.
+    @Test func theChildsApplicationsFolderIsTheUsers() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: "engine-link-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: root) }
+        let home = root.appending(path: "engine")
+        let mine = root.appending(path: "Applications")
+        try files.createDirectory(at: home, withIntermediateDirectories: true)
+        try files.createDirectory(at: mine.appending(path: "Game.app"), withIntermediateDirectories: true)
+        let launch = EngineLaunch(
+            executable: URL(filePath: "/x"), hostBundleID: "b", hostPID: 1, home: home, userApplications: mine,
+            hostEnvironment: [:])
+        try launch.linkUserApplications()
+        let link = home.appending(path: "Applications").path(percentEncoded: false)
+        #expect(try files.destinationOfSymbolicLink(atPath: link) == mine.path(percentEncoded: false))
+        #expect(try files.contentsOfDirectory(atPath: link) == ["Game.app"])
+        // Again, and after the user's folder moved: one link, to the current folder.
+        try launch.linkUserApplications()
+        let moved = EngineLaunch(
+            executable: URL(filePath: "/x"), hostBundleID: "b", hostPID: 1, home: home,
+            userApplications: root.appending(path: "Elsewhere"), hostEnvironment: [:])
+        try moved.linkUserApplications()
+        #expect(
+            try files.destinationOfSymbolicLink(atPath: link)
+                == root.appending(path: "Elsewhere").path(percentEncoded: false))
+        #expect(files.fileExists(atPath: mine.appending(path: "Game.app").path(percentEncoded: false)))
     }
 }

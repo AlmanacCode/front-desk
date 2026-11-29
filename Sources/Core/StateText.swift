@@ -21,6 +21,14 @@ public enum StateText {
 
     /// The state of an app with no window open: what to run to open one. Everything else in the
     /// app needs a window; its menu bar and the shortcuts of its menu items work without one.
+    /// An app this call opened, still without a window: it may be drawing one, or show none until
+    /// asked.
+    public static func opening(app: String) -> String {
+        let app = ElementText.clean(app)
+        return "App: \(app). \(app) just opened and has no window yet. Run `computer state` in a moment; if it "
+            + "still has none, open one from its menu bar with `computer menu File > New`."
+    }
+
     public static func noWindow(app: String) -> String {
         let app = ElementText.clean(app)
         return "App: \(app). \(app) has no open window. Open one from its menu bar with `computer menu File > New` "

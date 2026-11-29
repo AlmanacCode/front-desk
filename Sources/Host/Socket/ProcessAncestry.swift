@@ -75,6 +75,11 @@ enum ProcessAncestry {
         return Int64(info.pbi_start_tvsec) * 1_000_000 + Int64(info.pbi_start_tvusec) == process.startMicroseconds
     }
 
+    /// Whether any process has this pid now: an app's, for a session holding it.
+    static func isRunning(_ pid: pid_t) -> Bool {
+        pid > 0 && bsdInfo(pid) != nil
+    }
+
     private static func bsdInfo(_ pid: pid_t) -> proc_bsdinfo? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)

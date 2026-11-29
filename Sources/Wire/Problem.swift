@@ -140,7 +140,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .windowNotVisible: "The window is not visible"
         case .needsFront: "The app must be in front"
         case .elementGone: "The element no longer exists"
-        case .elementCovered: "A sheet covers the element"
+        case .elementCovered: "A sheet or dialog covers the element"
         case .elementUnknown: "No element has that ID"
         case .elementNotSettable: "The element cannot take a value"
         case .actionNotFound: "The element has no such action"

@@ -122,9 +122,18 @@ public actor CuaDriverEngine: Engine {
             {
                 throw .deliveryUnconfirmed
             }
+            if case .refused(let refusal) = failure, let pid = arguments["pid"]?.numberValue.map({ Int32($0) }) {
+                throw .refused(EngineRefusals.forProcess(refusal, running: Self.isRunning(pid)))
+            }
             throw failure
         }
         return result
+    }
+
+    /// Whether a process with this pid exists. A pid macOS has handed to a new process since is a
+    /// rare false yes, and leaves the refusal as the child gave it.
+    static func isRunning(_ pid: Int32) -> Bool {
+        pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
     }
 
     private static func timingStages(_ parts: JSONValue) -> String {

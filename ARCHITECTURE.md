@@ -78,7 +78,8 @@ answers. Other apps can continue. The adapter maps records and refusals to Core 
 
 **`Sources/Host`**: the app, by feature folder. `App/` (lifetime, single instance, updates),
 `Socket/` (listener, peer uid check, caller identity from code signatures), `Activity/` (the
-listen-only tap that notices the user, secure input, lock state), `Stop/` (⌃⌘⎋), `Reading/` and
+listen-only tap that notices the user, secure input, lock state, the display kept on while
+agents work), `Stop/` (⌃⌘⎋), `Reading/` and
 `Control/` (the Mac side of reading and acting, the screen hold, kept-out choices in the
 keychain), `Script/` (one runner per code-mode session, with its limits), `Setup/`,
 `AgentConnections/` (skills and the `computer` link, every write recorded), `Menu/` (`HostModel`,

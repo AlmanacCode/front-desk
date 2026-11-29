@@ -13,6 +13,9 @@ public struct MacAccess: Sendable {
     /// The app's focused window (its key window, even in the background), to know which window an
     /// action left in front.
     public var focusedWindow: @Sendable (_ pid: Int32) async -> Int?
+    /// The app-modal dialog the app shows (an alert, an Open panel run on its own), by window number:
+    /// until it is answered, the app's other windows take no input.
+    public var modalWindow: @Sendable (_ pid: Int32) async -> Int?
     /// Starts noticing the app's interface changes; the returned wait ends once the app has been
     /// quiet for `Timing.settleQuiet`, or at `Timing.settleCap`, or at the deadline.
     public var watchSettle: @Sendable (_ pid: Int32) async throws(EngineError) -> SettleWait
@@ -61,6 +64,7 @@ public struct MacAccess: Sendable {
         runningApp: @escaping @Sendable (Int32) async -> App? = { _ in nil },
         isHidden: @escaping @Sendable (Int32) async -> Bool = { _ in false },
         pointsMiss: @escaping @Sendable (Window) async -> PointsMiss? = { _ in nil },
+        modalWindow: @escaping @Sendable (Int32) async -> Int? = { _ in nil },
         windowExists: @escaping @Sendable (Window) -> Bool? = { _ in false },
         onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] },
         screenProblem: @escaping @Sendable () async -> Problem? = { nil }
@@ -78,6 +82,7 @@ public struct MacAccess: Sendable {
         self.runningApp = runningApp
         self.isHidden = isHidden
         self.pointsMiss = pointsMiss
+        self.modalWindow = modalWindow
         self.windowExists = windowExists
         self.onScreenWindows = onScreenWindows
     }

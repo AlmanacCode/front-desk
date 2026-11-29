@@ -184,8 +184,11 @@ such as `[user_acting]`. Do what it says. The ones you will meet most:
 - `[user_acting]`: the user kept using that app. Run it again; don't end your turn.
 - `[app_changed]`: the app changed since your last output. The current state follows; decide again.
 - `[element_gone]`: an element you named no longer exists. Use the state that follows.
-- `[element_covered]`: a sheet (Save, a "keep this document?" question) covers the element. Answer
-  or close the sheet first, using its elements in the state that follows; then the ID works again.
+- `[element_covered]`: a sheet (Save, a "keep this document?" question) covers the element, or a
+  dialog blocks the whole app. Answer or close it first, using its elements in the state that
+  follows; then the ID works again.
+- `[app_quit]`: the app quit or crashed. Run `computer app <name>` to open it again if you still
+  need it, and check what your last action did before you repeat it.
 - `[window_not_open]`: the app has no window open (the state says so). Open one with
   `computer menu File > New` or its shortcut, such as `computer key super+n`.
 - `[window_not_visible]`: the app is hidden or its window minimised. Use element IDs (click, set,

@@ -94,6 +94,8 @@ public struct Call: Sendable {
         var repeatInstructions = false
         var screenshotWithState = false
         var acted = false
+        /// Apps this call opened that had not drawn a window yet when it looked.
+        var opening: Set<Int32> = []
         /// A final observed action already read the settled window the reply would read again.
         var finalObservation: (at: ContinuousClock.Instant, focus: FocusReading)?
         var screenshot: ScreenshotFile?
@@ -149,14 +151,19 @@ public struct Call: Sendable {
         case .app(let name):
             let finding = clock.now()
             // Checked before the app is opened: an app agents are kept out of is not even launched.
-            let app = try await finder.app(named: name, deadline: deadline) { [sessions, session, agent, clock] found in
+            let (app, launched) = try await finder.app(named: name, deadline: deadline) {
+                [sessions, session, agent, clock] found in
                 try await sessions.check(found, for: session)
                 guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
             }
             run.trace.add("app-lookup", since: finding, now: clock.now())
             try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
             let picking = clock.now()
-            let window = try await finder.frontWindow(of: app, deadline: deadline)
+            var window = try await finder.frontWindow(of: app, deadline: deadline)
+            if window == nil, launched {
+                window = try await firstWindow(of: app, finder)
+                if window == nil { run.opening.insert(app.pid) }
+            }
             run.trace.add("window-selection", since: picking, now: clock.now())
             run.state.apps[app.pid] = app
             run.state.current = SessionState.Focus(app: app, window: window)
@@ -196,6 +203,17 @@ public struct Call: Sendable {
             return step
         }
         return .read
+    }
+
+    /// The first window of an app this call opened. LaunchServices answers before most apps have
+    /// drawn one, and "no window open" would send the agent to File > New for a second one.
+    private func firstWindow(of app: App, _ finder: AppFinder) async throws -> Window? {
+        let started = clock.now()
+        while clock.now() - started < Timing.launchWindow, deadline.remaining > Timing.launchReserve {
+            try await clock.sleep(Timing.launchPoll)
+            if let window = try await finder.frontWindow(of: app, deadline: deadline) { return window }
+        }
+        return nil
     }
 
     func currentFocus(_ run: Progress) throws -> SessionState.Focus {

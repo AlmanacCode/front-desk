@@ -112,7 +112,7 @@ struct SocketTests {
                 answer: .success(EngineHealth(version: "0.63.2", commit: "ae3caac7e", attributedToHost: true)))
             let safety = SafetyStatus(
                 stopShortcut: .ready, activity: .ready, secureInput: false, secureInputHolder: nil, screen: .unlocked,
-                keyboard: .yours)
+                keyboard: .yours, displayAwake: false)
             let doctor = Doctor(engine: engine, bundleID: paths.bundleID, safety: { safety })
             let stops = StopSwitch(file: paths.stopMarks, now: .now)
             let sessions = Sessions(stops: stops, protection: ProtectedApps(ownBundleIDs: []))
