@@ -212,6 +212,9 @@ An error line starts with `error:`, says what happened and what to do next, and 
 such as `[user_acting]`. Do what it says. The ones you will meet most:
 
 - `[user_acting]`: the user kept using that app. Run it again; don't end your turn.
+- `[window_in_stage_manager_strip]`: use element actions, or ask the person to click the window
+  into the stage. Treat a labelled capture from the strip as read-only.
+- `[screenshot_context_missing]`: take a new screenshot and use its coordinates.
 - `[app_changed]`: the app changed in a way your command depends on. The error says what changed,
   and the current state follows; decide again.
 - `[element_gone]`: an element you named no longer exists. Use the state that follows.

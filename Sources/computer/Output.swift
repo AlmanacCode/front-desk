@@ -26,11 +26,15 @@ struct Output {
 
     /// `error: <detail> [<type>]`, or with `--json` the whole Problem.
     func line(for problem: Problem) -> String {
-        let reason =
-            problem.type == .internalError
-            ? problem.context["reason"]?.stringValue.map { " (reason: \($0))" } ?? String() : String()
-        let plain = "error: \(problem.detail) [\(problem.type.rawValue)]" + reason
+        let plain = "error: \(problem.detail) [\(problem.type.rawValue)]" + Self.reasonSuffix(problem)
         return json ? encoded(problem) ?? plain : plain
+    }
+
+    static func reasonSuffix(_ problem: Problem) -> String {
+        guard problem.type == .internalError, let reason = problem.context["reason"]?.stringValue else {
+            return String()
+        }
+        return " (reason: \(reason))"
     }
 
     private func encoded(_ value: some Encodable) -> String? {
