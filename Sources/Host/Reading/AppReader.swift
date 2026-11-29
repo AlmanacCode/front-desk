@@ -20,14 +20,20 @@ enum AppReader {
                 let window: AXUIElement = read.attribute(focused, kAXWindowAttribute),
                 read.id(window) == target.number
             else { return .none }
-            let roleAndFrame = read.roleAndFrame(focused)
+            let attributes = read.attributes(
+                focused,
+                [
+                    kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXSelectedTextAttribute,
+                    kAXSelectedRowsAttribute,
+                ])
+            let roleAndFrame = Read.roleAndFrame(attributes)
             let textRoles = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
             let value: String? =
                 roleAndFrame.map { textRoles.contains($0.role) } == true
                 ? read.attribute(focused, kAXValueAttribute) : nil
-            let selectedText: String? = read.attribute(focused, kAXSelectedTextAttribute)
+            let selectedText: String? = Read.value(kAXSelectedTextAttribute, in: attributes)
             let selected: [AXUIElement] =
-                read.attribute(focused, kAXSelectedRowsAttribute)
+                Read.value(kAXSelectedRowsAttribute, in: attributes)
                 ?? read.attribute(focused, kAXSelectedChildrenAttribute) ?? []
             return FocusReading(
                 focused: roleAndFrame, selectedText: selectedText,
@@ -59,7 +65,8 @@ enum AppReader {
     static func isMinimized(_ target: Window) async -> Bool? {
         await onQueue {
             let read = Read()
-            guard let windows: [AXUIElement] = read.attribute(application(target.pid), kAXWindowsAttribute),
+            guard
+                let windows: [AXUIElement] = read.attribute(application(target.pid), kAXWindowsAttribute),
                 let window = windows.first(where: { read.id($0) == target.number })
             else { return nil }
             return read.attribute(window, kAXMinimizedAttribute)
@@ -76,13 +83,18 @@ enum AppReader {
             for window in windows where read.hasTime {
                 guard let own = read.id(window) else { continue }
                 found.windows.insert(own)
-                if let frame = read.roleAndFrame(window)?.frame { found.frames[own] = frame }
-                if let title: String = read.attribute(window, kAXTitleAttribute), !title.isEmpty {
+                let attributes = read.attributes(
+                    window,
+                    [kAXTitleAttribute, kAXChildrenAttribute, kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute])
+                if let frame = Read.roleAndFrame(attributes)?.frame { found.frames[own] = frame }
+                if let title: String = Read.value(kAXTitleAttribute, in: attributes), !title.isEmpty {
                     found.titles[own] = title
                 }
-                let children: [AXUIElement] = read.attribute(window, kAXChildrenAttribute) ?? []
+                let children: [AXUIElement] = Read.value(kAXChildrenAttribute, in: attributes) ?? []
                 for child in children where read.hasTime {
-                    guard (read.attribute(child, kAXRoleAttribute) as String?) == kAXSheetRole else { continue }
+                    guard (read.attribute(child, kAXRoleAttribute) as String?) == kAXSheetRole else {
+                        continue
+                    }
                     if let sheet = read.id(child), sheet != own { found.owners[sheet] = own }
                 }
             }
@@ -93,7 +105,8 @@ enum AppReader {
     typealias WindowNumber = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
 
     static let windowNumber: WindowNumber? = {
-        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow") else { return nil }
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow")
+        else { return nil }
         return unsafeBitCast(symbol, to: WindowNumber.self)
     }()
 
@@ -117,7 +130,9 @@ enum AppReader {
 
     static func attribute<Value>(_ element: AXUIElement, _ name: String) -> Value? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
+            return nil
+        }
         return value as? Value
     }
 
@@ -146,14 +161,48 @@ enum AppReader {
             return number(element, &id) == .success && id != 0 ? Int(id) : nil
         }
 
+        /// Preserve the AX deadline and fall back when a provider rejects the whole batch.
+        func attributes(_ element: AXUIElement, _ names: [String]) -> [String: CFTypeRef] {
+            guard limit(element) else { return [:] }
+            var reply: CFArray?
+            let status = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &reply)
+            if status == .success, let slots = reply as? [CFTypeRef], slots.count == names.count {
+                return Dictionary(
+                    uniqueKeysWithValues: zip(names, slots).compactMap { name, value in
+                        let type = CFGetTypeID(value)
+                        if type == CFNullGetTypeID() { return nil }
+                        if type == AXValueGetTypeID(),
+                            AXValueGetType(unsafeDowncast(value, to: AXValue.self)) == .axError
+                        {
+                            return nil
+                        }
+                        return (name, value)
+                    })
+            }
+            return Dictionary(
+                uniqueKeysWithValues: names.compactMap { name in
+                    (attribute(element, name) as CFTypeRef?).map { (name, $0) }
+                })
+        }
+
+        static func value<T>(_ name: String, in attributes: [String: CFTypeRef]) -> T? {
+            attributes[name] as? T
+        }
+
         func roleAndFrame(_ element: AXUIElement) -> (role: String, frame: Rect)? {
-            guard let role: String = attribute(element, kAXRoleAttribute),
-                let position: AXValue = attribute(element, kAXPositionAttribute),
-                let size: AXValue = attribute(element, kAXSizeAttribute)
+            Self.roleAndFrame(
+                attributes(element, [kAXRoleAttribute, kAXPositionAttribute, kAXSizeAttribute]))
+        }
+
+        static func roleAndFrame(_ attributes: [String: CFTypeRef]) -> (role: String, frame: Rect)? {
+            guard let role: String = value(kAXRoleAttribute, in: attributes),
+                let position: AXValue = value(kAXPositionAttribute, in: attributes),
+                let size: AXValue = value(kAXSizeAttribute, in: attributes)
             else { return nil }
             var point = CGPoint.zero
             var extent = CGSize.zero
-            guard AXValueGetValue(position, .cgPoint, &point), AXValueGetValue(size, .cgSize, &extent) else {
+            guard AXValueGetValue(position, .cgPoint, &point), AXValueGetValue(size, .cgSize, &extent)
+            else {
                 return nil
             }
             return (role, Rect(x: point.x, y: point.y, width: extent.width, height: extent.height))
