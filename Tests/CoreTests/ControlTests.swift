@@ -222,7 +222,9 @@ struct ControlTests {
 
         mac.focusedWindow = { _ in 70 }
         let sameWindow = await run(set, engine: engine, sessions: sessions, shell: .codex, mac: mac)
-        #expect(sameWindow.problem?.type == .userActing)
+        // In the agent's own window the person is asked: Carry on or Keep it.
+        #expect(sameWindow.problem?.type == .waitingForPerson)
+        #expect(sameWindow.problem?.context["reason"] == .string("your-window"))
         #expect(await engine.inputs.count == 1)
 
         let alpha = Window(pid: notesPID, number: 70, title: nil)

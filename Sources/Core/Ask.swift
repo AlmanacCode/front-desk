@@ -124,6 +124,7 @@ public struct Ask: Sendable, Equatable {
         case .step: "Hey, can you do a step in \(app)?"
         case .front: "Hey, can you do one step in \(app)?"
         case .firstOpen: "Hey, can you open \(app) once?"
+        case .yourWindow: "\(nameTag) is waiting for you"
         }
     }
 
@@ -131,6 +132,10 @@ public struct Ask: Sendable, Equatable {
     public var why: String {
         let place = window.map { "“\(ElementText.clean($0.title))”" }.flatMap { $0 == "“”" ? nil : $0 }
         switch reason {
+        case .yourWindow:
+            let window = place ?? "this window"
+            return "You're using \(window), where \(nameTag) works. Carry on lets it go on; Keep it makes the "
+                + "window yours."
         case .front:
             let wanted = step.map { "\(nameTag) wanted to \($0)" } ?? "\(nameTag)'s next step"
             return
@@ -149,7 +154,19 @@ public struct Ask: Sendable, Equatable {
         case .signIn: "Sign in"
         case .firstOpen: "Open app"
         case .captcha, .payment, .step, .front: "Show me"
+        case .yourWindow: "Carry on"
         }
+    }
+
+    /// The second button: Not now, or, in the person's own window, Keep it.
+    public var secondary: String {
+        reason == .yourWindow ? "Keep it" : "Not now"
+    }
+
+    /// Whether the primary button brings the window in front for the person. In their own window
+    /// it only gives the agent its turn back.
+    public var raisesWindow: Bool {
+        reason != .yourWindow
     }
 
     /// The ask in a menu row and a notification: "Codex 1 needs you to sign in to Google Chrome".
@@ -161,6 +178,7 @@ public struct Ask: Sendable, Equatable {
         case .payment: "\(nameTag) needs you to enter payment details in \(app)"
         case .step, .front: "\(nameTag) needs you for a step in \(app)"
         case .firstOpen: "\(nameTag) needs you to open \(app) once"
+        case .yourWindow: "\(nameTag) is waiting for you in \(app)"
         }
     }
 }

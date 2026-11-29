@@ -205,7 +205,11 @@ keyboard. Nothing ran.
   Reasons: `sign-in`, `captcha`, `payment`, `step`. `--until-gone` names the element whose going
   away means done (the password field); without it, they press Done or go back to their work. It
   waits like `computer wait`.
-- `[declined_by_person]`: they chose Not now. Do the task another way, or ask in your chat.
+- If the person starts using the very window you hold, your command waits, then ends with
+  `[waiting_for_person]` (reason `your-window`): they are asked whether you may carry on. Run
+  `computer wait`; it returns what they changed once they give the window back or leave it.
+- `[declined_by_person]`: they chose Not now. Do the task another way, or ask in your chat. For a
+  window they kept (Keep it), your hold on it ended: open your own window and work there.
 - `[ask_expired]`: nobody answered, or Front Desk restarted. Run the command again later, or tell
   your user what you need.
 

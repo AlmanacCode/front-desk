@@ -105,6 +105,12 @@ finished; 77 `declined_by_person` after Not now; 69 `ask_expired` when nobody an
 hour, the agent stopped waiting for two minutes, or Front Desk restarted. Running the original
 command again joins the open ask instead of asking twice.
 
+When the person uses the very window an agent holds, the agent's input waits and the tile asks
+them (reason `your-window`): **Carry on** gives the window back (its window-local input runs again
+while they look; keys and menus still wait for them to leave the app; their next input there takes
+it back), **Keep it** ends the agent's hold, so its wait ends with `declined_by_person` and later
+inputs on that window with `window_in_use`. Leaving the window for 3 seconds ends the ask.
+
 While the person handles a `sign-in` or `payment` ask, every read and screenshot of that window
 waits (`waiting_for_person` for the asking agent, `user_acting` for others), and the tile shows no
 picture of it. Done is read from the window server and the activity tap (the window closed or its

@@ -27,6 +27,8 @@ public enum AskError: Error, Sendable, Equatable {
         case secureField(id: ElementID, line: Int?)
         /// The agent asked with `computer ask`.
         case agent
+        /// The person is using the window the agent holds.
+        case yourWindow(line: Int?)
     }
 
     public var problem: Problem { problem(presence: .here) }
@@ -51,6 +53,11 @@ public enum AskError: Error, Sendable, Equatable {
                     + "Front Desk asked the person to sign in to \(ask.app.name) (ask \(ask.id))."
             case .agent:
                 lead = "Front Desk asked the person (ask \(ask.id)); nothing ran yet."
+            case .yourWindow(let line):
+                let window = ask.window.map { "“\(ElementText.clean($0.title))”" } ?? "your window"
+                lead =
+                    "The person is using \(window) in \(ask.app.name), the window you hold, so \(Self.what(line)) "
+                    + "did not run. Front Desk asked them whether you may carry on (ask \(ask.id))."
             }
             let next =
                 (ask.isPersonsTurn ? nil : presence.sentence(ask: ask.id))
@@ -66,6 +73,13 @@ public enum AskError: Error, Sendable, Equatable {
                 detail: "\(state) (ask \(ask.id), \(Self.seconds(waited)) s). "
                     + (away ?? "Run `computer wait \(ask.id)` again; don't end your turn."),
                 context: Self.context(ask, waited: waited).merging(presence.context) { $1 })
+        case .declined(let ask) where ask.reason == .yourWindow:
+            let window = ask.window.map { "“\(ElementText.clean($0.title))”" } ?? "the window"
+            return Problem(
+                .declinedByPerson,
+                detail: "The person kept \(window) in \(ask.app.name) (ask \(ask.id)), so your hold on it ended and "
+                    + "nothing ran. Open your own window (`computer menu File > New Window`) or work elsewhere.",
+                context: Self.context(ask, waited: nil))
         case .declined(let ask):
             return Problem(
                 .declinedByPerson,
