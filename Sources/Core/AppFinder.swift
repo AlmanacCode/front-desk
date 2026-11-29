@@ -14,7 +14,9 @@ public struct AppFinder: Sendable {
     }
 
     /// A name picks an app family. A PID picks a process. A title picks a running window.
-    /// An installed app opens behind the person's app, unless it would come forward.
+    /// An installed app opens behind the person's app, unless it would come forward. Where the host
+    /// keeps a process of the app for agents (the agent desk's browser), that process is the app,
+    /// whichever way the agent named it.
     public func app(
         named name: String, deadline: Deadline, canRead: @Sendable (App) async -> Bool = { _ in true },
         vet: @Sendable (App) async throws -> Void
@@ -28,11 +30,12 @@ public struct AppFinder: Sendable {
                 }
             guard let app = listed.first else { throw CallError.appNotFound(name: name) }
             try await vet(app)
-            return (app, false, nil)
+            return (try await mac.ownInstance(app) ?? app, false, nil)
         }
         var candidates = matches(name, among: running, checkBundleName: false)
         if candidates.count == 1, let app = candidates.first {
             try await vet(app)
+            if let own = try await mac.ownInstance(app) { return (own, false, nil) }
             if let window = try await frontWindow(of: app, deadline: deadline) {
                 return (app, false, window)
             }
@@ -45,6 +48,7 @@ public struct AppFinder: Sendable {
                 throw CallError.appAmbiguous(name: name, choices: choices)
             }
             try await vet(first)
+            if let own = try await mac.ownInstance(first) { return (own, false, nil) }
             if !first.isRunning {
                 if await mac.opensInFront(first) { throw CallError.opensInFront(app: first.name) }
                 return (try await mac.launch(first), true, nil)
@@ -71,6 +75,7 @@ public struct AppFinder: Sendable {
             throw CallError.appAmbiguous(name: name, choices: matches.map { "pid:\($0.pid)" })
         }
         try await vet(app)
+        if let own = try await mac.ownInstance(app) { return (own, false, nil) }
         return (app, false, window)
     }
 

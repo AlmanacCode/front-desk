@@ -14,6 +14,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     private let paths: HostPaths
     private let instance: SingleInstance
     private let engine: any Engine
+    /// The agent desk, in development builds that asked for it.
+    private let desk: AgentDesk?
     private let pidFile: EnginePIDFile
     private let stops: StopSwitch
     private let sessions: Sessions
@@ -51,7 +53,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         let executable = Bundle.main.bundleURL.appending(path: "Contents/MacOS/\(EngineLaunch.executableName)")
         let pidFile = EnginePIDFile(url: paths.enginePIDFile, executable: executable)
         self.pidFile = pidFile
-        let engine = CuaDriverEngine(
+        let engine: any Engine = CuaDriverEngine(
             launch: EngineLaunch(
                 executable: executable,
                 hostBundleID: paths.bundleID,
@@ -60,7 +62,6 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 userApplications: paths.userApplications,
                 hostEnvironment: ProcessInfo.processInfo.environment),
             pidFile: pidFile)
-        self.engine = engine
         let stops = StopSwitch(file: paths.stopMarks, now: .now)
         let (protection, unreadable) = Self.protection(paths.bundleID)
         let model = HostModel(protection: protection)
@@ -82,9 +83,20 @@ final class HostApp: NSObject, NSApplicationDelegate {
         self.keeper = keeper
         front = FrontKeeper(keyboard: keeper)
         // The person's key press into an app an agent used means their keyboard went there.
-        tap = UserActivityTap(onUserInput: { typing, target in
+        let tap = UserActivityTap(onUserInput: { typing, target in
             keeper.personActed(typing: typing, target: target)
         })
+        self.tap = tap
+        let desk =
+            AgentDesk.requested
+            ? AgentDesk(
+                holderExecutable: Bundle.main.bundleURL.appending(path: "Contents/Helpers/agent-desk"),
+                browserProfile: paths.supportDirectory.appending(
+                    path: "Agent Desk Browser", directoryHint: .isDirectory),
+                personInput: { tap.lastInput(inApp: $0) }) : nil
+        self.desk = desk
+        // Every input then passes the desk first, so the windows it opens are caught.
+        self.engine = desk.map { DeskEngine(inner: engine, desk: $0) } ?? engine
         stopAll = {
             let marks = stops.stopAll(at: .now)
             Log.sessions.notice("The user stopped all agents (\(marks.count, privacy: .public) sessions)")
@@ -205,11 +217,12 @@ final class HostApp: NSObject, NSApplicationDelegate {
         updates = Updates.start()
         watchActivity()
         refreshSwitches(at: .now)
-        Task { [weak self, model, sessions, engine, liveView, askDesk] in
+        Task { [weak self, model, sessions, engine, liveView, askDesk, desk] in
             for await event in sessions.events {
                 if case .released(let nameTag) = event { await engine.endCursor(nameTag: nameTag) }
                 model.apply(event)
                 liveView.apply(event)
+                desk?.apply(event)
                 if case .asks(let asks) = event { askDesk.apply(asks) }
                 if case .working = event {
                     self?.offerUpdate()
@@ -254,10 +267,11 @@ final class HostApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Task { [engine, keeper] in
+        Task { [engine, keeper, desk] in
             // The keyboard is the person's before Front Desk goes, wherever an input left it.
             let focus = await keeper.now()
             if !focus.isWithFront { _ = await keeper.giveBack(to: focus, .stop) }
+            await desk?.quit()
             await engine.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
         }
@@ -398,6 +412,17 @@ final class HostApp: NSObject, NSApplicationDelegate {
             var mac = HostMac.access(
                 tap: tap, keeper: keeper, opening: AppOpening(store: paths.opensInFront, front: front))
             mac.screenProblem = { await setup.screenProblem }
+            if let desk {
+                mac.ownInstance = { try await desk.ownInstance(of: $0) }
+                // An app the host opens for an agent has its first windows caught onto the desk.
+                let open = mac.launch
+                mac.launch = { app throws(EngineError) in
+                    await desk.willOpen()
+                    let opened = try await open(app)
+                    await desk.opened(opened)
+                    return opened
+                }
+            }
             let instructions = instructions
             let scripts = scripts
             let caches = paths.sessionCaches

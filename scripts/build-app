@@ -127,6 +127,8 @@ binary computer "$contents/Helpers/computer"
 # Info.plist are linked into the binary itself (Package.swift), because the sandbox lets it read
 # no file.
 binary Script "$contents/Helpers/computer-use-script"
+# The agent desk's display holder, an opt-in experiment of development builds only.
+if [[ $variant != release ]]; then binary Desk "$contents/Helpers/agent-desk"; fi
 practice="$contents/Helpers/Practice.app/Contents"
 mkdir -p "$practice/MacOS"
 render resources/Practice-Info.plist "$practice/Info.plist"
@@ -173,6 +175,7 @@ if $verify_engine; then scripts/fetch-engine --verify "$contents/MacOS/computer-
 sign --identifier "$bundle_id.engine" --entitlements resources/engine.entitlements "$contents/MacOS/computer-use-engine"
 sign --identifier "$bundle_id.computer" "$contents/Helpers/computer"
 sign --identifier "$bundle_id.script" --entitlements resources/script.entitlements "$contents/Helpers/computer-use-script"
+if [[ -f $contents/Helpers/agent-desk ]]; then sign --identifier "$bundle_id.desk" "$contents/Helpers/agent-desk"; fi
 sign "$contents/Helpers/Practice.app"
 sparkle="$contents/Frameworks/Sparkle.framework"
 sign "$sparkle/Versions/B/Autoupdate"

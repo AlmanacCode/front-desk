@@ -53,6 +53,12 @@ public struct MacAccess: Sendable {
     /// app is never opened by Front Desk; the person opens it.
     public var opensInFront: @Sendable (_ app: App) async -> Bool
 
+    /// A process the host keeps for agents in place of the person's copy of this app, started if
+    /// needed: the agent desk's own browser. Nil means the agent uses the app the person uses. It
+    /// throws `CallError.ownInstanceUnavailable` when the host keeps one and it could not start:
+    /// the person's copy never stands in for it.
+    public var ownInstance: @Sendable (_ app: App) async throws -> App?
+
     /// The current identity of a window owner or app process, supplied by the host.
     public var runningApp: @Sendable (_ pid: Int32) async -> App?
     /// Whether the app is hidden (⌘H, or opened hidden). Its windows are still there to read
@@ -84,7 +90,8 @@ public struct MacAccess: Sendable {
         windowExists: @escaping @Sendable (Window) -> Bool? = { _ in false },
         onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] },
         screenProblem: @escaping @Sendable () async -> Problem? = { nil },
-        clipboard: Clipboard = .untouched
+        clipboard: Clipboard = .untouched,
+        ownInstance: @escaping @Sendable (App) async throws -> App? = { _ in nil }
     ) {
         self.focus = focus
         self.focusedWindow = focusedWindow
@@ -105,6 +112,7 @@ public struct MacAccess: Sendable {
         self.modalWindow = modalWindow
         self.windowExists = windowExists
         self.onScreenWindows = onScreenWindows
+        self.ownInstance = ownInstance
     }
 }
 

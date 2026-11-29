@@ -11,6 +11,9 @@ public enum CallError: Error, Sendable, Equatable {
     case screenshotContextMissing
     case screenshotTitleRedacted
     case appNotFound(name: String)
+    /// The host keeps its own process of the app for agents (the agent desk's browser), and it did
+    /// not start; the person's copy is never used in its place.
+    case ownInstanceUnavailable(app: String)
     case appAmbiguous(name: String, choices: [String])
     case appNotChosen
     case appQuit(app: String)
@@ -68,6 +71,11 @@ public enum CallError: Error, Sendable, Equatable {
                 detail:
                     "No app named “\(PrivateText.redact(name))” is installed, so nothing ran. Run `computer apps` and use a name "
                     + "from that list.")
+        case .ownInstanceUnavailable(let app):
+            Problem(
+                .appNotResponding,
+                detail: "The agents' own \(app) did not start, so nothing ran. Your \(app) is kept apart from the "
+                    + "user's: run `computer app \(app)` again in a minute, or ask the user.")
         case .appAmbiguous(let name, let choices):
             Problem(
                 .appAmbiguous,
