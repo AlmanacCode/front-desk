@@ -138,6 +138,10 @@ final class AgentDesk {
 
     private func startBrowser() async -> DeskBrowser? {
         guard usable else { return nil }
+        if let browser {
+            await browser.quit()
+            self.browser = nil
+        }
         var slot = stageManager ? freeSlot() : 0
         // Settled first: Chrome drops its window position when displays change while it starts.
         var frame = await settled(slot)

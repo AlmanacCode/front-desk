@@ -6,6 +6,12 @@ import Testing
 import Wire
 
 struct LineBufferTests {
+    @Test func nulDelimitedMessagesAcrossReads() throws {
+        var buffer = LineBuffer(delimiter: 0)
+        #expect(try buffer.append(Data([65, 10])) == [])
+        #expect(try buffer.append(Data([66, 0, 67, 0])) == [Data([65, 10, 66]), Data([67])])
+    }
+
     @Test func joinsChunksAndSplitsLines() throws {
         var buffer = LineBuffer()
         #expect(try buffer.append(Data("{\"a\":".utf8)).isEmpty)

@@ -52,8 +52,8 @@ defaults delete com.usealmanac.computeruse.dev AgentDesk             # off again
 - Every display identity macOS sees leaves a colour profile and a ColorSync record, as a monitor
   does. The desk reuses three fixed identities: vendor `0x1A2B`, product `0x0F0D`, serials 1–3.
   Removing those records needs an administrator.
-- The agents' browser listens on a local developer-tools port. Any process of the same user could
-  reach it. Its profile starts signed out.
+- The agents' browser profile starts signed out. Front Desk opens its windows over a connection
+  inherited by that Chrome process at launch.
 - A screen lock stops input on every display, the desk's included.
 
 The design follows the published notes of [Agent Screen](https://github.com/Fanzzzd/agent-screen)

@@ -53,11 +53,10 @@ Sources/Host/Asks/AskDesk.swift | Task { | 3 | the person's answer reaches the s
 Sources/Host/Asks/AskDesk.swift | assumeIsolated | 3 | the observer of app activation, registered on the main queue, and two main run loop timers: the hand back after a done step, and the look for an ask gone unanswered
 Sources/Desk/DisplayHold.swift | Task.sleep | 1 | the holder's pause between looks at the display set while it comes up, settles and is held
 Sources/Host/Desk/DeskBrowser.swift | Task.sleep | 1 | the pauses while the agents' browser starts, wakes and quits
-Sources/Host/Desk/DeskBrowser.swift | try? | 1 | the browser's port file does not exist until its developer tools listen; reading it fails until then, by design
 Sources/Host/Desk/DeskHolder.swift | Task { | 3 | the reader of the holder's output, which lives as long as the holder; the limit on its first report; the end of a holder that does not exit when asked
 Sources/Host/Desk/DeskHolder.swift | Task.sleep | 2 | those two limits
-Sources/Host/Desk/DevToolsChannel.swift | Task { | 2 | the reader of the WebSocket, which lives as long as the connection, and each command's time limit
-Sources/Host/Desk/DevToolsChannel.swift | Task.sleep | 1 | the command's time limit
+Sources/Host/Desk/DevToolsChannel.swift | Task { | 2 | the browser pipe reader and each command's time limit
+Sources/Host/Desk/DevToolsChannel.swift | Task.sleep | 2 | the command's time limit and the time between exit checks
 Sources/Host/Desk/WindowCatch.swift | @unchecked Sendable | 1 | AXObserver, which CF does not mark Sendable: the observers are created, kept and removed only on the catch's own thread
 Sources/Host/Desk/WindowCatch.swift | OSAllocatedUnfairLock | 1 | the observer callback is a C function on the catch's thread and must decide at once whose a new window is, never waiting on an actor
 Sources/Host/Desk/AgentDesk.swift | Task { | 9 | the catch and a holder report on their own threads and hand over to the main actor; one shared start per desk display and per agents' browser, awaited by every caller; the first display started in the background when an agent takes an app; an input's wait for it, raced against its time limit (two); the idle check after the last agent stops; releasing each holder without making the caller wait

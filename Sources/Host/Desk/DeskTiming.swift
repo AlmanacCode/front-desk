@@ -15,9 +15,7 @@ enum DeskTiming {
     static let coldStart: Duration = .seconds(30)
     /// Accessibility's answer to a window move; an app slower than this is left where it is.
     static let move: Duration = .milliseconds(250)
-    /// The agents' browser writes the port of its developer tools within a few seconds of starting.
-    static let browserPort: Duration = .seconds(15)
-    /// Between looks for the browser's port file and its first window.
+    /// Between checks for the browser exiting.
     static let browserPoll: Duration = .milliseconds(50)
     /// After the first Accessibility read of the agents' browser, before its first window: AppKit
     /// runs a launched app's open-application handling once its main thread wakes, and a window
