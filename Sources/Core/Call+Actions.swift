@@ -19,11 +19,14 @@ extension Call {
                 throw CallError.needsFront(app: focus.app.name, line: line)
             }
             try await observing(
-                focus, &run, target: (id, line), effect: .click,
+                focus, &run, target: (id, line), effect: .click, step: Self.clicking(node.element, id: id),
                 input: { .clickElement(try locator($0, id), click) })
             return .clicked(label: Self.label(node.element), button: click.button, count: click.count)
         case .click(.point(let point), let click):
-            try await observing(try await current(&run, for: .point), &run, effect: .click) { _ in
+            try await observing(
+                try await current(&run, for: .point), &run, effect: .click,
+                step: "clicking at \(Int(point.x)),\(Int(point.y))"
+            ) { _ in
                 .clickPoint(point, click)
             }
             return .clicked(label: nil, button: click.button, count: click.count)
@@ -38,10 +41,12 @@ extension Call {
             if let id = keyboardTarget {
                 let (focus, _) = try await target(id, line: line, &run, for: .element(id, writes: true))
                 try await observing(
-                    focus, &run, target: (id, line), effect: .text(text),
+                    focus, &run, target: (id, line), effect: .text(text), step: "typing",
                     input: { .typeAt(try locator($0, id), text) })
             } else {
-                try await observing(try await current(&run, for: .keyboard), &run, effect: .text(text)) { _ in
+                try await observing(
+                    try await current(&run, for: .keyboard), &run, effect: .text(text), step: "typing"
+                ) { _ in
                     .type(text)
                 }
             }
@@ -96,9 +101,15 @@ extension Call {
                 throw CallError.actionNotFound(
                     id: id, name: name, available: ElementText.secondaryActions(node.element))
             }
-            try await deliver(.press(try locator(node, id), action: action), focus, &run)
+            if try await deliver(.press(try locator(node, id), action: action), focus, &run) == .unverified {
+                run.notes.append(Self.noVisibleChange(after: "“\(ElementText.clean(name))” on \(id)"))
+            }
             return .chose(action: name, label: Self.label(node.element))
         case .menu(let path):
+            if let opener = Self.menuOpener(path) {
+                try await choose(from: opener, path: Array(path.dropFirst()), line: line, &run)
+                return .menu(path)
+            }
             let focus = try await current(&run, for: .menu)
             if let copy = pastesCopy(menu: path, run) {
                 try await paste(copy, focus, &run)
@@ -121,10 +132,22 @@ extension Call {
             .compactMap { $0 }.first { !$0.isEmpty }
     }
 
+    /// "clicking “×”", for a note about the click's effect.
+    static func clicking(_ element: Element, id: ElementID) -> String {
+        label(element).map { "clicking “\(ElementText.clean($0))”" } ?? "clicking \(id)"
+    }
+
+    /// The note an input gets when nothing in the window shows its effect yet. It is not an error:
+    /// the input was delivered, many have no visible effect (an operator key, Scroll To Visible,
+    /// Raise, a checkbox read later), and the state printed with it is what the agent decides from.
+    static func noVisibleChange(after step: String) -> String {
+        "No visible change yet after \(step). The state below is current; decide from it before you repeat anything."
+    }
+
     /// The element an ID names, in its window's newest revision. Using it makes its app the current
     /// one, and takes the app for the session. When the app changed since the agent's last output,
     /// the window is read again first and the element comes from that read.
-    private func target(
+    func target(
         _ id: ElementID, line: Int?, _ run: inout Progress, for kind: InputKind
     ) async throws -> (SessionState.Focus, Revision.Rendered) {
         guard id.rawValue < run.state.ids.nextValue else { throw CallError.elementUnknown(id: id) }
@@ -148,7 +171,7 @@ extension Call {
         return (focus, fresh)
     }
 
-    private func locator(_ node: Revision.Rendered?, _ id: ElementID) throws -> ElementLocator {
+    func locator(_ node: Revision.Rendered?, _ id: ElementID) throws -> ElementLocator {
         guard let node, let locator = node.element.locator else {
             throw CallError.elementInert(id: id, text: node?.text ?? "this element")
         }
@@ -176,7 +199,7 @@ extension Call {
         }
     }
 
-    private enum ExpectedEffect {
+    enum ExpectedEffect {
         case click
         case text(String)
     }
@@ -189,9 +212,13 @@ extension Call {
 
     /// Accessibility accepting an action can mean only that it was delivered. Check around
     /// dispatch, with a fresh baseline so updates during the agent's thinking gap cannot count.
-    private func observing(
+    ///
+    /// What the check finds is said, never turned into an error: the input was delivered, and the
+    /// state printed after it is what the agent decides from. Only a delivery that may not have
+    /// happened (the engine's own uncertainty, a crash, a timeout) is `outcome_unknown`.
+    func observing(
         _ focus: SessionState.Focus, _ run: inout Progress, target: (id: ElementID, line: Int?)? = nil,
-        effect: ExpectedEffect, input: (Revision.Rendered?) throws -> EngineInput
+        effect: ExpectedEffect, step: String, input: (Revision.Rendered?) throws -> EngineInput
     ) async throws {
         let window = try focus.openWindow()
         try await clearToAct(focus, &run, for: nil)
@@ -213,7 +240,7 @@ extension Call {
         case .clickElement(_, let click):
             evidence = target.map { Self.clickEvidence($0.id, button: click.button, in: before) } ?? .receipt
         case .clickPoint:
-            // A screenshot point has no AX target in Core. Require a change
+            // A screenshot point has no AX target in Core. Look for a change
             // if the window contains web content.
             evidence = before.webAreas.isEmpty ? .receipt : .change
         default:
@@ -222,41 +249,67 @@ extension Call {
         let readsNavigation = evidence == .navigation
         let focusedBefore = await mac.focus(window)
         let sentAt = clock.now()
-        do {
-            try await deliver(action, focus, &run)
-            if evidence == .receipt { return }
-        } catch EngineError.effectUnverified {
-            // The transport replied and the keyboard check passed. Never resend this input.
-        }
+        // The transport replied and the keyboard check passed: the input is spent. Never resend it.
+        let delivery = try await deliver(action, focus, &run)
+        if evidence == .receipt, delivery == .sent { return }
 
         run.acted = true
         // A web view can go quiet before its new title or URL reaches Accessibility.
         // One more observation can confirm navigation; the input is already spent.
+        var last: Revision?
         for _ in 0..<(readsNavigation ? 2 : 1) {
             let observingAt = clock.now()
             let after: Revision?
             do {
                 (_, after) = try await look(&run, exactWindow: false)
             } catch {
-                if await stoppedMeanwhile(error) { throw SessionError.stopped }
-                throw EngineError.deliveryUnconfirmed
+                if await stoppedMeanwhile(error) { throw SessionError.stoppedAfterRunning }
+                throw CallError.unreadAfterInput(app: focus.app.name)
             }
+            last = after
             let focusedAfter = if let after { await mac.focus(after.window) } else { FocusReading.none }
-            if lastUserInput(focus).map({ $0.at >= sentAt }) == true { throw EngineError.deliveryUnconfirmed }
+            run.finalObservation = (observingAt, focusedAfter)
+            if lastUserInput(focus).map({ $0.at >= sentAt }) == true {
+                run.notes.append(
+                    "The person used \(ElementText.clean(focus.app.name)) right after this input, so some changes "
+                        + "below may be theirs.")
+                return
+            }
             if Self.confirms(
                 effect, evidence: evidence, before: before, after: after,
                 focusedBefore: focusedBefore, focusedAfter: focusedAfter)
             {
-                run.finalObservation = (observingAt, focusedAfter)
                 return
             }
             if deadline.remaining <= Timing.lineReserve { break }
         }
-        run.notes.append(
-            readsNavigation
-                ? "The window did not show a new destination."
-                : "The window did not show a change that confirms the action.")
-        throw EngineError.deliveryUnconfirmed
+        run.notes.append(Self.unseenEffect(step, evidence: evidence, target: target?.id, before: before, after: last))
+    }
+
+    /// What the agent hears when the window shows no sign of the input's effect. A click on a web
+    /// row that only selected it says so: the row is selected, but nothing opened.
+    private static func unseenEffect(
+        _ step: String, evidence: ClickEvidence, target: ElementID?, before: Revision, after: Revision?
+    ) -> String {
+        if evidence == .navigation, let after {
+            // The row, or the row the clicked label sits in.
+            let parents = Dictionary(uniqueKeysWithValues: after.lines.map { ($0.id, $0.parent) })
+            var selected = false
+            var current = target
+            while let id = current, !selected {
+                selected = after.element(id)?.element.selected == true && before.element(id)?.element.selected != true
+                current = parents[id] ?? nil
+            }
+            if selected {
+                return "Selected it after \(step), but the window did not open it: its address did not change. "
+                    + "The state below is current."
+            }
+            if !before.lines.elementsEqual(after.lines, by: { $0.depth == $1.depth && $0.text == $1.text }) {
+                return "The window changed after \(step), but it did not open a new page: its address did not change. "
+                    + "The state below is current."
+            }
+        }
+        return noVisibleChange(after: step)
     }
 
     /// Web content can ignore a delivered click. For a navigation target,
@@ -333,13 +386,15 @@ extension Call {
     /// sends the input (the cursor glides to its target first), and waits for the app to settle so
     /// the next read sees the effect. The input goes to the app where it is: Front Desk never
     /// brings an app forward, so one the app takes only in front is refused with `needs_front`.
+    @discardableResult
     private func deliver(
         _ input: EngineInput, _ focus: SessionState.Focus, _ run: inout Progress,
         settable: ElementID? = nil, yielded: Bool = false
-    ) async throws {
+    ) async throws -> Delivery {
         // An app with no window open takes only what its menu bar takes.
         var started = clock.now()
         if focus.window == nil, !input.reachesAppWithoutWindow { throw CallError.windowNotOpen(app: focus.app.name) }
+        if focus.window == nil { run.windowlessInput.insert(focus.app.pid) }
         // A hidden app is never shown for an agent: only what Accessibility does in place runs.
         if !input.reachesHiddenApp, await mac.isHidden(focus.app.pid) {
             throw CallError.appHidden(app: focus.app.name, line: nil)
@@ -404,7 +459,14 @@ extension Call {
             throw error
         }
         if !clipboardChecked { _ = await clipboardAfter(clipboard, focus, waiting: false, &run) }
-        if unverified { throw EngineError.effectUnverified }
+        return unverified ? .unverified : .sent
+    }
+
+    /// How an input reached the app. Both mean it was delivered: `unverified` says the engine saw
+    /// no sign of its effect (it may have none), which the call reports as a note.
+    enum Delivery: Equatable {
+        case sent
+        case unverified
     }
 
     /// Sends the input and names what the engine refused in the agent's terms.
@@ -477,14 +539,15 @@ extension Call {
         try await checkTarget(focus)
         try await clearToAct(focus, &run, for: nil)
         do {
-            return try await deliver(.insert(text), focus, &run, yielded: true)
+            try await deliver(.insert(text), focus, &run, yielded: true)
+            return
         } catch EngineError.refused(.needsForeground) {
             // Nothing was inserted: the app takes no Accessibility insert there.
         }
         guard !text.unicodeScalars.contains(where: { "\n\r\t".unicodeScalars.contains($0) }) else {
             throw EngineError.refused(.needsForeground)
         }
-        try await observing(focus, &run, effect: .text(text)) { _ in .type(text) }
+        try await observing(focus, &run, effect: .text(text), step: "typing") { _ in .type(text) }
     }
 
     /// The name of the sheet a window shows, when it has one, for an `element_covered` detail. The

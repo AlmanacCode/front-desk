@@ -25,6 +25,11 @@ public struct Deadline: Sendable, Equatable, Comparable, Codable {
         Date(timeIntervalSince1970: Double(millisecondsSince1970) / 1000)
     }
 
+    /// The same deadline, `duration` sooner.
+    public func earlier(by duration: Duration) -> Deadline {
+        Deadline(millisecondsSince1970: millisecondsSince1970 - Int64(duration.timeInterval * 1000))
+    }
+
     /// Time left from now; zero once the deadline has passed.
     public var remaining: Duration {
         .milliseconds(max(0, millisecondsSince1970 - Deadline(Date()).millisecondsSince1970))

@@ -59,10 +59,25 @@ struct StopSwitchTests {
         #expect(before.stopAll(at: start).isEmpty)
         let after = StopSwitch(file: file, now: start)
         #expect(!after.admit(thread, agent: claude, at: start + .seconds(5)))
-        after.clearExpired(at: start + .seconds(19))
-        #expect(!after.admit(SessionKey("new"), agent: codex, at: start + .seconds(19)))
-        after.clearExpired(at: start + .seconds(34))
-        #expect(after.admit(SessionKey("new"), agent: codex, at: start + .seconds(34)))
+        after.clearExpired(at: start + .seconds(14))
+        #expect(!after.admit(SessionKey("new"), agent: codex, at: start + .seconds(14)))
+        after.clearExpired(at: start + .seconds(15))
+        #expect(after.admit(SessionKey("new"), agent: codex, at: start + .seconds(15)))
+    }
+
+    /// A new agent that starts after the Stop window is not stopped by other agents' calls: a Stop all
+    /// pressed at 03:45 refused a fresh agent's first command five minutes later while others called.
+    @Test func otherCallersNeverExtendStopAll() {
+        let stops = StopSwitch(file: nil, now: start)
+        #expect(stops.admit(thread, agent: claude, at: start))
+        stops.stopAll(at: start)
+        for second in stride(from: 2, through: 300, by: 2) {
+            // The stopped agent keeps retrying: it stays stopped, and its retries never reach others.
+            #expect(!stops.admit(thread, agent: claude, at: start + .seconds(second)))
+            stops.clearExpired(at: start + .seconds(second))
+        }
+        let fresh = SessionKey("codex:fresh")
+        #expect(stops.admit(fresh, agent: codex, at: start + .seconds(300)))
     }
 
     @Test func aStopClearsAfterFifteenQuietSeconds() {

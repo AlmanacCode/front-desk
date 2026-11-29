@@ -36,7 +36,8 @@ final class Script {
     }
 
     func evaluateReply(_ code: String, deadline: Deadline) async -> Result<RunReply, Problem> {
-        let request = EvaluateRequest(session: session, shell: shell, deadline: deadline, code: code)
+        let request = EvaluateRequest(
+            session: session, shell: shell, deadline: deadline.earlier(by: Timing.replyGrace), code: code)
         return await call(.evaluate(request), expecting: RunReply.self, deadline: deadline)
     }
 

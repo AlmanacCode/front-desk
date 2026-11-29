@@ -28,7 +28,8 @@ extension Call {
         } catch {
             let problem =
                 await stoppedMeanwhile(error)
-                ? SessionError.stopped.problem : Self.problem(for: error, line: nil, app: nil)
+                ? SessionError.stopped.problem
+                : Self.problem(for: error, line: nil, app: nil, presence: mac.presence())
             return RunReply(output: "", ran: [], problem: problem)
         }
     }

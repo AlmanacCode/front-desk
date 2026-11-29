@@ -39,10 +39,18 @@ public enum StateText {
             + "still has none, open one from its menu bar with `computer menu File > New`."
     }
 
+    /// Said after the call sent input to an app that had no window: a New command may still be
+    /// opening one, and telling the agent to open one would make it run New again.
+    public static func noWindowYet(app: String) -> String {
+        let app = ElementText.clean(app)
+        return "App: \(app). \(app) shows no window yet after your input. Run `computer state` to look again "
+            + "before you repeat it: a second New would open a second window."
+    }
+
     public static func noWindow(app: String) -> String {
         let app = ElementText.clean(app)
         return "App: \(app). \(app) has no open window. Open one from its menu bar with `computer menu File > New` "
-            + "(the item may be New Window, New Note or New Document) or its shortcut, usually `computer key super+n`."
+            + "(the item may be New Window, New Note or New Document)."
     }
 
     /// Said before a hidden app's window: it reads as usual and its elements take their own

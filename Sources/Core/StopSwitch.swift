@@ -12,6 +12,11 @@ import os
 /// for `Timing.stopClear`; every refused call starts that wait again. Marks are saved to a file, so
 /// quitting and reopening the host does not lift them.
 ///
+/// Stop all marks every agent seen calling, and also refuses callers it has not met for
+/// `Timing.stopClear` from the press, for calls already on their way. That window is fixed: a
+/// caller's call never extends it. Otherwise one stopped agent retrying, or any agent at all,
+/// would keep every new agent stopped for as long as anyone called.
+///
 /// Synchronous and lock-guarded rather than part of the `Sessions` actor: the ⌃⌘⎋ hotkey arrives on
 /// the main run loop, and a Stop must take effect at once, never queued behind an agent's call.
 public final class StopSwitch: Sendable {
@@ -42,7 +47,8 @@ public final class StopSwitch: Sendable {
     private struct State: Sendable {
         var seen: [SessionKey: Seen] = [:]
         var marked: [Marked] = []
-        var allLastCall: ContinuousClock.Instant?
+        /// When Stop all's window for callers it had not met closes.
+        var allUntil: ContinuousClock.Instant?
     }
 
     private struct Saved: Codable {
@@ -62,7 +68,7 @@ public final class StopSwitch: Sendable {
         state = .init(
             initialState: State(
                 marked: restored.marks.map { Marked(mark: $0, lastCall: now) },
-                allLastCall: restored.all ? now : nil))
+                allUntil: restored.all ? now + Timing.stopClear : nil))
     }
 
     /// Records a call from `session` by `agent`. Returns false when the agent is stopped, by its
@@ -70,8 +76,7 @@ public final class StopSwitch: Sendable {
     public func admit(_ session: SessionKey, agent: Agent, at now: ContinuousClock.Instant) -> Bool {
         state.withLock { state in
             state.seen[session] = Seen(agent: agent.process, lastCall: now)
-            var stopped = state.allLastCall != nil
-            if stopped { state.allLastCall = now }
+            var stopped = state.allUntil.map { now < $0 } ?? false
             for index in state.marked.indices {
                 let mark = state.marked[index].mark
                 guard mark.session == session || mark.agent == agent.process else { continue }
@@ -92,11 +97,12 @@ public final class StopSwitch: Sendable {
         }
     }
 
-    /// Pauses all callers, including new ones, and returns marks for the sessions already seen.
+    /// Stops every session already seen, and callers not met yet for `Timing.stopClear`. Returns
+    /// the marks.
     @discardableResult
     public func stopAll(at now: ContinuousClock.Instant) -> [Mark] {
         state.withLock { state in
-            state.allLastCall = now
+            state.allUntil = now + Timing.stopClear
             let marks = state.seen.map { Mark(session: $0.key, agent: $0.value.agent) }
             add(marks, to: &state, at: now)
             return marks
@@ -110,9 +116,9 @@ public final class StopSwitch: Sendable {
         state.withLock { state in
             state.seen = state.seen.filter { now - $0.value.lastCall < Timing.sessionRecord }
             let lifted = state.marked.filter { now - $0.lastCall >= Timing.stopClear }
-            let allLifted = state.allLastCall.map { now - $0 >= Timing.stopClear } ?? false
+            let allLifted = state.allUntil.map { now >= $0 } ?? false
             guard allLifted || !lifted.isEmpty else { return [] }
-            if allLifted { state.allLastCall = nil }
+            if allLifted { state.allUntil = nil }
             state.marked.removeAll { now - $0.lastCall >= Timing.stopClear }
             save(state)
             return lifted.map(\.mark)
@@ -137,7 +143,7 @@ public final class StopSwitch: Sendable {
     private func save(_ state: State) {
         guard let file else { return }
         do {
-            let saved = Saved(marks: state.marked.map(\.mark), all: state.allLastCall != nil)
+            let saved = Saved(marks: state.marked.map(\.mark), all: state.allUntil != nil)
             try JSONEncoder().encode(saved).write(to: file, options: .atomic)
         } catch {
             Log.sessions.error("Could not save the Stop marks: \(error, privacy: .public)")

@@ -18,6 +18,13 @@ enum Timing {
         }
     }
 
+    /// 1 s: the host is asked to finish this much before the CLI stops waiting for it, so the host's
+    /// answer (what ran, the state after it) arrives before the CLI gives up. The CLI's own read
+    /// timeout is the shell's limit; with the same deadline on both sides, a call that used all of
+    /// it was cut off on the way back and the agent heard only "stopped answering" after an input
+    /// that had landed.
+    static let replyGrace: Duration = .seconds(1)
+
     /// `wait --for 30m` sets its own budget: the agent runs it where its shell allows that long
     /// (Claude Code's background commands), and is told when it returns.
     static func waitBudget(_ lines: [BatchLine]) -> Duration? {

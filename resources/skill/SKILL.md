@@ -34,8 +34,9 @@ at the end. This is the main way to be fast.
 
 Exit status 0 means every line ran. A batch stops at the first line that fails: lines before it ran
 and are not undone, later lines did not run, and the output shows the current state so you can
-continue. Split a batch where the next step depends on something you have not seen yet, such as
-the items of a menu you are about to open.
+continue. An action whose effect doesn't show yet (Calculator's ×, Scroll To Visible) is not a
+failure: the batch goes on, and the output says `No visible change yet after …` beside the state.
+To choose from a menu you are about to open, open and choose in one line: `menu 12 > Office supplies`.
 
 ## Read the output
 
@@ -43,7 +44,9 @@ the items of a menu you are about to open.
   element, indented by depth. After that you get what changed since your last output: `~` changed,
   `+` added, and `Removed IDs: 12-40`. Unmentioned elements are unchanged and their IDs
   still work.
-- `No changes in window` means the tree still looks the same. Don't repeat the action blindly:
+- `No changes in window` means the tree still looks the same. `No visible change yet after …`
+  says an action was delivered but nothing in the window shows its effect; many have none you can
+  see (an operator key, a checkbox in a page). Judge from the state, and don't repeat it blindly:
   check another way (a screenshot) or try something different.
 - An ID belongs to one element for the whole conversation, across apps and windows. When the
   app rebuilds a control in place, a fresh read can reconnect its ID when the target is unique.
@@ -68,8 +71,11 @@ the items of a menu you are about to open.
   page), run `computer screenshot` and open the file it names with your image tool (Read in Claude
   Code, view_image in Codex, read_file in Gemini CLI).
 - In a large window, `computer find <words>` prints only the elements whose line has all the words.
-- For menus inside a web page, such as a spreadsheet menu bar or toolbar, click the control by
-  its element ID, then click the item by its new ID. Use `menu` for the app's macOS menu bar.
+- Pop-ups, menu buttons and menus inside a web page (a `<select>`, a spreadsheet toolbar) close
+  when your call ends, so their item IDs don't last to your next command. Open and choose in one
+  line: `menu 12 > Office supplies`, or `menu 31 > Format > Bold` through a submenu. Never press
+  Return or arrow keys to pick a pop-up item: in a form, Return submits it. Use `menu File > New`
+  (titles, no ID) for the app's macOS menu bar.
 - If a row's accessibility help explicitly says to double-click or double-tap to open it, use
   `click <id> --double`. Verify that the item opened before doing anything inside it.
 - Use `computer` for app interfaces, not AppleScript, `osascript`, System Events or synthetic
@@ -182,7 +188,9 @@ keyboard. Nothing ran.
 
 - Run `computer wait` (the ask's ID is in the message). It returns once they are done and prints
   what changed, so carry on from that output. If it ends with `[waiting_for_person]` again, run it
-  again; don't end your turn and don't work around it in that app.
+  again; don't end your turn and don't work around it in that app. If the message says the person
+  is away (the Mac is idle or locked), don't keep waiting: do the rest of your task, or tell your
+  user what you need. The ask stays open on their tile.
 - In Claude Code, run `computer wait --for 30m` in the background and tell your user, in one line,
   what you asked; you are told when it returns.
 - To ask yourself, for a sign-in page, a CAPTCHA, payment details or any step only they can do:
@@ -223,8 +231,9 @@ such as `[user_acting]`. Do what it says. The ones you will meet most:
   follows; then the ID works again.
 - `[app_quit]`: the app quit or crashed. Run `computer app <name>` to open it again if you still
   need it, and check what your last action did before you repeat it.
-- `[window_not_open]`: the app has no window open (the state says so). Open one with
-  `computer menu File > New` or its shortcut, such as `computer key super+n`.
+- `[window_not_open]`: the app has no window open (the state says so). Open one from its menu bar
+  with `computer menu File > New`. Right after a New command, the output shows the window it
+  opened; if it says none is there yet, run `computer state` before you repeat New.
 - `[window_not_visible]`: the app is hidden or its window minimised. Use element IDs (click, set,
   select, action), or ask the user.
 - `[waiting_for_person]`: the person has been asked on screen. Run `computer wait`; see above.
@@ -232,7 +241,9 @@ such as `[user_acting]`. Do what it says. The ones you will meet most:
   Manager's strip). Use element IDs (click, set, select, action) or `menu` instead. After `app`,
   the app is not running and comes forward when it opens: ask the user to open it, then run `app`
   again.
-- `[outcome_unknown]`: check the state of the window the action targeted before sending more input.
+- `[outcome_unknown]`: the input may not have been delivered (Front Desk or the app stopped
+  responding while it was sent). Check the state of the window the action targeted before sending
+  more input.
   If a Close action opened a sheet, use its buttons only after verifying it belongs to the
   document you meant to close. Discard only a document you own or have permission to discard.
   Read again to verify the document closed. Never repeat the original press while its effect is unknown.

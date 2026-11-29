@@ -34,6 +34,8 @@ public enum EngineError: Error, Sendable, Equatable {
         case notSettable
         /// The window closed.
         case windowGone
+        /// The input needs a window and the app has none open; nothing was sent.
+        case windowRequired
         /// The app quit.
         case appGone
         /// No app has that name.

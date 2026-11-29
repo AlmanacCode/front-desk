@@ -75,12 +75,20 @@ improve, the types are [public API](public-api.md).
 | <a id="outcome_unknown"></a>`outcome_unknown` | The command may have run | `outcome_unknown` | 82 |
 | <a id="internal_error"></a>`internal_error` | Front Desk hit an internal error | `outcome_unknown`, or `unavailable` when nothing ran | 82 or 69 |
 
+An action whose effect nothing in the window shows yet is not a Problem: it exits 0 with the state
+and a note, `No visible change yet after …`, and a batch goes on. `outcome_unknown` is kept for an
+input that may not have been delivered: Front Desk or the app stopped responding while it was sent.
+
 ## Asks
 
 A step only the person can do opens an ask instead of failing for good: an input that works only
 with its app in front, text into a password field, or `computer ask`. The person sees it on the
 agent's live-view tile and in the menu, never with their keyboard taken. The command ends with
 `waiting_for_person`, nothing ran, and `context` carries `ask` (its ID), `reason` and `waited_s`.
+
+When the person has not touched the Mac for two minutes, or its screen is locked, the detail says
+so and tells the agent not to wait on the ask now (`context.person` is `away` with `idle_s`, or
+`locked`). The ask stays open for their return.
 
 `computer wait [ASK] [--for DURATION]` waits for the answer within the shell's time limit (or
 `--for`), without holding the session, so the agent's other commands still run. It exits 0 once the
