@@ -14,6 +14,46 @@ struct SessionsTests {
     private let claudeThread = SessionKey("claude:a")
     private let codexThread = SessionKey("codex:b")
 
+    @Test func cursorNamesAreNumberedPerAgentAndStayWithTheSession() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
+        let anotherCodexThread = SessionKey("codex:another")
+        for (thread, agent, name) in [
+            (codexThread, codex, "Codex 1"),
+            (claudeThread, claude, "Claude 1"),
+            (anotherCodexThread, codex, "Codex 2"),
+        ] {
+            let state = try await sessions.checkOut(thread, agent: agent, at: start)
+            #expect(state.nameTag == name)
+            await sessions.checkIn(thread, state: state, at: start)
+        }
+
+        try await sessions.acquire(mail, for: codexThread, agent: codex, at: start)
+        _ = try await sessions.end(codexThread, agent: codex, at: start)
+        let resumed = try await sessions.checkOut(codexThread, agent: codex, at: start)
+        #expect(resumed.nameTag == "Codex 1")
+        await sessions.checkIn(codexThread, state: resumed, at: start)
+    }
+
+    @Test func aResumedSessionKeepsTheNameStillInRecently() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
+        try await sessions.acquire(mail, for: codexThread, agent: codex, at: start)
+        await sessions.note(.stoppedByUser, app: mail.name, session: codexThread)
+        let resumes = start + Timing.sessionRecord
+        await sessions.sweep(at: resumes)
+
+        let second = SessionKey("codex:second")
+        try await sessions.acquire(notes, for: second, agent: codex, at: resumes)
+        try await sessions.acquire(mail, for: codexThread, agent: codex, at: resumes)
+        let active = await sessions.working
+        #expect(active.first { $0.session == second }?.nameTag == "Codex 2")
+        #expect(active.first { $0.session == codexThread }?.nameTag == "Codex 1")
+
+        let expires = resumes + Timing.recentlyKept
+        await sessions.sweep(at: expires)
+        try await sessions.acquire(mail, for: SessionKey("codex:third"), agent: codex, at: expires)
+        #expect(await sessions.working.first?.nameTag == "Codex 1")
+    }
+
     @Test func oneSessionAtATimeHoldsAnApp() async throws {
         let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
         try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
@@ -23,8 +63,8 @@ struct SessionsTests {
         try await sessions.acquire(notes, for: codexThread, agent: codex, at: start + .seconds(1))
         #expect(
             await sessions.working == [
-                WorkingSession(session: claudeThread, agent: "Claude Code", apps: ["Mail"]),
-                WorkingSession(session: codexThread, agent: "Codex", apps: ["Notes"]),
+                WorkingSession(session: claudeThread, nameTag: "Claude 1", apps: ["Mail"]),
+                WorkingSession(session: codexThread, nameTag: "Codex 1", apps: ["Notes"]),
             ])
     }
 
@@ -97,13 +137,13 @@ struct SessionsTests {
         for await event in sessions.events.prefix(3) {
             events.append(event)
         }
-        #expect(events[0] == .working([WorkingSession(session: claudeThread, agent: "Claude Code", apps: ["Mail"])]))
+        #expect(events[0] == .working([WorkingSession(session: claudeThread, nameTag: "Claude 1", apps: ["Mail"])]))
         #expect(events[1] == .working([]))
         guard case .happened(let entry) = events[2] else {
             Issue.record("no Recently entry")
             return
         }
-        #expect(entry.agent == "Claude Code" && entry.app == "Mail" && entry.step == .stoppedByUser)
+        #expect(entry.nameTag == "Claude 1" && entry.app == "Mail" && entry.step == .stoppedByUser)
     }
 
     @Test func theSweepLiftsAStopOnceTheAgentWentQuiet() async throws {

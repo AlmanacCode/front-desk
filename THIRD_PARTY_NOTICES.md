@@ -84,10 +84,16 @@ THE SOFTWARE.
 
 The agent marks in `resources/agent-marks/` (Claude, Claude Code, Cursor, Ghostty, Google Gemini)
 are from Simple Icons (<https://simpleicons.org>, version 16.38.1), released under CC0 1.0.
-Front Desk shows one only when that agent's own app is not installed on the Mac.
+Setup uses these marks when the agent's app icon is unavailable. The Claude and Google Gemini
+marks also identify their sessions on the cursor and live view.
 
 The marks are trademarks of their owners. They are used only to identify the agent that is
 working, and their use implies no endorsement.
+
+## OpenAI
+
+The OpenAI Blossom in `resources/agent-marks/openai-blossom.svg` is from the [OpenAI design
+guidelines](https://openai.com/brand/). It belongs to OpenAI and identifies Codex sessions.
 
 ## Sparkle
 

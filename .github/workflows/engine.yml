@@ -122,6 +122,7 @@ jobs:
         run: |
           cargo test --locked -p cua-driver-contract --lib
           cargo test --locked -p cua-driver-core --lib
+          cargo test --locked -p cursor-overlay --lib
           cargo test --locked -p platform-macos --lib
           cargo test --locked -p cua-driver $ENGINE_FEATURES --bin cua-driver telemetry::compiled_out
           cargo test --locked -p cua-driver $ENGINE_FEATURES --bin cua-driver host_peers::

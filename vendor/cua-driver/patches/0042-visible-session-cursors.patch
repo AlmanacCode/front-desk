@@ -1,0 +1,267 @@
+From: Front Desk contributors <59282751+rohans0509@users.noreply.github.com>
+Subject: [PATCH] Keep session names visible and let the compositor clip cursors
+
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs
+index 5b25244..aedc0a4 100644
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs
+@@ -177,6 +177,9 @@ pub struct RenderStateCore {
+     /// Whether the badge may paint [`Self::session_label`]. Hiding it keeps
+     /// the label itself, the cursor and the delivery/target chips.
+     pub show_session_label: bool,
++    /// Keep the name alongside this cursor, including in motion and at rest.
++    /// The host uses this for its numbered session identity.
++    pub persistent_session_label: bool,
+     /// Elapsed time since the session label was revealed with the cursor.
+     pub session_badge_secs: f64,
+     /// Whether the user's hardware pointer is currently over this synthetic
+@@ -261,6 +264,7 @@ impl RenderStateCore {
+             pinned_target_off_workspace: false,
+             session_label: None,
+             show_session_label: true,
++            persistent_session_label: false,
+             session_badge_secs: SESSION_BADGE_HOLD_SECS + SESSION_BADGE_FADE_SECS,
+             session_badge_hovered: false,
+             badge_modifiers: None,
+@@ -585,6 +589,9 @@ impl RenderStateCore {
+         if self.shown_session_label().is_none() {
+             return 0.0;
+         }
++        if self.persistent_session_label {
++            return 1.0;
++        }
+         match self.badge_mode() {
+             BadgeMode::Off => return 0.0,
+             BadgeMode::Minimal => {
+@@ -641,15 +648,18 @@ impl RenderStateCore {
+     pub fn session_badge_is_visible(&self) -> bool {
+         self.is_revealed()
+             && (self.session_badge_alpha() > 0.001
+-                || self.session_badge_chip_alpha() > 0.001
+-                || self.key_chip_alpha() > 0.001)
++                || (!self.persistent_session_label
++                    && (self.session_badge_chip_alpha() > 0.001 || self.key_chip_alpha() > 0.001)))
+     }
+ 
+     pub fn session_badge_needs_frame_tick(&self) -> bool {
++        let acting = self.visual.resolved_action != CursorAction::Idle;
+         if !self.is_revealed() {
+             return false;
+         }
+-        let acting = self.visual.resolved_action != CursorAction::Idle;
++        if self.persistent_session_label {
++            return acting;
++        }
+         match self.badge_mode() {
+             BadgeMode::Verbose => {
+                 (self.shown_session_label().is_some()
+@@ -693,6 +703,11 @@ impl RenderStateCore {
+             chip_alpha: 0.0,
+             clip,
+         };
++        if self.persistent_session_label {
++            input.label = self.shown_session_label();
++            input.label_alpha = self.session_badge_alpha();
++            return input;
++        }
+         match self.badge_mode() {
+             BadgeMode::Off => {}
+             BadgeMode::Verbose => {
+@@ -727,7 +742,8 @@ impl RenderStateCore {
+     /// from [`Self::session_badge_needs_frame_tick`]: a faded badge needs hover
+     /// hit-testing, not continuous 60 fps repainting.
+     pub fn session_badge_needs_hover_poll(&self) -> bool {
+-        self.badge_mode() != BadgeMode::Off
++        !self.persistent_session_label
++            && self.badge_mode() != BadgeMode::Off
+             && self.shown_session_label().is_some()
+             && self.is_revealed()
+     }
+@@ -1938,6 +1954,28 @@ mod session_badge_and_action_tests {
+         core
+     }
+ 
++    #[test]
++    fn persistent_name_survives_motion_key_chips_and_quiet_time() {
++        let mut core = verbose_core();
++        core.persistent_session_label = true;
++        core.motion.idle_hide_ms = 0.0;
++        core.pos = (20.0, 20.0);
++        core.placed = true;
++        core.apply_command_base(OverlayCommand::SetSessionLabel("Agent 1".into()), false, false);
++        core.apply_command_base(OverlayCommand::ShowKeyCombo(vec!["tab".into()]), false, false);
++        let input = core.session_badge_input((20.0, 20.0), 1.0, None);
++        assert_eq!(input.label, Some("Agent 1"));
++        assert_eq!(input.label_alpha, 1.0);
++
++        move_to(&mut core, 150.0, 150.0);
++        assert!(core.is_moving());
++        assert_eq!(core.session_badge_alpha(), 1.0);
++        core.cancel_motion();
++        core.tick_motion(60.0);
++        assert_eq!(core.session_badge_alpha(), 1.0);
++        assert!(!core.session_badge_needs_hover_poll());
++    }
++
+     fn minimal_core() -> RenderStateCore {
+         let mut core = RenderStateCore::new(CursorConfig::default());
+         core.badge_mode_override = Some(BadgeMode::Minimal);
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+index 22a9597..2573fae 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+@@ -275,7 +275,10 @@ fn paint_cursor(
+             origin.1,
+             None,
+             backing_scale,
+-            contains(frame, core.pos),
++            contains(
++                frame,
++                cursor_overlay::pointer_for_anchor(core.pos.0, core.pos.1, core.heading),
++            ),
+         );
+     }
+ }
+@@ -334,7 +337,10 @@ fn paint_bounds_for<'a>(
+         ]);
+         // The badge is clamped into the screen, so near an edge it shifts
+         // away from the cursor.
+-        if contains(f, core.pos) {
++        if contains(
++            f,
++            cursor_overlay::pointer_for_anchor(core.pos.0, core.pos.1, core.heading),
++        ) {
+             if let Some(layout) = cursor_overlay::session_badge_layout(core.session_badge_input(
+                 (
+                     ((core.pos.0 - ox) * scale) as f32,
+@@ -841,8 +847,10 @@ fn window_id(id: u64) -> Option<u32> {
+ 
+ impl RenderEntry for RenderState {
+     fn from_config(cfg: CursorConfig) -> Self {
++        let mut core = RenderStateCore::new(cfg);
++        core.persistent_session_label = true;
+         RenderState {
+-            core: RenderStateCore::new(cfg),
++            core,
+             target_origin: None,
+         }
+     }
+@@ -957,34 +965,35 @@ impl RenderState {
+         // The desktop cursor describes work in a window. A point without
+         // a target has no safe position in the compositor stack.
+         let wid = self.core.pinned_wid.and_then(window_id)?;
+-        let index = scene
+-            .windows
+-            .iter()
+-            .position(|window| window.window_id == wid)?;
+-        let target = &scene.windows[index];
++        let target = scene.windows.iter().find(|window| window.window_id == wid)?;
+         let (dx, dy) = self.target_offset(scene, wid)?;
+-        if !hotspot_visible(target, &scene.windows[..index], (x + dx, y + dy)) {
++        let b = &target.bounds;
++        let target_frame = ScreenFrame::new(b.x, b.y, b.width, b.height);
++        let tip = (x + dx, y + dy);
++        if !target.is_on_screen || target.alpha <= 0.0 || !contains(target_frame, tip) {
+             return None;
+         }
+         let pin = WindowPin {
+             wid,
+             level: target.layer,
+         };
+-        let display = layout.display_at(x + dx, y + dy)?;
+-        let screen = display.surface_geometry();
+-        // Painting in the animation's coordinate system moves the whole
+-        // result (including action effects and the name tag) with the target.
+-        let f = screen.frame;
++        let screen = layout.display_at(tip.0, tip.1)?.surface_geometry();
++        // The compositor clips around covering windows. Clip to the working
++        // window as well so no cursor pixels leak past a completely covered target.
++        let left = screen.frame.x.max(b.x);
++        let top = screen.frame.y.max(b.y);
++        let right = (screen.frame.x + screen.frame.width).min(b.x + b.width);
++        let bottom = (screen.frame.y + screen.frame.height).min(b.y + b.height);
+         let geometry = SurfaceGeometry::new(
+-            ScreenFrame::new(f.x - dx, f.y - dy, f.width, f.height),
++            ScreenFrame::new(left - dx, top - dy, right - left, bottom - top),
+             screen.scale,
+         );
+         let tile = paint_tile_from(|| std::iter::once(&self.core), geometry)?;
+         let [left, top, w, h] = tile.frame;
+         Some(CursorFrame {
+             pin,
+-            x: f.x + left,
+-            y: layout.primary_height()? - f.y - top - h,
++            x: geometry.frame.x + dx + left,
++            y: layout.primary_height()? - (geometry.frame.y + dy + top + h),
+             w,
+             h,
+             scale: tile.scale,
+@@ -1021,31 +1030,6 @@ impl Scene {
+     }
+ }
+ 
+-fn hotspot_visible(
+-    target: &WindowDescription,
+-    above: &[WindowDescription],
+-    point: (f64, f64),
+-) -> bool {
+-    let has_point = |bounds: &WindowBounds| {
+-        contains(
+-            ScreenFrame::new(bounds.x, bounds.y, bounds.width, bounds.height),
+-            point,
+-        )
+-    };
+-    target.is_on_screen
+-        && target.alpha > 0.0
+-        && has_point(&target.bounds)
+-        && !above.iter().any(|window| {
+-            // Transparent utility surfaces at higher levels cannot be
+-            // classified by their rectangular bounds. The compositor
+-            // handles those via the actual window order.
+-            window.layer == target.layer
+-                && window.is_on_screen
+-                && window.alpha > 0.05
+-                && window.pid != std::process::id() as i32
+-                && has_point(&window.bounds)
+-        })
+-}
+ 
+ unsafe fn run_appkit(_cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMsg>) {
+     use objc2::runtime::AnyObject;
+@@ -1507,7 +1491,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn hiding_one_target_does_not_unpin_another_and_moving_it_follows() {
++    fn cover_does_not_change_cursor_placement_and_unavailable_targets_hide() {
+         use crate::cursor::display_layout::DisplayGeometry;
+ 
+         let layout = DisplayLayout {
+@@ -1553,7 +1537,7 @@ mod tests {
+         let cover = window(803, 0.0);
+         let mut scene = Scene {
+             windows: vec![cover, a.clone(), b.clone()],
+-            targets: HashMap::from([(801, Some(a.bounds)), (802, Some(b.bounds))]),
++            targets: HashMap::from([(801, Some(a.bounds.clone())), (802, Some(b.bounds))]),
+         };
+         let mut map = empty_map();
+         for (key, id, x) in [("a", 801, 0.0), ("b", 802, -400.0)] {
+@@ -1563,7 +1547,9 @@ mod tests {
+             state.core.pos =
+                 cursor_overlay::anchor_for_pointer(x + 120.0, 120.0, state.core.heading);
+         }
+-        assert!(map.cursors["a"].frame(&layout, &scene).is_none());
++        let covered = map.cursors["a"].frame(&layout, &scene).unwrap();
++        assert_eq!(covered.pin.wid, 801);
++        assert!(covered.x >= a.bounds.x && covered.x + covered.w <= a.bounds.x + a.bounds.width);
+         let b = map.cursors["b"].frame(&layout, &scene).unwrap();
+         assert_eq!(b.pin.wid, 802);
+         assert_eq!(b.scale, 2.0);
+@@ -1571,6 +1557,7 @@ mod tests {
+         scene.windows.remove(0);
+         let a = map.cursors["a"].frame(&layout, &scene).unwrap();
+         assert_eq!(a.pin.wid, 801);
++        assert_eq!((a.x, a.y), (covered.x, covered.y));
+         scene.windows[0].bounds.x += 100.0;
+         scene.targets.get_mut(&801).unwrap().as_mut().unwrap().x += 100.0;
+         let moved = map.cursors["a"].frame(&layout, &scene).unwrap();

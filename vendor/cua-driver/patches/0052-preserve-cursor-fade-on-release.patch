@@ -1,0 +1,36 @@
+From 637ecafd8eda4eaa2e254d296c7b030709aa609e Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 04:26:21 -0800
+Subject: [PATCH] Keep teardown from waking the resting cursor
+
+---
+ .../rust/crates/cua-driver-core/src/cursor_events.rs        | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/cursor_events.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/cursor_events.rs
+index be9e1de..47e40c6 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/cursor_events.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/cursor_events.rs
+@@ -97,6 +97,11 @@ fn explicit_session(args: &Value) -> Option<String> {
+ }
+ 
+ pub fn begin_tool(name: &str, args: &Value) -> Option<(String, CursorAction)> {
++    // The session-end hook owns the cursor's departure. A visual action here
++    // would brighten a resting cursor before that hook can retire it.
++    if name == "end_session" {
++        return None;
++    }
+     let session = explicit_session(args)?;
+     if let Some(label) = args
+         .get("_public_session_label")
+@@ -242,6 +247,7 @@ mod tests {
+ 
+         assert!(begin_tool("click", &json!({"x":1,"y":2})).is_none());
+         assert!(begin_tool("unknown", &json!({"session":"run"})).is_none());
++        assert!(begin_tool("end_session", &json!({"session":"run"})).is_none());
+         let active = begin_tool(
+             "click",
+             &json!({"session":"run","x":1,"y":2,"delivery_mode":"background"}),
+-- 
+2.39.5 (Apple Git-154)
+

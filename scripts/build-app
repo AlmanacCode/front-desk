@@ -120,6 +120,7 @@ rm -rf "$contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$content
 cp -R resources/instructions "$contents/Resources/instructions"
 # Brand marks (Simple Icons, CC0) for agents whose app is not installed; see THIRD_PARTY_NOTICES.
 cp -R resources/agent-marks "$contents/Resources/agent-marks"
+swift scripts/draw-presence-marks.swift resources/agent-marks "$contents/Resources/presence-marks"
 binary Host "$contents/MacOS/Front Desk"
 cp "$engine" "$contents/MacOS/computer-use-engine"
 binary computer "$contents/Helpers/computer"
