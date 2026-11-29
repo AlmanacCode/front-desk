@@ -37,17 +37,14 @@ struct SetupDecisionTests {
         }
     }
 
-    @Test func installCopyAndAccessibilityPrecedeScreen() {
+    @Test func installationAndAccessibilityPrecedeScreen() {
         var facts = SetupDecision.Facts(
-            installed: false, wrongCopy: true,
+            installed: false,
             live: [.accessibility: false, .screenRecording: false],
             fresh: [.accessibility: true, .screenRecording: true])
         #expect(SetupDecision(facts).step == .move)
         #expect(!SetupDecision(facts).allowsApps)
         facts.installed = true
-        #expect(SetupDecision(facts).step == .chooseCopy)
-        #expect(!SetupDecision(facts).allowsApps)
-        facts.wrongCopy = false
         #expect(SetupDecision(facts).step == .restart(.accessibility))
         facts.fresh.removeValue(forKey: .accessibility)
         facts.acknowledged = [.accessibility]

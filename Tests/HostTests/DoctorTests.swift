@@ -77,16 +77,23 @@ struct DoctorTests {
         #expect(try WireCoding.decode(Problem.self, from: JSONEncoder().encode(problem)) == problem)
     }
 
-    @Test func wrongPathNamesTheActualAndExpectedCommands() async {
+    @Test(arguments: [false, true])
+    func wrongPathNamesTheActualAndExpectedCommands(screenLater: Bool) async {
         let engine = FakeEngine(
             answer: .success(
                 EngineHealth(version: "0.63.2", commit: nil, attributedToHost: true)))
         var doctor = doctor(engine)
         doctor.bundle = URL(filePath: "/Applications/Fixture.app")
+        let permissions = on
+        doctor.permissionStatus = { permissions }
+        doctor.facts = {
+            .init(installed: true, live: [.accessibility: true, .screenRecording: true], screenLater: screenLater)
+        }
         let report = await doctor.report(
             deadline: Deadline(fromNow: .seconds(1)), commandOnPath: "/test-prefix/bin/computer")
         #expect(!report.isReady)
         #expect(report.output.contains("computer on PATH: /test-prefix/bin/computer"))
+        #expect(report.output.contains(SetupDecision.limitedMessage) == screenLater)
         #expect(
             report.output.hasSuffix(
                 "Run “/Applications/Fixture.app/Contents/Helpers/computer” instead of the command on PATH."))
