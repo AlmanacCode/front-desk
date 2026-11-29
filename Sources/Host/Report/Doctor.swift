@@ -16,20 +16,20 @@ struct Doctor: Sendable {
     /// report.
     let safety: @Sendable () async -> SafetyStatus
     var facts: @Sendable () async -> SetupDecision.Facts? = { nil }
+    var permissionStatus: @Sendable () -> [PermissionStatus] = { Permissions.status() }
 
     func report(deadline: Deadline, commandOnPath: String? = nil) async -> DoctorReport {
-        let permissions = Permissions.status()
+        let permissions = permissionStatus()
         let installed = bundle.map { InstalledApp.isAllowed($0) } ?? true
         let copy = bundle?.resolvingSymlinksInPath()
         let expected = copy?.appending(path: "Contents/Helpers/computer").path
         let resolved = commandOnPath.flatMap { $0.isEmpty ? nil : URL(filePath: $0).resolvingSymlinksInPath().path }
         let wrongCommand = resolved != nil && expected != nil && resolved != expected
-        var setup =
+        let setup =
             await facts()
             ?? .init(
                 installed: installed,
                 live: Dictionary(uniqueKeysWithValues: permissions.map { ($0.permission, $0.granted) }))
-        setup.wrongCopy = wrongCommand
         let decision = SetupDecision(setup)
         let engineStatus: EngineStatus
         do {
@@ -55,8 +55,8 @@ struct Doctor: Sendable {
             output: Self.text(
                 host: host, bundleID: bundleID, macOS: macOS, permissions: permissions, engine: engineStatus,
                 safety: safety, step: decision.step, path: copy?.path, command: commandOnPath, resolved: resolved,
-                limited: !decision.allowsScreen),
-            setupBlocked: !decision.allowsApps)
+                limited: !decision.allowsScreen, wrongCommand: wrongCommand),
+            setupBlocked: wrongCommand || !decision.allowsApps)
     }
 
     /// The report in plain words. Agents read it and repeat it to the user, so it names switches by
@@ -65,7 +65,7 @@ struct Doctor: Sendable {
     static func text(
         host: Software, bundleID: String, macOS: String, permissions: [PermissionStatus], engine: EngineStatus,
         safety: SafetyStatus, step: SetupDecision.Step? = nil, path: String? = nil,
-        command: String? = nil, resolved: String? = nil, limited: Bool? = nil
+        command: String? = nil, resolved: String? = nil, limited: Bool? = nil, wrongCommand: Bool = false
     ) -> String {
         var lines = ["Front Desk \(host.version) is running."]
         if let path { lines.append("App: \(path)") }
@@ -108,10 +108,12 @@ struct Doctor: Sendable {
                     installed: true,
                     live: Dictionary(uniqueKeysWithValues: permissions.map { ($0.permission, $0.granted) }))
             ).step
+        if wrongCommand, actual != .move {
+            lines.append("Run “\(path ?? "Front Desk.app")/Contents/Helpers/computer” instead of the command on PATH.")
+            return lines.joined(separator: "\n")
+        }
         switch actual {
         case .move: lines.append(InstalledApp.moveInstruction)
-        case .chooseCopy:
-            lines.append("Run “\(path ?? "Front Desk.app")/Contents/Helpers/computer” instead of the command on PATH.")
         case .permission(.accessibility), .repair(.accessibility):
             lines.append("Open \(path ?? "Front Desk") in Finder to finish Accessibility setup.")
         case .reopen(.accessibility), .restart(.accessibility):

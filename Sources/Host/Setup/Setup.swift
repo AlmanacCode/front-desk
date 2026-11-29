@@ -301,7 +301,6 @@ final class Setup {
         if decision.allowsScreen { stamps.insert(.screenRecording) }
         switch decision.step {
         case .move: screen = .move
-        case .chooseCopy: screen = .trip
         case .permission(let permission), .repair(let permission):
             setStep(permission)
             needsReopen = false

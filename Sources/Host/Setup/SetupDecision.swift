@@ -11,7 +11,6 @@ struct SetupDecision: Equatable, Sendable {
 
     enum Step: Equatable, Sendable {
         case move
-        case chooseCopy
         case permission(Permission)
         case repair(Permission)
         case restart(Permission)
@@ -21,7 +20,6 @@ struct SetupDecision: Equatable, Sendable {
 
     struct Facts: Sendable {
         var installed: Bool
-        var wrongCopy = false
         var live: [Permission: Bool]
         var fresh: [Permission: Bool] = [:]
         var attempted: Set<Permission> = []
@@ -35,17 +33,12 @@ struct SetupDecision: Equatable, Sendable {
     let allowsScreen: Bool
 
     init(_ facts: Facts) {
-        let installed = facts.installed && !facts.wrongCopy
-        allowsApps = installed && facts.live[.accessibility] == true && facts.fresh[.accessibility] != false
+        allowsApps = facts.installed && facts.live[.accessibility] == true && facts.fresh[.accessibility] != false
         allowsScreen =
             allowsApps && !facts.screenLater && !facts.capturePending
             && facts.live[.screenRecording] == true && facts.fresh[.screenRecording] != false
         guard facts.installed else {
             step = .move
-            return
-        }
-        guard !facts.wrongCopy else {
-            step = .chooseCopy
             return
         }
         for permission in Permission.allCases {
