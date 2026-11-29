@@ -48,6 +48,7 @@ struct ClientConnection: Sendable {
 
     /// Answers one line. Returns false when the connection should end.
     private func answer(_ line: Data, greeted: inout Bool, agent: inout Agent?) async -> Bool {
+        let started = ContinuousClock.now
         let envelope: RequestEnvelope
         do {
             envelope = try WireCoding.decode(RequestEnvelope.self, from: line)
@@ -101,7 +102,9 @@ struct ClientConnection: Sendable {
                 send(ReplyEnvelope<NoResult>(id: envelope.id, outcome: .failure(Self.notGreeted)))
                 return false
             }
+            let identifying = ContinuousClock.now
             let caller = await known(agent, claimed: request.session)
+            let admitting = ContinuousClock.now
             agent = caller
             let session = caller.session(claimed: request.session)
             if let problem = await setup.admit(
@@ -114,6 +117,14 @@ struct ClientConnection: Sendable {
                 session: session, agent: caller, request: request, engine: engine, sessions: sessions, mac: mac,
                 instructions: instructions, files: SessionFiles(folder: folder(for: session)),
                 connected: { [client] in !client.peerClosed() })
+            if Log.timingEnabled {
+                let decode = (identifying - started).timeInterval * 1_000_000
+                let identity = (admitting - identifying).timeInterval * 1_000_000
+                let admission = (ContinuousClock.now - admitting).timeInterval * 1_000_000
+                Log.timing.info(
+                    "socket run: decode \(Int(decode), privacy: .public) us; caller \(Int(identity), privacy: .public) us; admission \(Int(admission), privacy: .public) us"
+                )
+            }
             let reply = await call.run()
             // Only before sending: once the reply is out, the CLI reads it and closes at once.
             let delivered = !client.peerClosed() && send(ReplyEnvelope(id: envelope.id, outcome: .success(reply)))
@@ -126,7 +137,12 @@ struct ClientConnection: Sendable {
                 send(ReplyEnvelope<NoResult>(id: envelope.id, outcome: .failure(Self.notGreeted)))
                 return false
             }
+            let identifying = ContinuousClock.now
             let caller = await known(agent, claimed: request.session)
+            if Log.timingEnabled {
+                let identity = (ContinuousClock.now - identifying).timeInterval * 1_000_000
+                Log.timing.info("socket evaluate: caller \(Int(identity), privacy: .public) us")
+            }
             agent = caller
             if let problem = await setup.admit(
                 caller.name, caller.session(claimed: request.session), nil, request.shell, request.deadline)

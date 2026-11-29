@@ -23,6 +23,9 @@ actor FormEngine: Engine {
         self.jpeg = jpeg
         self.confirmSaveByReading = confirmSaveByReading
     }
+
+    /// The person typed into a field: its value changed with no input from an agent.
+    func personTyped(_ text: String, in field: String) { values[field] = text }
     var inputs: [EngineInput] = []
 
     func health(deadline: Deadline) async throws(EngineError) -> EngineHealth {

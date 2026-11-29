@@ -18,7 +18,8 @@ struct AppNameTests {
         let engine = ScriptedEngine()
         await engine.adding([whatsApp, calculator])
         return try await AppFinder(engine: engine, mac: .calm()).app(
-            named: name, deadline: Deadline(fromNow: .seconds(5)), vet: { _ in })
+            named: name, deadline: Deadline(fromNow: .seconds(5)), vet: { _ in }
+        ).app
     }
 
     @Test func exactRunningAppCanBeResolvedWithoutInstalledDiscovery() async throws {
@@ -29,7 +30,7 @@ struct AppNameTests {
         let chosen = try await AppFinder(engine: engine, mac: mac).app(
             named: "Fixture", deadline: Deadline(fromNow: .seconds(1))
         ) { _ in }
-        #expect(chosen == app)
+        #expect(chosen.app == app && !chosen.launched)
         #expect(await engine.launched.isEmpty)
     }
 

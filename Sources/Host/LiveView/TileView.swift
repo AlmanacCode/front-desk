@@ -39,6 +39,8 @@ final class TileView: NSView {
     private let stopButton: TileButton
     private let hideButton: TileButton
     private let pointer: Pointer
+    /// The question, over the card, while the agent needs the person.
+    private var askView: FirstMouseHostingView<AskFaceView>?
     private let nameTagText: String
     /// The agent's app icon on its name tag, as setup shows it; without one, its hue dot.
     private let hasMark: Bool
@@ -175,6 +177,7 @@ final class TileView: NSView {
         checkMark.path = mark
         note.frame = CGRect(x: 8, y: card.bounds.midY - 9, width: card.bounds.width - 16, height: 18)
         layoutTag()
+        askView?.frame = frame
         let stop = stopButton.fittingSize
         stopButton.frame = CGRect(
             x: frame.maxX - 6 - stop.width, y: frame.maxY - 6 - stop.height, width: stop.width, height: stop.height)
@@ -255,6 +258,36 @@ final class TileView: NSView {
     }
 
     var hasPicture: Bool { picture.contents != nil }
+
+    /// The agent needs the person: the card turns to its ask face. Stop and Hide make way; the
+    /// menu keeps Stop.
+    func showAsk(_ face: AskFace, actions: AskFace.Actions) {
+        let root = AskFaceView(face: face, actions: actions)
+        if let askView {
+            askView.rootView = root
+        } else {
+            let view = FirstMouseHostingView(rootView: root)
+            view.sizingOptions = []
+            view.wantsLayer = true
+            view.layer?.cornerRadius = Self.cornerRadius
+            view.layer?.cornerCurve = .continuous
+            view.layer?.masksToBounds = true
+            addSubview(view, positioned: .above, relativeTo: nil)
+            askView = view
+            needsLayout = true
+        }
+        controls(visible: false)
+    }
+
+    /// Back to the picture.
+    func hideAsk() {
+        guard let askView else { return }
+        askView.removeFromSuperview()
+        self.askView = nil
+        controls(visible: true)
+    }
+
+    var isAsking: Bool { askView != nil }
 
     /// The agent finished: the picture dims, the app's icon comes in and a check springs onto it.
     func showDone(reduceMotion: Bool) {
@@ -376,4 +409,10 @@ final class TileView: NSView {
     override func mouseDragged(with event: NSEvent) { pointer.dragged(NSEvent.mouseLocation) }
     override func mouseUp(with event: NSEvent) { pointer.up(NSEvent.mouseLocation) }
 
+}
+
+/// A hosting view whose buttons work on the first click: the tile's panel never becomes key, so
+/// no click is spent making it so.
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }

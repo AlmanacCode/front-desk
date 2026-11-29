@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 03:40:00 -0800
+Subject: [PATCH] Background scroll and primer moves set their own flags
+
+A background wheel event and the pointer move that primes a click or a
+scroll were made from the HID-state event source without setting their
+flags, so they carried whatever modifiers the person was holding: the
+person's Shift scrolled the agent's window sideways, and Command or
+Option turned the agent's scroll into a zoom in apps that zoom on them.
+Clicks and keys already set exact flags. Set them to none on these
+events too, and post the wheel events through the shared dispatcher so
+tests can see them.
+
+---
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+index eac500cf6..c4a6546bc 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+@@ -1627,6 +1627,9 @@ fn post_mouse_moved_primer(
+         point,
+         CGMouseButton::Left,
+     ) {
++        // Made from the HID state, the move would carry whatever modifiers
++        // the person is holding (a held Shift on every hover of the agent's).
++        set_explicit_flags(&mv, CGEventFlags::CGEventFlagNull);
+         post_mouse_event_with_mode(pid, &mv, window_local, wid, click_group_id, 0, 0, 3, mode);
+     }
+ }
+@@ -1709,6 +1712,10 @@ pub fn scroll_wheel_at_xy(
+         let event =
+             CGEvent::new_scroll_event(source, ScrollEventUnit::LINE, 2, wheel_y, wheel_x, 0)
+                 .map_err(|_| anyhow::anyhow!("CGEvent::new_scroll_event failed"))?;
++        // A wheel event made from the HID state carries the modifiers the
++        // person is holding: their Shift turned the agent's scroll sideways,
++        // their Command or Option into a zoom in apps that zoom on those.
++        set_explicit_flags(&event, CGEventFlags::CGEventFlagNull);
+ 
+         let event_ptr = event.as_ptr() as *mut std::ffi::c_void;
+ 
+@@ -1734,9 +1741,7 @@ pub fn scroll_wheel_at_xy(
+ 
+         // Belt+suspenders post: SkyLight reaches backgrounded Chromium/Catalyst;
+         // the public path lands on AppKit/WKWebView. Mouse-class → no auth envelope.
+-        unsafe { crate::input::event_marker::mark_raw(event_ptr) };
+-        crate::input::skylight::post_to_pid(pid as libc::pid_t, event_ptr, false);
+-        event.post_to_pid(pid as libc::pid_t);
++        dispatch_mouse_event(PostRoute::SkyLightAndPublic, pid, &event);
+ 
+         std::thread::sleep(std::time::Duration::from_millis(30));
+     }
+@@ -1819,6 +1824,8 @@ mod post_sink {
+         warps: usize,
+         /// Modifier flags carried by each posted event, parallel to `posted`.
+         modifiers: Vec<u64>,
++        /// Each posted event's whole flag word, unmasked.
++        flags: Vec<u64>,
+         window_routing: Vec<[i64; 4]>,
+         locations: Vec<(f64, f64)>,
+     }
+@@ -1839,6 +1846,7 @@ mod post_sink {
+                     posted: Vec::new(),
+                     warps: 0,
+                     modifiers: Vec::new(),
++                    flags: Vec::new(),
+                     window_routing: Vec::new(),
+                     locations: Vec::new(),
+                 });
+@@ -1859,6 +1867,13 @@ mod post_sink {
+             })
+         }
+ 
++        /// Each posted event's whole flag word. Unlike `modifiers` it is not
++        /// masked, so an event that took its flags from the HID state shows
++        /// any bit the state holds.
++        pub(super) fn flags(&self) -> Vec<u64> {
++            STATE.with(|state| state.borrow().as_ref().map(|state| state.flags.clone()).unwrap_or_default())
++        }
++
+         pub(super) fn posted(&self) -> Vec<Posted> {
+             STATE.with(|state| {
+                 state
+@@ -1927,6 +1942,7 @@ mod post_sink {
+             state
+                 .modifiers
+                 .push(event.get_flags().bits() & MODIFIER_MASK);
++            state.flags.push(event.get_flags().bits());
+             state
+                 .window_routing
+                 .push([51, 91, 92, 58].map(|field| event.get_integer_value_field(field)));
+@@ -1942,6 +1958,41 @@ mod tests {
+     use super::post_sink::{Capture, Posted};
+     use super::*;
+ 
++    /// Background wheel events and the pointer move that primes them set
++    /// their own flags: made from the HID state, they would carry the keys
++    /// the person holds, so the person's Shift would scroll the agent's
++    /// window sideways.
++    #[test]
++    fn background_scroll_and_its_primer_carry_no_modifiers_of_the_persons() {
++        let capture = Capture::start(true);
++        scroll_wheel_at_xy(1, 100.0, 100.0, Some((10.0, 10.0)), Some(7), -120, 0, 2).unwrap();
++        let posted = capture.posted();
++        assert!(posted.iter().any(|p| p.event == "MouseMoved"));
++        assert_eq!(posted.iter().filter(|p| p.event == "ScrollWheel").count(), 2);
++        assert!(
++            capture.flags().iter().all(|&flags| flags == 0),
++            "every event sets its flags by hand: {:x?}",
++            capture.flags()
++        );
++    }
++
++    /// A click's primer move carries no modifiers either; the click's own
++    /// down and up carry exactly the ones asked for.
++    #[test]
++    fn a_background_clicks_primer_move_sets_its_flags() {
++        let capture = Capture::start(true);
++        right_click_at_xy_with_window_local(1, 100.0, 100.0, 10.0, 10.0, 7, &[]).unwrap();
++        let moves: Vec<u64> = capture
++            .posted()
++            .iter()
++            .zip(capture.flags())
++            .filter(|(posted, _)| posted.event == "MouseMoved")
++            .map(|(_, flags)| flags)
++            .collect();
++        assert!(!moves.is_empty());
++        assert!(moves.iter().all(|&flags| flags == 0), "{moves:x?}");
++    }
++
+     #[test]
+     fn background_middle_click_preserves_exact_window_routing() {
+         let capture = Capture::start(true);

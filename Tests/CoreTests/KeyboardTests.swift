@@ -94,7 +94,8 @@ struct KeyboardTests {
         // The app's next key would take the keyboard again: it is refused, and nothing is sent.
         await engine.during {}
         let next = await run(keyEnd, engine: engine, sessions: sessions, keyboard: keyboard)
-        #expect(next.problem?.type == .needsFront)
+        // Only in front now: the person is asked, and nothing is sent.
+        #expect(next.problem?.type == .waitingForPerson)
         #expect(await engine.inputs == [.key(KeyChord(modifiers: [], key: .named(.end)))])
     }
 
@@ -194,7 +195,7 @@ struct KeyboardTests {
         _ = await run(openNotes, engine: engine, sessions: sessions, keyboard: keyboard)
         keyboard.remotePanel(in: notesPID)
         let reply = await run(keyEnd, engine: engine, sessions: sessions, keyboard: keyboard)
-        #expect(reply.problem?.type == .needsFront)
+        #expect(reply.problem?.type == .waitingForPerson)
         #expect(await engine.inputs.isEmpty)
         let reads = keyboard.targets.count
         let actions = await run(

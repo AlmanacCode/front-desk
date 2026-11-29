@@ -15,6 +15,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         var addApp: @MainActor () -> Void = {}
         var removeApp: @MainActor (_ bundleID: String) -> Void = { _ in }
         var copyReport: @MainActor () -> Void = {}
+        /// The person turned on notifications for asks: macOS asks them once.
+        var allowNotifications: @MainActor () -> Void = {}
         /// Whether this build checks for updates (development builds have no appcast).
         var canCheckForUpdates: @MainActor () -> Bool = { false }
         var checkForUpdates: @MainActor () -> Void = {}

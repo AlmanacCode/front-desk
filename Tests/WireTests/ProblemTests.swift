@@ -12,6 +12,13 @@ struct ProblemTests {
         #expect(Problem(.outcomeUnknown, detail: "", effect: .unknown).exitStatus == 82)
     }
 
+    /// The ask loop's contract: run it again, the person said no, or nobody answered.
+    @Test func theAskLoopsTypesKeepTheirStatuses() {
+        #expect(Problem(.waitingForPerson, detail: "").exitStatus == 75)
+        #expect(Problem(.declinedByPerson, detail: "").exitStatus == 77)
+        #expect(Problem(.askExpired, detail: "").exitStatus == 69)
+    }
+
     @Test func userStoppedIsTheOneExceptionToItsCategory() {
         let problem = Problem(.userStopped, detail: "")
         #expect(problem.category == .needsAuth)

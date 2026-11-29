@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var copied: String?
     @State private var removing = false
     @State private var seeAll = false
+    @AppStorage(AskNotices.settingKey) private var askNotifications = false
 
     var body: some View {
         ScrollView {
@@ -48,6 +49,18 @@ struct SettingsView: View {
                         }
                         Spacer()
                         HStack(spacing: 4) { ForEach(["⌃", "⌘", "C"], id: \.self) { MiniKeycap(symbol: $0) } }
+                    }
+                    Row {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Tell me when an agent needs me").font(Ink.body).foregroundStyle(Ink.ink)
+                            Text("A notification when an agent's question waits 15 seconds. Its tile asks first.")
+                                .font(Ink.small).foregroundStyle(Ink.muted)
+                        }
+                        Spacer()
+                        Toggle("Tell me when an agent needs me", isOn: $askNotifications)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .onChange(of: askNotifications) { _, on in if on { actions.allowNotifications() } }
                     }
                 }
                 section("Keep agents out of") { keptOut }

@@ -6,15 +6,25 @@ public import Wire
 /// The text an agent reads about a window: a full tree, what changed since its last output, or a
 /// line saying nothing did, followed by the focus or selection.
 public enum StateText {
-    /// What one output printed of a window, which the next output's diff is taken against.
+    /// What one output printed of a window, which the next output's diff is taken against, and
+    /// what an input checks a changed window against (`ChangeCheck`).
     public struct Baseline: Sendable, Equatable {
         public let texts: [ElementID: String]
+        public let title: String
+        public let addresses: [String]
+        public let frame: Rect?
+        /// The element the output named as having the keyboard focus.
+        public let focused: ElementID?
 
         let complete: Bool
 
-        public init(_ revision: Revision) {
+        public init(_ revision: Revision, focused: ElementID? = nil) {
             complete = revision.complete
             texts = Dictionary(revision.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+            title = revision.window.title
+            addresses = revision.addresses
+            frame = ChangeCheck.frame(of: revision)
+            self.focused = focused
         }
     }
 
@@ -25,6 +35,14 @@ public enum StateText {
 
     /// The state of an app with no window open: what to run to open one. Everything else in the
     /// app needs a window; its menu bar and the shortcuts of its menu items work without one.
+    /// An app this call opened, still without a window: it may be drawing one, or show none until
+    /// asked.
+    public static func opening(app: String) -> String {
+        let app = ElementText.clean(app)
+        return "App: \(app). \(app) just opened and has no window yet. Run `computer state` in a moment; if it "
+            + "still has none, open one from its menu bar with `computer menu File > New`."
+    }
+
     public static func noWindow(app: String) -> String {
         let app = ElementText.clean(app)
         return "App: \(app). \(app) has no open window. Open one from its menu bar with `computer menu File > New` "

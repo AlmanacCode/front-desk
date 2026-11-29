@@ -27,11 +27,16 @@ struct ScriptYieldTests {
         func lastInput(_ pid: Int32) -> UserInput? { pid == 9 ? input.withLock { $0 } : nil }
     }
 
-    @Test(arguments: ["immediate", "delay", "user input", "new window", "another request", "protected app"])
+    @Test(arguments: [
+        "immediate", "delay", "user input", "new window", "another request", "protected app", "modal sibling",
+        "sign-in hold",
+    ])
     func confirmedActionReadsAgainOnlyWhenItsReplyCanBeStale(_ scenario: String) async throws {
         let clock = Clock()
         let visible = OSAllocatedUnfairLock(initialState: Set([90]))
         var mac = MacAccess.quiet
+        let modal = OSAllocatedUnfairLock<Int?>(initialState: nil)
+        mac.modalWindow = { _ in modal.withLock { $0 } }
         mac.onScreenWindows = { _ in visible.withLock { $0 } }
         mac.lastUserInput = { clock.lastInput($0) }
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
@@ -63,6 +68,11 @@ struct ScriptYieldTests {
             var protected = ProtectedApps(ownBundleIDs: [])
             protected.add(ProtectedApps.ChosenApp(bundleID: app.bundleId, name: app.name))
             await sessions.protect(protected)
+        case "sign-in hold":
+            let ask = await sessions.openAsk(
+                SessionKey("debug:script"), reason: .signIn, app: engine.contacts, window: engine.window, at: clock.now)
+            await sessions.personsTurn(ask.id, at: clock.now)
+        case "modal sibling": modal.withLock { $0 = 91 }
         case "delay": clock.advance(.seconds(1))
         case "user input": clock.userTypes()
         case "new window": visible.withLock { _ = $0.insert(91) }
@@ -71,8 +81,8 @@ struct ScriptYieldTests {
         }
         let reads = await engine.reads
         let reply = await call.close(&run, outcome: .finished(ScriptEnding()), note: nil)
-        if scenario == "protected app" {
-            #expect(reply.problem?.type == .appProtected)
+        if scenario == "protected app" || scenario == "sign-in hold" {
+            #expect(reply.problem?.type == (scenario == "protected app" ? .appProtected : .waitingForPerson))
             #expect(!reply.output.contains("Saved"))
             #expect(await engine.reads == reads)
             return
@@ -81,7 +91,9 @@ struct ScriptYieldTests {
         #expect(await engine.reads == reads + (scenario == "immediate" ? 0 : 1))
     }
 
-    @Test func theUsersInputSinceThePreviousCallRefusesEveryActionInThisOne() async throws {
+    /// The person typed a first name after the previous call. Code that printed the state and then
+    /// writes both names keeps their first name, and still writes the last one.
+    @Test func theUsersTypingSinceThePreviousCallKeepsTheirFieldAndLetsTheRestRun() async throws {
         let clock = Clock()
         var mac = MacAccess.quiet
         mac.lastUserInput = { clock.lastInput($0) }
@@ -101,18 +113,22 @@ struct ScriptYieldTests {
         _ = await evaluate("const contacts = computer.app(\"Contacts\")")
         clock.advance(.seconds(1))
         clock.userTypes()
+        await engine.personTyped("Bea", in: "first")
         clock.advance(.seconds(9))
-        let refused = await evaluate(
+        let reply = await evaluate(
             """
             contacts.state()
             const types = []
-            for (const id of [1, 2]) { try { contacts.set(id, "Ana") } catch (e) { types.push(e.type) } }
+            for (const [id, name] of [[1, "Ana"], [2, "Lee"]]) {
+              try { contacts.set(id, name) } catch (e) { types.push(e.type) }
+            }
             types
             """)
-        #expect(refused.value == .array([.string("app_changed"), .string("app_changed")]))
-        #expect(refused.ran.isEmpty)
-        #expect(await engine.inputs.isEmpty)
-        // The call's output showed the app as it is now, so the next call may act.
+        #expect(reply.value == .array([.string("app_changed")]))
+        #expect(reply.ran == ["set 2 Lee"])
+        #expect(await engine.values["first"] == "Bea")
+        #expect(await engine.values["last"] == "Lee")
+        // The call's output showed the field as it is now, so the next call may write it.
         let next = await evaluate("contacts.set(1, \"Ana\")")
         #expect(next.problem == nil)
         #expect(next.ran == ["set 1 Ana"])

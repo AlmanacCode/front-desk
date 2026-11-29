@@ -106,6 +106,7 @@ extension Call {
             }
             return try await answer(request.operation, &run)
         } catch {
+            let error = await askedIfNeeded(error, command, line: nil, &run)
             let problem =
                 await stoppedMeanwhile(error)
                 ? SessionError.stopped.problem
@@ -186,8 +187,10 @@ extension Call {
                     guard await sessions.admits(session, agent: agent, at: clock.now()) else {
                         throw SessionError.stopped
                     }
+                    let modal = await mac.modalWindow(focus.app.pid)
                     reuse =
-                        clock.now() - last.returned <= Timing.scriptObservationReuse
+                        (modal == nil || modal == focus.window?.number)
+                        && clock.now() - last.returned <= Timing.scriptObservationReuse
                         && lastUserInput(focus).map({ $0.at >= observation.at }) != true
                         && Self.onlyKnownWindowsAreVisible(focus, before: run.windowsBefore[focus.app.pid], mac: mac)
                 }
@@ -319,9 +322,11 @@ extension Call {
             if emit { run.script.printed.append(text) }
             return .done(value: .text(text: text), printed: emit)
         case .click, .set, .type, .paste, .key, .scroll, .drag, .select, .action, .menu:
-            try await note(act(command, line: nil, &run, keyboardTarget: keyboardTarget), &run)
+            let step = try await act(command, line: nil, &run, keyboardTarget: keyboardTarget)
+            let actedAt = clock.now()
+            await note(step, &run)
             guard let focus = run.state.current else { return .done(value: .none, printed: false) }
-            if run.finalObservation != nil { run.script.confirmed = (focus, clock.now()) }
+            if run.finalObservation != nil { run.script.confirmed = (focus, actedAt) }
             run.script.actions.append(ScriptProgress.Action(line: command.line, app: focus.app.name))
             if let index = run.script.acted.firstIndex(where: { $0.app.pid == focus.app.pid }) {
                 run.script.acted[index] = focus
@@ -329,6 +334,8 @@ extension Call {
                 run.script.acted.append(focus)
             }
             return .done(value: .none, printed: false)
+        case .wait, .ask:
+            throw CallError.standsAlone(verb: Self.verb(command))
         }
     }
 

@@ -133,6 +133,18 @@ public enum Timing {
     /// goes quiet; the state is read anyway.
     public static let settleCap: Duration = .seconds(5)
 
+    /// 4 s: after `app` opened an app, how long it waits for the app's first window. Most apps draw
+    /// one within a second or two of LaunchServices answering; a cold Electron app can take
+    /// several. Initial.
+    public static let launchWindow: Duration = .seconds(4)
+
+    /// 0.25 s: how often that wait looks for the window.
+    public static let launchPoll: Duration = .milliseconds(250)
+
+    /// 2 s: the wait for a first window stops with this much of the call left, so the window's read
+    /// and the reply still fit before the shell gives up.
+    public static let launchReserve: Duration = .seconds(2)
+
     /// 3 s: how long the engine may walk one window's elements. A huge window is cut short (the
     /// output says so) rather than holding the call past the engine call deadline.
     public static let readWalk: Duration = .seconds(3)

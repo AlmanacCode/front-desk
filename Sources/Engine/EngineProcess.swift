@@ -153,6 +153,12 @@ final class EngineProcess: Sendable {
         } catch {
             throw .unavailable(reason: "cannot prepare the engine home: \(error)")
         }
+        // Without the link only per-user apps go missing from the installed list; the rest works.
+        do {
+            try launch.linkUserApplications()
+        } catch {
+            Log.engine.error("Could not link the user's Applications folder: \(error, privacy: .public)")
+        }
     }
 
     /// Calls `body` with a NULL-terminated C array of copies of `strings`, freed afterwards.

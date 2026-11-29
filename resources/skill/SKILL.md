@@ -19,8 +19,9 @@ If the `computer` command is not found, tell the user that Front Desk is not ins
    check for completion before taking the next action. Some results never show in the tree (a download, an image, a
    canvas); check those with `computer screenshot`.
 3. Before you finish, check that the output shows the result the user asked for. An attempted
-   action is not a finished one. Then stop and answer. There is nothing to clean up: when you go
-   quiet, the apps are released and their windows stay as they are.
+   action is not a finished one.
+4. Your last command is always `computer end`: it takes your cursor and tile off the person's
+   screen at once (their windows stay as they are). Then answer.
 
 ## Batch what you already know
 
@@ -46,7 +47,8 @@ the items of a menu you are about to open.
 - `No changes in window` means the tree still looks the same. Don't repeat the action blindly:
   check another way (a screenshot) or try something different.
 - An ID belongs to one element for the whole conversation, across apps and windows. When the
-  element goes away, its ID stops working, even if a look-alike appears with a new ID.
+  app rebuilds a control in place, a fresh read can reconnect its ID when the target is unique.
+  An ID that was removed is never assigned again.
 - Subagents of one conversation share its IDs, but each has its own current app, so start with
   `computer app`; `end` lets go only of the apps no other subagent is using.
 - In values, `\n` is a line break.
@@ -76,19 +78,16 @@ the items of a menu you are about to open.
   an API or a file edit when one can do the job.
 - Don't add `sleep`. Commands wait for the app to settle, and for the user to pause.
 
-If you know Codex's computer use: `getApp` → `app`, `listApps` → `apps`, `getAXState` → `state`
-(actions already print it), `getScreenshot` → `screenshot`, `setValue` → `set`, `typeText` →
-`type`, `pressKey` → `key`, `selectText` → `select`, `performSecondaryAction` → `action`,
-`rewriteDocumentation` → `state --full`. Several calls in one cell → one batch, or the same code in
-`computer js` (below). If you also have Codex's own computer use, use one of the two for the whole
-task.
+If the Front Desk MCP `js` tool is available and permitted, use it for code mode. If you use the
+shell, prefer a `computer` heredoc for known steps or `computer js` when the next step depends on
+what the app shows. Stay with one computer-use tool for the task so the element IDs and state
+stay consistent.
 
 ## Code mode: `computer js`
 
 When code can decide the next steps from what the app shows (search a list longer than the
 window, fill fields found by their labels, branch on a sheet that may appear), run JavaScript
-instead of single commands. It saves a round trip for each step the code decides. When you must
-look before the next step anyway, plain commands are just as fast.
+instead of single commands. It saves a round trip for each step the code decides. Use one plain shell command when you need to inspect the result before deciding what to do next.
 
     computer js <<'JS'
     const mail = computer.app("Mail")              // prints the window, returns the app
@@ -136,11 +135,13 @@ look before the next step anyway, plain commands are just as fast.
   Uncaught, it stops the code; the output shows the current state, the line that failed, and the
   actions that ran, one marked "outcome unknown" if it may or may not have happened.
   `[deadline_reached]` means the shell's time limit (about 10 s in Codex) came first: variables
-  are kept; run the rest. Don't catch `[user_stopped]`: stop and tell the user; continue when
+  are kept; run the rest. `[waiting_for_person]` means the person was asked: run `computer wait`
+  in your shell, then continue in code. Don't catch `[user_stopped]`: stop and tell the user; continue when
   they ask.
-- The user-is-here rules hold inside code: if the user touched an app since your last output (the
-  end of your previous call), or touches it while your code runs, every action on that app throws `[app_changed]` for the rest of
-  the call, and the output shows its new state.
+- The user-is-here rules hold inside code, counted from your last output (the end of your
+  previous call): an action throws `[app_changed]` when what the user changed since then clashes
+  with it, and every action on an app throws it once the user touches that app after your code
+  acted in it. The output shows the app's new state.
 - Codex's names are aliases: `computer.getApp`, `computer.listApps`, and on an app `getAXState`,
   `getScreenshot`, `setValue`, `typeText`, `pressKey`, `selectText`, `performSecondaryAction`.
 
@@ -153,20 +154,46 @@ set the path field and use its Go button or advertised Confirm action.
 
 Read the panel again to verify the requested destination before pressing Save or Open by ID.
 After `[outcome_unknown]`, read again before retrying. Where and the Go to Folder shortcut can
-return `[needs_front]` in a macOS panel. Ask the user to select the folder if the panel gives
-you no way to reach or verify it.
+need the panel in front; then Front Desk asks the person (`[waiting_for_person]`). Ask the user to
+select the folder if the panel gives you no way to reach or verify it.
 
 ## The user is here too
 
 - If the user is using the app you need, your command waits. If it ends with `[user_acting]`, run
-  it again and don't end your turn. Front Desk never brings an app in front of the user: a command
-  that needs that ends with `[needs_front]`.
-- After a pause or `end`, look again before you act: `computer app Slack`, then act in the next
-  call. The first action after a release refuses with `[app_changed]` and prints the state.
-- Don't overwrite what they typed, such as a draft in a message box; ask first. If they touch the
-  app after your last output, your next command does not run and you get the new state instead.
-- Hand these steps to the user instead of doing them: typing passwords or changing them, CAPTCHAs,
-  security warnings you would have to click through, and payment details.
+  it again and don't end your turn.
+- If the user or the app changed the window after your last output (they typed, new messages
+  arrived), your command still runs when the change is not in its way, also after a pause or
+  `end`. The output then starts with what changed before it ran, such as "The user typed in Slack
+  after your last output. Before your command ran, element 31 changed." Those changes are not your
+  command's.
+- It stops with `[app_changed]` and prints the state when the change is in its way: the user
+  changed the element you named, typed in the field you write to (their text is kept), moved the
+  keyboard focus, or another page or document opened; or the window changed under a point from
+  your screenshot.
+- Don't overwrite what they typed, such as a draft in a message box; ask first.
+- Never type passwords, card numbers or one-time codes, and don't click through CAPTCHAs or
+  security warnings. Ask the person on screen instead (next section).
+
+## When you need the person
+
+Front Desk never brings an app in front of the person and never types a password. When a step
+needs them (a sign-in, a password field, an input that works only with the app in front), the
+command ends with `[waiting_for_person]` and the person is asked on your tile, without taking their
+keyboard. Nothing ran.
+
+- Run `computer wait` (the ask's ID is in the message). It returns once they are done and prints
+  what changed, so carry on from that output. If it ends with `[waiting_for_person]` again, run it
+  again; don't end your turn and don't work around it in that app.
+- In Claude Code, run `computer wait --for 30m` in the background and tell your user, in one line,
+  what you asked; you are told when it returns.
+- To ask yourself, for a sign-in page, a CAPTCHA, payment details or any step only they can do:
+  `computer ask sign-in --until-gone 91 "Google wants your password before it opens the budget."`
+  Reasons: `sign-in`, `captcha`, `payment`, `step`. `--until-gone` names the element whose going
+  away means done (the password field); without it, they press Done or go back to their work. It
+  waits like `computer wait`.
+- `[declined_by_person]`: they chose Not now. Do the task another way, or ask in your chat.
+- `[ask_expired]`: nobody answered, or Front Desk restarted. Run the command again later, or tell
+  your user what you need.
 
 ## Ask first
 
@@ -186,16 +213,21 @@ An error line starts with `error:`, says what happened and what to do next, and 
 such as `[user_acting]`. Do what it says. The ones you will meet most:
 
 - `[user_acting]`: the user kept using that app. Run it again; don't end your turn.
-- `[app_changed]`: the app changed since your last output. The current state follows; decide again.
+- `[app_changed]`: the app changed in a way your command depends on. The error says what changed,
+  and the current state follows; decide again.
 - `[element_gone]`: an element you named no longer exists. Use the state that follows.
-- `[element_covered]`: a sheet (Save, a "keep this document?" question) covers the element. Answer
-  or close the sheet first, using its elements in the state that follows; then the ID works again.
+- `[element_covered]`: a sheet (Save, a "keep this document?" question) covers the element, or a
+  dialog blocks the whole app. Answer or close it first, using its elements in the state that
+  follows; then the ID works again.
+- `[app_quit]`: the app quit or crashed. Run `computer app <name>` to open it again if you still
+  need it, and check what your last action did before you repeat it.
 - `[window_not_open]`: the app has no window open (the state says so). Open one with
   `computer menu File > New` or its shortcut, such as `computer key super+n`.
 - `[window_not_visible]`: the app is hidden or its window minimised. Use element IDs (click, set,
   select, action), or ask the user.
-- `[needs_front]`: the app takes this input only in front, and Front Desk never brings an app
-  forward. Use element IDs (click, set, select, action) or `menu`, or ask the user to do the step.
+- `[waiting_for_person]`: the person has been asked on screen. Run `computer wait`; see above.
+- `[needs_front]`: a point can't reach the window where it is drawn (another desktop, Stage
+  Manager's strip). Use element IDs (click, set, select, action) or `menu` instead.
 - `[outcome_unknown]`: check the state of the window the action targeted before sending more input.
   If a Close action opened a sheet, use its buttons only after verifying it belongs to the
   document you meant to close. Discard only a document you own or have permission to discard.

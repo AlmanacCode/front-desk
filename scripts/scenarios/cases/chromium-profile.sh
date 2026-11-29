@@ -51,7 +51,8 @@ for (const item of document.querySelectorAll('[role=menuitem]')) {
 </script>
 HTML
 # Chrome's own singleton is per profile path. Explicitly target only the tab title this case owns.
-"$executable" --user-data-dir="$work/profile" --disable-background-networking --no-first-run \
+# The disposable profile has no saved credentials. Keep it out of the user's login keychain.
+"$executable" --user-data-dir="$work/profile" --use-mock-keychain --password-store=basic --disable-background-networking --no-first-run \
   --no-default-browser-check "file://$work/chromium.html" >"$work/chrome.log" 2>&1 &
 pids+=("$!")
 browser_ready() { invoke app "$chrome" && invoke window "$title" && grep -Fq "$title" "$out"; }

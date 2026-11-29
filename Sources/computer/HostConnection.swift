@@ -9,8 +9,7 @@ import Wire
 /// does one thing at a time, and a hung host must never outlive the agent's shell.
 final class HostConnection {
     private let descriptor: Int32
-    private var deadline: Deadline
-    private var healthy = true
+    private(set) var healthy = true
     private var lastID = 0
 
     enum Opening {
@@ -21,7 +20,7 @@ final class HostConnection {
         case notListening
     }
 
-    static func open(_ address: UnixSocketAddress, deadline: Deadline) -> Opening {
+    static func open(_ address: UnixSocketAddress) -> Opening {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return .notListening }
         _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
@@ -33,30 +32,28 @@ final class HostConnection {
             close(descriptor)
             return reason == EPERM || reason == EACCES ? .refusedBySandbox : .notListening
         }
-        return .connected(HostConnection(descriptor: descriptor, deadline: deadline))
+        return .connected(HostConnection(descriptor: descriptor))
     }
 
-    init(descriptor: Int32, deadline: Deadline) {
+    init(descriptor: Int32) {
         self.descriptor = descriptor
-        self.deadline = deadline
     }
 
     deinit {
         close(descriptor)
     }
 
-    func renew(until next: Deadline) -> Bool {
+    var canReuse: Bool {
         guard healthy else { return false }
         var byte: UInt8 = 0
         let count = recv(descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
         guard count < 0, errno == EAGAIN || errno == EWOULDBLOCK else { return false }
-        deadline = next
         return true
     }
 
     /// Sends one request and waits for its reply until the deadline.
     func call<Value: Sendable & Equatable & Codable>(
-        _ request: Request, expecting: Value.Type
+        _ request: Request, expecting: Value.Type, deadline: Deadline
     ) -> Result<Value, Problem> {
         guard healthy else { return .failure(Self.broken) }
         // Retire this channel on failure. The host can execute a complete line before replying.
@@ -69,13 +66,16 @@ final class HostConnection {
         } catch {
             return .failure(Self.broken)
         }
-        guard Descriptor(descriptor).writeAll(line, beforeWrite: applyDeadline) else {
+        guard Descriptor(descriptor).writeAll(line, beforeWrite: { applyDeadline(deadline) }) else {
             return .failure(Self.broken)
         }
-        guard let reply = readLine() else { return .failure(Self.unanswered(request)) }
+        guard let reply = readLine(until: deadline) else { return .failure(Self.unanswered(request)) }
         do {
             let envelope = try WireCoding.decode(ReplyEnvelope<Value>.self, from: reply)
-            guard envelope.id == lastID else { return .failure(Self.unanswered(request)) }
+            guard envelope.id == lastID else {
+                if envelope.id == nil, case .failure = envelope.outcome { return envelope.outcome }
+                return .failure(Self.unanswered(request))
+            }
             healthy = true
             return envelope.outcome
         } catch {
@@ -96,11 +96,12 @@ final class HostConnection {
         }
     }
 
-    private func applyDeadline() -> Bool {
+    private func applyDeadline(_ deadline: Deadline) -> Bool {
         let remaining = deadline.remaining
         guard remaining > .zero else { return false }
         let (seconds, attoseconds) = remaining.components
-        var timeout = timeval(tv_sec: Int(seconds), tv_usec: Int32(attoseconds / 1_000_000_000_000))
+        var timeout = timeval(
+            tv_sec: Int(seconds), tv_usec: Int32(max(seconds == 0 ? 1 : 0, attoseconds / 1_000_000_000_000)))
         let size = socklen_t(MemoryLayout<timeval>.size)
         return setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, size) == 0
             && setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, size) == 0
@@ -108,10 +109,10 @@ final class HostConnection {
 
     /// The next line from the host, or nil on end of file, an error or the deadline
     /// (`SO_RCVTIMEO` makes `read` fail with `EAGAIN`).
-    private func readLine() -> Data? {
+    private func readLine(until deadline: Deadline) -> Data? {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         var lines = LineBuffer()
-        while applyDeadline() {
+        while applyDeadline(deadline) {
             let count = read(descriptor, &buffer, buffer.count)
             if count < 0 && errno == EINTR { continue }
             guard count > 0 else { return nil }

@@ -14,6 +14,7 @@ struct HostClient {
 
     /// Connects and says `hello`. Starts Front Desk if needed, unless the user quit it.
     func connect(reusing existing: HostConnection? = nil) async -> Result<HostConnection, Problem> {
+        let started = CLITrace.now()
         // Even a background open can make Gatekeeper present consent for a download.
         guard InstalledApp.isAllowed(app.bundle) else {
             return .failure(
@@ -25,7 +26,7 @@ struct HostClient {
         guard !FileManager.default.fileExists(atPath: paths.quitMarker.path(percentEncoded: false)) else {
             return .failure(Self.userQuit)
         }
-        if let existing, existing.renew(until: deadline) { return .success(existing) }
+        if let existing, existing.canReuse { return .success(existing) }
         guard let address = UnixSocketAddress(paths.socket) else {
             return .failure(
                 Problem(
@@ -37,17 +38,27 @@ struct HostClient {
 
         var launchLock: Int32?
         defer { if let launchLock { close(launchLock) } }
+        var preparedLaunch = false
         var launched = false
         var attempt = 0
         while true {
-            switch HostConnection.open(address, deadline: deadline) {
+            switch HostConnection.open(address) {
             case .connected(let connection):
-                return greet(connection)
+                let opened = CLITrace.now()
+                let result = greet(connection)
+                if CLITrace.enabled {
+                    let socket = CLITrace.microseconds(since: started, until: opened)
+                    let hello = CLITrace.microseconds(since: opened, until: CLITrace.now())
+                    CLITrace.emit("socket-setup \(socket) us; hello \(hello) us")
+                }
+                return result
             case .refusedBySandbox:
                 return .failure(sandboxBlocked)
             case .notListening:
-                // A running host needs only the socket. Coordinate startup after the first miss.
-                if launchLock == nil { launchLock = Self.launchLock(paths) }
+                if !preparedLaunch {
+                    preparedLaunch = true
+                    launchLock = Self.launchLock(paths)
+                }
                 if !launched, let launchLock, flock(launchLock, LOCK_EX | LOCK_NB) == 0 {
                     launched = true
                     guard hostHasLock(paths) || launchHost() else { return .failure(Self.notRunning) }
@@ -68,7 +79,7 @@ struct HostClient {
         let hello = Hello(
             client: Software(name: "computer", version: ProductVersion.current),
             bundlePath: app.bundle.resolvingSymlinksInPath().path)
-        return connection.call(.hello(hello), expecting: HelloReply.self).map { _ in connection }
+        return connection.call(.hello(hello), expecting: HelloReply.self, deadline: deadline).map { _ in connection }
     }
 
     /// Opens the app this CLI belongs to, in the background, through LaunchServices. Never as a
@@ -138,7 +149,7 @@ struct HostClient {
                 + "Run `computer doctor` and tell the user what it says.")
     }
 
-    private static var userQuit: Problem {
+    static var userQuit: Problem {
         Problem(
             .userStopped,
             detail: "The user turned Front Desk off, so nothing ran. Tell them what you finished; "

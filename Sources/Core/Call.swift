@@ -57,6 +57,7 @@ public struct Call: Sendable {
     }
 
     public func run() async -> RunReply {
+        if lines.count == 1, lines[0].command.waitsForPerson { return await runWaiting(lines[0]) }
         let started = clock.now()
         let state: SessionState
         do {
@@ -94,6 +95,8 @@ public struct Call: Sendable {
         var repeatInstructions = false
         var screenshotWithState = false
         var acted = false
+        /// Apps this call opened that had not drawn a window yet when it looked.
+        var opening: Set<Int32> = []
         /// A final observed action already read the settled window the reply would read again.
         var finalObservation: (at: ContinuousClock.Instant, focus: FocusReading)?
         var screenshot: ScreenshotFile?
@@ -110,6 +113,21 @@ public struct Call: Sendable {
         var trace = CallTrace()
         /// When the call began, for its total in the `timing` log.
         var started: ContinuousClock.Instant?
+        /// What the agent had seen of each window when the call began: its last output. Code mode
+        /// prints states while it runs, but the model reads none of them until the call returns.
+        let agentSaw: [Window: StateText.Baseline]
+        /// When this call looked at each app, by pid, because it had changed since the agent's
+        /// last output; the user's input before then is accounted for.
+        var looked: [Int32: ContinuousClock.Instant] = [:]
+        /// The read that look made, which the input that follows uses as its "before".
+        var freshRead: Revision?
+        /// What changed in each app before the call's first input to it, said with its state.
+        var external: [Int32: ExternalChange] = [:]
+
+        init(state: SessionState) {
+            self.state = state
+            agentSaw = state.baselines
+        }
     }
 
     private func runLines(_ run: inout Progress) async -> Problem? {
@@ -130,6 +148,7 @@ public struct Call: Sendable {
                 run.ran.append(line.text)
                 if let step { await sessions.note(step, app: run.state.current?.app.name, session: session) }
             } catch {
+                let error = await askedIfNeeded(error, line.command, line: number, &run)
                 let problem =
                     await stoppedMeanwhile(error)
                     ? SessionError.stopped.problem
@@ -151,14 +170,19 @@ public struct Call: Sendable {
         case .app(let name):
             let finding = clock.now()
             // Checked before the app is opened: an app agents are kept out of is not even launched.
-            let app = try await finder.app(named: name, deadline: deadline) { [sessions, session, agent, clock] found in
+            let (app, launched) = try await finder.app(named: name, deadline: deadline) {
+                [sessions, session, agent, clock] found in
                 try await sessions.check(found, for: session)
                 guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
             }
             run.trace.add("app-lookup", since: finding, now: clock.now())
             try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
             let picking = clock.now()
-            let window = try await finder.frontWindow(of: app, deadline: deadline)
+            var window = try await finder.frontWindow(of: app, deadline: deadline)
+            if window == nil, launched {
+                window = try await firstWindow(of: app, finder)
+                if window == nil { run.opening.insert(app.pid) }
+            }
             run.trace.add("window-selection", since: picking, now: clock.now())
             run.windowsBefore[app.pid] = nil
             run.state.apps[app.pid] = app
@@ -193,6 +217,8 @@ public struct Call: Sendable {
             if file != nil { run.exports.append(shot) }
             run.notes.append(Self.screenshotLine(shot, try current.openWindow(), current.app))
             return .screenshot
+        case .wait, .ask:
+            throw CallError.standsAlone(verb: Self.verb(command))
         default:
             let step = try await act(command, line: line, &run)
             run.acted = true
@@ -200,6 +226,17 @@ public struct Call: Sendable {
             return step
         }
         return .read
+    }
+
+    /// The first window of an app this call opened. LaunchServices answers before most apps have
+    /// drawn one, and "no window open" would send the agent to File > New for a second one.
+    private func firstWindow(of app: App, _ finder: AppFinder) async throws -> Window? {
+        let started = clock.now()
+        while clock.now() - started < Timing.launchWindow, deadline.remaining > Timing.launchReserve {
+            try await clock.sleep(Timing.launchPoll)
+            if let window = try await finder.frontWindow(of: app, deadline: deadline) { return window }
+        }
+        return nil
     }
 
     func currentFocus(_ run: Progress) throws -> SessionState.Focus {
@@ -210,6 +247,7 @@ public struct Call: Sendable {
     /// Reads a window and stores the revision; the baseline does not move.
     func read(_ window: Window, app: App, _ run: inout Progress, by limit: Deadline? = nil) async throws -> Revision {
         try await checkTarget(SessionState.Focus(app: app, window: window))
+        try await checkNotHeld(window)
         let tag = await label(&run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
         let readStarted = clock.now()
@@ -300,6 +338,7 @@ public struct Call: Sendable {
         if await mac.screenProblem() != nil { throw CallError.screenAccessOff }
         let window = try focus.openWindow()
         try await checkTarget(focus)
+        try await checkNotHeld(window)
         try files.prepare()
         let tag = await label(&run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
@@ -386,6 +425,7 @@ public struct Call: Sendable {
         case let error as SessionError: return error.problem
         case let error as InputError: return error.problem
         case let error as KeyboardError: return error.problem
+        case let error as AskError: return error.problem
         case let error as EngineError: return engineProblem(error, line: line, app: app)
         default:
             Log.sessions.error("A call failed: \(error, privacy: .private)")

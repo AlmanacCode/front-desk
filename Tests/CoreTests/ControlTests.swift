@@ -54,25 +54,112 @@ struct ControlTests {
 
     // MARK - waiting for the user
 
-    @Test func anActionWaitsForTheUserToPauseThenShowsWhatTheyChanged() async {
+    @Test func anActionWaitsForTheUserToPauseAndNeverOverwritesTheirDraft() async {
         let engine = ScriptedEngine()
         let sessions = sessions()
         let user = FakeUser(clock: clock)
         _ = await run(openNotes, engine: engine, sessions: sessions, user: user)
         clock.advance(.seconds(10))
-        // The user typed 2 s ago: the agent's picture predates it.
+        // The user typed 2 s ago, into the text area the agent's keys would go to.
         user.types(in: notesPID, at: [clock.now - .seconds(2)])
+        await engine.personTyped("Milk, eggs")
         let started = clock.now
         let reply = await run(typeX, engine: engine, sessions: sessions, user: user)
         #expect(reply.problem?.type == .appChanged)
-        #expect(reply.problem?.detail.hasPrefix("The user changed Notes since your last output") == true)
+        #expect(
+            reply.problem?.detail
+                == "The user typed in element 1 in Notes since your last output, so your command did not run and "
+                + "their text is kept. The current state is below; ask them before you change it.")
         #expect(clock.now - started >= .seconds(3) && clock.now - started < .seconds(4))
-        #expect(reply.output.contains("text entry area"))
+        #expect(reply.output.contains("Value: Milk, eggs"))
         #expect(await engine.inputs.isEmpty)
         // The state was printed, so the agent's picture is current and the next action runs.
         let next = await run(typeX, engine: engine, sessions: sessions, user: user)
         #expect(next.problem == nil)
         #expect(await engine.inputs == [.type("x")])
+    }
+
+    /// The person used the app, but not the part the action depends on: it runs, and the output
+    /// says what changed before it did.
+    @Test func theUsersWorkElsewhereInTheAppNoLongerStopsTheAgent() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let user = FakeUser(clock: clock)
+        _ = await run(openNotes, engine: engine, sessions: sessions, user: user)
+        clock.advance(.seconds(10))
+        user.clicks(in: notesPID, at: [clock.now - .seconds(6)])
+        await engine.labelChanges(to: "Shopping list")
+        let reply = await run(
+            [line("click 2", .click(target: .element(id: ElementID(2)), options: Click()))], engine: engine,
+            sessions: sessions, user: user)
+        #expect(reply.problem == nil)
+        #expect(
+            reply.output.hasPrefix(
+                "The user used Notes after your last output. Before your command ran, element 3 changed."))
+        #expect(reply.output.contains("~\t3 text Value: Shopping list"))
+        #expect(await engine.inputs == [.clickElement(ElementLocator("done"), Click())])
+        // Their typing elsewhere does not hold up keys for the field the agent last saw focused.
+        user.clicks(in: notesPID, at: [clock.now])
+        clock.advance(.seconds(6))
+        await engine.labelChanges(to: "Groceries")
+        let typed = await run(typeX, engine: engine, sessions: sessions, user: user)
+        #expect(typed.problem == nil)
+        #expect(await engine.inputs.last == .type("x"))
+    }
+
+    /// Without the person, a change the app made by itself stops nothing, and is not taken for the
+    /// agent's own.
+    @Test func theAppsOwnChangesAreNamedNotRefused() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        _ = await run(openNotes, engine: engine, sessions: sessions)
+        clock.advance(.seconds(30))
+        await engine.labelChanges(to: "Shopping (2)")
+        let reply = await run(typeX, engine: engine, sessions: sessions)
+        #expect(reply.problem == nil)
+        #expect(
+            reply.output.hasPrefix("Notes changed after your last output, before your command ran: element 3 changed."))
+        #expect(await engine.inputs == [.type("x")])
+        // Said once: the next output starts from what the agent has now seen.
+        let again = await run(typeX, engine: engine, sessions: sessions)
+        #expect(!again.output.contains("before your command ran"))
+    }
+
+    /// The person moved the window: a point from the last screenshot would land elsewhere.
+    @Test func aPointAfterTheWindowMovedIsNotSent() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let user = FakeUser(clock: clock)
+        _ = await run(openNotes, engine: engine, sessions: sessions, user: user)
+        clock.advance(.seconds(10))
+        user.clicks(in: notesPID, at: [clock.now - .seconds(6)])
+        await engine.moving(to: Rect(x: 200, y: 100, width: 800, height: 600))
+        let reply = await run(
+            [line("click 10,10", .click(target: .point(at: ScreenshotPoint(x: 10, y: 10)), options: Click()))],
+            engine: engine, sessions: sessions, user: user)
+        #expect(reply.problem?.type == .appChanged)
+        #expect(reply.problem?.context["reason"] == .string("window_moved"))
+        #expect(await engine.inputs.isEmpty)
+    }
+
+    /// The person came back while a batch was acting in the app: the rest of its plan may be spoilt.
+    @Test func thePersonComingBackMidBatchStopsTheRest() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let user = FakeUser(clock: clock)
+        _ = await run(openNotes, engine: engine, sessions: sessions, user: user)
+        clock.advance(.seconds(10))
+        await engine.during { [clock] in user.clicks(in: 7, at: [clock.now]) }
+        let reply = await run(
+            [
+                line("key Return", .key(chords: [KeyChord(modifiers: [], key: .named(.return))])),
+                line("type b", .type(text: "b")),
+            ],
+            engine: engine, sessions: sessions, user: user)
+        #expect(reply.ran == ["key Return"])
+        #expect(reply.problem?.type == .appChanged)
+        #expect(reply.problem?.detail.hasPrefix("The user changed Notes since your last output") == true)
+        #expect(await engine.inputs.count == 1)
     }
 
     @Test func aUserWhoKeepsTypingOutlastsTheCapAndTheAgentIsToldToRunItAgain() async {
@@ -147,7 +234,9 @@ struct ControlTests {
 
     // MARK - the fresh look after a release
 
-    @Test func theFirstActionAfterTheIdleReleaseShowsTheStateInstead() async {
+    /// "the first action after a long pause is refused": after the idle release the action reads
+    /// the window and runs, unless something it depends on changed.
+    @Test func theFirstActionAfterTheIdleReleaseLooksThenRuns() async {
         let engine = ScriptedEngine()
         let sessions = sessions()
         _ = await run(openNotes, engine: engine, sessions: sessions)
@@ -155,11 +244,9 @@ struct ControlTests {
         await sessions.sweep(at: clock.now)
         #expect(await sessions.working.isEmpty)
         let reply = await run(typeX, engine: engine, sessions: sessions)
-        #expect(reply.problem?.type == .appChanged)
-        #expect(reply.problem?.detail.hasPrefix("Notes may have changed since your last output") == true)
-        #expect(reply.output.contains("text entry area") || reply.output.contains("No changes"))
-        #expect(await engine.inputs.isEmpty)
-        #expect(await run(typeX, engine: engine, sessions: sessions).problem == nil)
+        #expect(reply.problem == nil)
+        #expect(await engine.inputs == [.type("x")])
+        #expect(await sessions.working.count == 1)
     }
 
     @Test func endThenActLooksFirstToo() async throws {
@@ -167,8 +254,12 @@ struct ControlTests {
         let sessions = sessions()
         _ = await run(openNotes, engine: engine, sessions: sessions)
         _ = try await sessions.end(session, agent: agent, at: clock.now)
-        #expect(await run(typeX, engine: engine, sessions: sessions).problem?.type == .appChanged)
-        // A read is never refused, and counts as the fresh look.
+        await engine.labelChanges(to: "Shopping (1)")
+        let reply = await run(typeX, engine: engine, sessions: sessions)
+        #expect(reply.problem == nil)
+        #expect(
+            reply.output.hasPrefix("Notes changed after your last output, before your command ran: element 3 changed."))
+        // A read is never refused.
         _ = try await sessions.end(session, agent: agent, at: clock.now)
         #expect(await run(openNotes, engine: engine, sessions: sessions).problem == nil)
         #expect(await run(typeX, engine: engine, sessions: sessions).problem == nil)
@@ -212,7 +303,8 @@ struct ControlTests {
 
     /// "whatever is running is taking over what I was working on": an input the app takes only in
     /// front is refused with `needs_front`, sent once in the background and never again in front.
-    @Test func anInputOnlyTheFrontTakesIsRefusedAndNothingComesForward() async {
+    /// Front Desk never brings the app forward itself: the person is asked, and nothing is sent.
+    @Test func anInputOnlyTheFrontTakesAsksThePersonAndNothingComesForward() async {
         let engine = ScriptedEngine()
         let sessions = sessions()
         _ = await run(openNotes, engine: engine, sessions: sessions)
@@ -220,9 +312,10 @@ struct ControlTests {
         let reply = await run(
             [line("key super+s", .key(chords: [KeyChord(modifiers: [.command], key: .character("s"))]))],
             engine: engine, sessions: sessions)
-        #expect(reply.problem?.type == .needsFront)
-        #expect(reply.problem?.exitStatus == 77)
-        #expect(reply.problem?.detail.contains("Front Desk never brings an app forward") == true)
+        #expect(reply.problem?.type == .waitingForPerson)
+        #expect(reply.problem?.exitStatus == 75)
+        #expect(reply.problem?.detail.contains("This needs Notes in front") == true)
+        #expect(await sessions.ask("a7f3")?.reason == .front)
         #expect(!reply.output.contains("forward briefly"))
         #expect(await engine.inputs.isEmpty)
     }
@@ -247,7 +340,7 @@ struct ControlTests {
         _ = await run(openNotes, engine: engine, sessions: sessions)
         await engine.refusingBackground(.notReachable)
         let reply = await run(typeX, engine: engine, sessions: sessions)
-        #expect(reply.problem?.type == .needsFront)
+        #expect(reply.problem?.type == .waitingForPerson)
         #expect(await engine.inputs.isEmpty)
     }
 
@@ -272,7 +365,7 @@ struct ControlTests {
         let target: Target = pixel ? .point(at: ScreenshotPoint(x: 10, y: 10)) : .element(id: ElementID(2))
         let reply = await run(
             [line("modified click", .click(target: target, options: click))], engine: engine, sessions: sessions)
-        #expect(reply.problem?.type == .needsFront)
+        #expect(reply.problem?.type == .waitingForPerson)
         #expect(await engine.inputs.isEmpty)
         #expect(await engine.cursors.isEmpty)
         #expect(await engine.windowReads == listings)

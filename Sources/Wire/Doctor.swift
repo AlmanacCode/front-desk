@@ -72,10 +72,13 @@ public struct SafetyStatus: Sendable, Equatable, Codable {
     public let screen: ScreenState
     /// Where the user's key presses go, and whether Front Desk can tell.
     public let keyboard: KeyboardState
+    /// Whether Front Desk is keeping the display on now, as it does while an agent works in an app,
+    /// so an unattended Mac does not lock part way through a task.
+    public let displayAwake: Bool
 
     public init(
         stopShortcut: StopShortcutState, activity: UserActivityState, secureInput: Bool, secureInputHolder: String?,
-        screen: ScreenState, keyboard: KeyboardState
+        screen: ScreenState, keyboard: KeyboardState, displayAwake: Bool
     ) {
         self.stopShortcut = stopShortcut
         self.activity = activity
@@ -83,6 +86,7 @@ public struct SafetyStatus: Sendable, Equatable, Codable {
         self.secureInputHolder = secureInputHolder
         self.screen = screen
         self.keyboard = keyboard
+        self.displayAwake = displayAwake
     }
 }
 

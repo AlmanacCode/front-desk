@@ -16,10 +16,23 @@ actor ScriptedEngine: Engine {
         path: "/System/Applications/Utilities/Keychain Access.app")
     let window = Window(pid: 7, number: 70, title: "Notes", frame: Rect(x: 0, y: 0, width: 800, height: 600))
     var value = "Milk"
+    /// The static text under the text area, which the app can change by itself.
+    var label = "Shopping"
+    /// The window's frame as its own element reports it.
+    var frame: Rect?
+
+    /// The person typed into the text area: its value changed with no input from an agent.
+    func personTyped(_ text: String) { value = text }
+    /// The app changed by itself, as a timer or a new message would.
+    func labelChanges(to text: String) { label = text }
+    func moving(to frame: Rect) { self.frame = frame }
     private var pendingSheet: (index: Int, element: Element)?
     private var sheet: Element?
 
     func showingSheet(onInput index: Int, _ element: Element) { pendingSheet = (index, element) }
+    /// A password field in the window, as a sign-in page shows one; false takes it away again.
+    var password = false
+    func showingPassword(_ shown: Bool) { password = shown }
     /// Every input that reached the app.
     var inputs: [EngineInput] = []
     /// The window server's titles; nil leaves the window's own.
@@ -52,6 +65,13 @@ actor ScriptedEngine: Engine {
     var stopDuringNextInput: (@Sendable () -> Void)?
 
     func failing(at index: Int, with error: EngineError) { failure = (index, error) }
+    /// Notes quit: like the adapter, every read, listing and input names the app gone.
+    var quit = false
+    var firstWindowAfterReads: Int?
+    func drawingFirstWindow(afterReads reads: Int?) { firstWindowAfterReads = reads }
+    var quitsOnNextInput = false
+    func quitting() { quit = true }
+    func quittingDuringNextInput() { quitsOnNextInput = true }
     func refusingBackground(_ refusal: EngineError.Refusal?) { backgroundRefusal = refusal }
     /// Refuses every Accessibility insert, like an app whose fields take text only as keys.
     func refusingInserts() { refusesInserts = true }
@@ -67,7 +87,10 @@ actor ScriptedEngine: Engine {
     func apps(deadline: Deadline) async throws(EngineError) -> [App] { [notes, keychain] + moreApps }
 
     func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing] {
+        if quit { throw .refused(.appGone) }
         windowReads += 1
+        // A launched app draws its first window only after a few looks.
+        if let drawsAfter = firstWindowAfterReads, windowReads <= drawsAfter { return [] }
         let listed = listedTitle.map { Window(pid: window.pid, number: window.number, title: $0, frame: window.frame) }
         let main =
             mainClosed || mainUnlisted
@@ -123,6 +146,7 @@ actor ScriptedEngine: Engine {
         treeReads += 1
         lastReadBudget = deadline.remaining
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
+        if quit { throw .refused(.appGone) }
         if mainClosed, window.number == self.window.number { throw .refused(.windowGone) }
         let body = Element(
             role: "AXTextArea", identity: ElementIdentity("body"), locator: ElementLocator("body"),
@@ -131,13 +155,22 @@ actor ScriptedEngine: Engine {
             role: "AXButton", identity: ElementIdentity("done"), locator: ElementLocator("done"),
             roleDescription: "button", title: "Done")
         let label = Element(
-            role: "AXStaticText", identity: ElementIdentity("label"), roleDescription: "text", value: "Shopping")
+            role: "AXStaticText", identity: ElementIdentity("label"), roleDescription: "text", value: label)
         let root = Element(
             role: "AXWindow", identity: ElementIdentity("window"), locator: ElementLocator("window"),
-            roleDescription: "standard window", title: "Notes", actions: ["AXRaise"],
-            children: [body, done, label] + [sheet].compactMap { $0 })
+            roleDescription: "standard window", title: "Notes", actions: ["AXRaise"], frame: frame,
+            children: [body, done, label] + [sheet].compactMap { $0 }
+                + (password
+                    ? [
+                        Element(
+                            role: "AXTextField", identity: ElementIdentity("password"),
+                            locator: ElementLocator("password"), subrole: "AXSecureTextField",
+                            roleDescription: "secure text field", description: "Password", settable: true)
+                    ] : []))
         // Another window of the app reads as a plain window of its own.
         guard window.number == self.window.number else {
+            // A window that closed is refused, as the real engine refuses it.
+            guard others.contains(where: { $0.window.number == window.number }) else { throw .refused(.windowGone) }
             let other = Element(
                 role: "AXWindow", identity: ElementIdentity("window-\(window.number)"),
                 roleDescription: "standard window",
@@ -169,6 +202,11 @@ actor ScriptedEngine: Engine {
         connected: @escaping @Sendable () -> Bool
     ) async throws(EngineError) {
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
+        if quit { throw .refused(.appGone) }
+        if quitsOnNextInput {
+            quitsOnNextInput = false
+            quit = true
+        }
         if let backgroundRefusal { throw .refused(backgroundRefusal) }
         if refusesInserts, case .insert = input { throw .refused(.needsForeground) }
         defer {
@@ -256,10 +294,10 @@ final class ManualClock: Sendable {
     }
 }
 
-/// The user, as the activity tap sees them: the instants they pressed a key in an app.
+/// The user, as the activity tap sees them: the instants they pressed a key or clicked in an app.
 final class FakeUser: Sendable {
     private struct State {
-        var presses: [Int32: [ContinuousClock.Instant]] = [:]
+        var inputs: [Int32: [UserInput]] = [:]
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -271,20 +309,24 @@ final class FakeUser: Sendable {
 
     /// Key presses in `pid` at these instants.
     func types(in pid: Int32, at instants: [ContinuousClock.Instant]) {
-        state.withLock { $0.presses[pid, default: []] += instants }
+        state.withLock { $0.inputs[pid, default: []] += instants.map { UserInput(at: $0, typing: true) } }
     }
 
-    /// The latest press at or before the clock's now: the tap knows nothing of the future.
+    /// Clicks in `pid` at these instants.
+    func clicks(in pid: Int32, at instants: [ContinuousClock.Instant]) {
+        state.withLock { $0.inputs[pid, default: []] += instants.map { UserInput(at: $0, typing: false) } }
+    }
+
+    /// The latest input at or before the clock's now: the tap knows nothing of the future.
     func lastInput(_ pid: Int32) -> UserInput? {
         let now = clock.now
-        return state.withLock { $0.presses[pid]?.filter { $0 <= now }.max() }.map { UserInput(at: $0, typing: true) }
+        return state.withLock { $0.inputs[pid]?.filter { $0.at <= now }.max { $0.at < $1.at } }
     }
 
-    /// The latest press in any app.
+    /// The latest input in any app.
     func lastInputAnywhere() -> UserInput? {
         let now = clock.now
-        return state.withLock { $0.presses.values.flatMap { $0 }.filter { $0 <= now }.max() }
-            .map { UserInput(at: $0, typing: true) }
+        return state.withLock { $0.inputs.values.flatMap { $0 }.filter { $0.at <= now }.max { $0.at < $1.at } }
     }
 
     /// How long since the user's last press anywhere.

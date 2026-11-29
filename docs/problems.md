@@ -55,7 +55,7 @@ A background drag can return `outcome_unknown` after posting its mouse events. O
 | <a id="background_drag_unavailable"></a>`background_drag_unavailable` | Background dragging is unavailable | `unavailable` | 69 |
 | <a id="needs_front"></a>`needs_front` | The app must be in front | `needs_auth` | 77 |
 | <a id="element_gone"></a>`element_gone` | The element no longer exists | `conflict` | 80 |
-| <a id="element_covered"></a>`element_covered` | A sheet covers the element | `conflict` | 80 |
+| <a id="element_covered"></a>`element_covered` | A sheet or dialog covers the element | `conflict` | 80 |
 | <a id="element_unknown"></a>`element_unknown` | No element has that ID | `invalid` | 64 |
 | <a id="element_not_settable"></a>`element_not_settable` | The element cannot take a value | `invalid` | 64 |
 | <a id="action_not_found"></a>`action_not_found` | The element has no such action | `invalid` | 64 |
@@ -66,8 +66,32 @@ A background drag can return `outcome_unknown` after posting its mouse events. O
 | <a id="screen_access_off"></a>`screen_access_off` | Screen access is off | `needs_auth` | 77 |
 | <a id="permission_missing"></a>`permission_missing` | A switch was turned off | `needs_auth` | 77 |
 | <a id="keyboard_returned"></a>`keyboard_returned` | The user's keyboard was given back | `outcome_unknown` | 82 |
+| <a id="waiting_for_person"></a>`waiting_for_person` | The person has been asked | `transient` | 75 |
+| <a id="declined_by_person"></a>`declined_by_person` | The person said not now | `needs_auth` | 77 |
+| <a id="ask_expired"></a>`ask_expired` | The ask ended unanswered | `unavailable` | 69 |
 | <a id="deadline_reached"></a>`deadline_reached` | The shell's time limit came first | `transient` | 75 |
 | <a id="script_error"></a>`script_error` | Your code threw an error | `invalid` | 64 |
 | <a id="script_reset"></a>`script_reset` | Your code was ended | `invalid` | 64 |
 | <a id="outcome_unknown"></a>`outcome_unknown` | The command may have run | `outcome_unknown` | 82 |
 | <a id="internal_error"></a>`internal_error` | Front Desk hit an internal error | `outcome_unknown`, or `unavailable` when nothing ran | 82 or 69 |
+
+## Asks
+
+A step only the person can do opens an ask instead of failing for good: an input that works only
+with its app in front, text into a password field, or `computer ask`. The person sees it on the
+agent's live-view tile and in the menu, never with their keyboard taken. The command ends with
+`waiting_for_person`, nothing ran, and `context` carries `ask` (its ID), `reason` and `waited_s`.
+
+`computer wait [ASK] [--for DURATION]` waits for the answer within the shell's time limit (or
+`--for`), without holding the session, so the agent's other commands still run. It exits 0 once the
+person is done, printing how and then what changed in the ask's window; 75 while they have not
+finished; 77 `declined_by_person` after Not now; 69 `ask_expired` when nobody answered within an
+hour, the agent stopped waiting for two minutes, or Front Desk restarted. Running the original
+command again joins the open ask instead of asking twice.
+
+While the person handles a `sign-in` or `payment` ask, every read and screenshot of that window
+waits (`waiting_for_person` for the asking agent, `user_acting` for others), and the tile shows no
+picture of it. Done is read from the window server and the activity tap (the window closed or its
+title changed, the person used it and then went back to other work for 3 seconds, or they pressed
+Done) and, once secure input is off and they have been quiet for 2 seconds, from whether the
+element the ask names is gone.

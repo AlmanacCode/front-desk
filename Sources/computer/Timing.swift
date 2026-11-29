@@ -19,6 +19,13 @@ enum Timing {
     }
 
     static let mcpIdleConnectionMilliseconds: Int32 = 60_000
+    /// `wait --for 30m` sets its own budget: the agent runs it where its shell allows that long
+    /// (Claude Code's background commands), and is told when it returns.
+    static func waitBudget(_ lines: [BatchLine]) -> Duration? {
+        guard lines.count == 1, case .wait(_, let seconds?) = lines[0].command else { return nil }
+        return .seconds(seconds)
+    }
+
     static let mcpDefaultMilliseconds = 30_000
     static let mcpMaximumMilliseconds = 55_000
 

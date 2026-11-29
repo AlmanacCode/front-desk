@@ -14,14 +14,15 @@ public struct AppFinder: Sendable {
     }
 
     /// The app named by display name, bundle ID or `.app` path, opened in the background if it is not
-    /// running. `vet` sees the app first and may refuse it, before anything opens it.
+    /// running, and whether this call opened it. `vet` sees the app first and may refuse it, before
+    /// anything opens it.
     public func app(
         named name: String, deadline: Deadline, vet: @Sendable (App) async throws -> Void
-    ) async throws -> App {
+    ) async throws -> (app: App, launched: Bool) {
         let running = matches(name, among: await mac.runningApps(), checkBundleName: false)
         if running.count == 1, let match = running.first {
             try await vet(match)
-            return match
+            return (match, false)
         }
         let apps = try await engine.apps(deadline: deadline)
         let distinct = matches(name, among: apps, checkBundleName: true)
@@ -30,7 +31,7 @@ public struct AppFinder: Sendable {
             throw CallError.appAmbiguous(name: name, choices: distinct.map { $0.bundleID ?? $0.path ?? $0.name })
         }
         try await vet(first)
-        return first.isRunning ? first : try await engine.launch(first, deadline: deadline)
+        return first.isRunning ? (first, false) : (try await engine.launch(first, deadline: deadline), true)
     }
 
     private func matches(_ name: String, among apps: [App], checkBundleName: Bool) -> [App] {

@@ -24,6 +24,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     private let doctor: Doctor
     private let instructions: AppInstructions
     private let scripts: ScriptRunners
+    /// The display stays on while a session holds an app.
+    private let awake = KeepAwake()
     /// Stops every agent: ⌃⌘⎋ and the menu's Stop all. The marks refuse their next call at once;
     /// releasing their apps follows on the sessions actor.
     private let stopAll: @Sendable () -> Void
@@ -33,6 +35,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     /// Why this copy started, read while the event that opened the app is current.
     private var launch = SetupLaunch.user
     private var liveView: LiveView?
+    private var askDesk: AskDesk?
+    private let askNotices = AskNotices()
     /// Nil in development builds, which have no appcast.
     private var updates: Updates?
     private var socket: HostSocket?
@@ -51,6 +55,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 hostBundleID: paths.bundleID,
                 hostPID: ProcessInfo.processInfo.processIdentifier,
                 home: paths.engineHome,
+                userApplications: paths.userApplications,
                 hostEnvironment: ProcessInfo.processInfo.environment),
             pidFile: pidFile, windowFrame: WindowList.frame(of:), panelProcesses: RemotePanel.drawingProcesses(for:))
         self.engine = engine
@@ -61,7 +66,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
         if unreadable { model.update(protection, unreadable: true) }
         let sessions = Sessions(
             stops: stops, protection: protection, savedIDs: SavedElementIDs(file: paths.elementIDs),
-            alive: { ProcessAncestry.isAlive($0) })
+            askStart: Int.random(in: 0...0xFFF), alive: { ProcessAncestry.isAlive($0) },
+            running: { ProcessAncestry.isRunning($0) })
         self.stops = stops
         self.sessions = sessions
         let keeper = KeyboardKeeper(
@@ -90,12 +96,14 @@ final class HostApp: NSObject, NSApplicationDelegate {
             executable: Bundle.main.bundleURL.appending(path: "Contents/Helpers/computer-use-script"), stops: stops,
             restarted: SessionCaches.marked(paths.sessionCaches, file: ScriptRunners.marker))
         let shortcut = hotKeys.state(.stop)
+        let awake = awake
         doctor = Doctor(
             engine: engine, bundleID: paths.bundleID,
             bundle: Bundle.main.bundleURL,
             safety: { [tap, keeper] in
                 Doctor.safety(
-                    shortcut: shortcut, tap: tap, mac: MacStatus.current(), keyboard: await keeper.state())
+                    shortcut: shortcut, tap: tap, mac: MacStatus.current(), keyboard: await keeper.state(),
+                    displayAwake: await awake.isHolding)
             })
     }
 
@@ -124,6 +132,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
             model: model,
             actions: StatusMenu.Actions(
                 stop: { [weak self] session in self?.stop(session) },
+                answer: { [weak self] ask, yes in self?.askDesk?.answer(ask, yes: yes) },
+                done: { [weak self] ask in self?.askDesk?.done(ask) },
                 stopAll: stopAll,
                 fix: { setup.fix() },
                 resume: { setup.reopened() },
@@ -142,6 +152,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 addApp: { [weak self] in self?.addKeptOutApp() },
                 removeApp: { [weak self] bundleID in self?.removeKeptOutApp(bundleID) },
                 copyReport: { [weak self] in self?.copyReport() },
+                allowNotifications: { [weak self] in self?.askNotices.requestPermission() },
                 canCheckForUpdates: { [weak self] in self?.updates?.canCheck ?? false },
                 checkForUpdates: { [weak self] in self?.updates?.checkNow() },
                 remove: { [paths, stopAll] in
@@ -185,15 +196,21 @@ final class HostApp: NSObject, NSApplicationDelegate {
         if launch == .resume, MacStatus.current().screen == .unlocked { card.show(.resume) }
         let liveView = LiveView(stop: { [weak self] session in self?.stop(session) })
         self.liveView = liveView
+        let askDesk = AskDesk(sessions: sessions, liveView: liveView, notices: askNotices)
+        self.askDesk = askDesk
         updates = Updates.start()
         watchActivity()
         refreshSwitches(at: .now)
-        Task { [weak self, model, sessions, engine, liveView] in
+        Task { [weak self, model, sessions, engine, liveView, askDesk] in
             for await event in sessions.events {
                 if case .released(let nameTag) = event { await engine.endCursor(nameTag: nameTag) }
                 model.apply(event)
                 liveView.apply(event)
-                if case .working = event { self?.offerUpdate() }
+                if case .asks(let asks) = event { askDesk.apply(asks) }
+                if case .working = event {
+                    self?.offerUpdate()
+                    self?.awake.working(!model.working.isEmpty)
+                }
             }
         }
         Task { [weak self, sessions, scripts] in

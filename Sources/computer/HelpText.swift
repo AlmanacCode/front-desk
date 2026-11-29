@@ -59,12 +59,23 @@ enum HelpText {
 
         When the user is using the app
           A command waits until they pause. If they keep going, it stops with [user_acting]:
-          run it again, and don't end your turn. If they changed the app since your last
-          output, it stops with [app_changed] and prints the state: decide again from it.
-          Front Desk never brings an app forward: a command only the front takes ends with
-          [needs_front].
-          After a pause or end, look again before you act: app <name>, then act in the next
-          command.
+          run it again, and don't end your turn. If they or the app changed the window since
+          your last output, the command still runs when the change is not in its way, and the
+          output first says what changed. If it is in the way (they typed in the field you
+          write to, changed the element you named, moved the focus, opened another page, or
+          the window changed under your point), it stops with [app_changed] and prints the
+          state: decide again from it.
+
+        When you need the person
+          A step only they can do (a sign-in, a password field, an app that must be in front)
+          ends with [waiting_for_person]: Front Desk has asked them on screen. Never type a
+          password, card number or one-time code yourself.
+          wait [ask] [--for 30m]   wait for their answer, then print what changed. Exits 75
+                                   while they have not answered yet: run it again, and don't
+                                   end your turn. 77 [declined_by_person]: they said not now.
+          ask <reason> [--until-gone <id>] <words>
+                                   ask them yourself, then wait. Reasons: sign-in, captcha,
+                                   payment, step. Done once element <id> is gone, if given
 
         Output limits
           A tree larger than about 5,000 tokens is cut short; the whole tree is saved to a file
@@ -99,15 +110,15 @@ enum HelpText {
           setValue, typeText, pressKey, selectText, performSecondaryAction
 
         Other
-          end              release your apps now (optional; happens after a minute without
-                           commands). Windows stay open.
+          end              release your apps when your task is done, so your cursor and
+                           tile go at once (else after a minute). Windows stay open.
           setup            open the one-time setup for the user (only when they said yes)
           doctor           check setup and print what is wrong
           --json           print results and errors as JSON (put it before the command)
           --help           this text
 
         Exit status: 0 done · 64 fix the command · 69 not available now · 75 run it again ·
-        77 the user must act · 80 read the printed state and decide · 81 the user stopped you;
+        77 the user must act or said not now · 80 read the printed state and decide · 81 the user stopped you;
         end the task · 82 it may have run; check before repeating.
         """
 }

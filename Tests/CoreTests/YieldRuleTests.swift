@@ -36,10 +36,25 @@ struct YieldRuleTests {
         #expect(decide(codex, input: .seconds(1), output: .seconds(2), now: .seconds(6)) == .act)
     }
 
-    @Test func inputSinceTheLastOutputMeansTheAppChanged() {
+    @Test func inputSinceTheLastOutputMeansLookBeforeActing() {
         #expect(
             decide(codex, input: .seconds(3), output: .seconds(1), now: .seconds(9))
-                == .refuse(.appChanged(app: "Slack", byUser: true)))
+                == .look(UserInput(at: start + .seconds(3), typing: true)))
+    }
+
+    @Test func inputTheLookAlreadySawLetsTheActionRun() {
+        let rule = codex.decide(
+            app: "Slack", lastInput: UserInput(at: start + .seconds(3), typing: true), lastOutput: start + .seconds(1),
+            looked: start + .seconds(8), waitStarted: start + .seconds(9), now: start + .seconds(9))
+        #expect(rule == .act)
+    }
+
+    /// The person came back after this call had looked: its plan for the app may be spoilt.
+    @Test func inputAfterTheLookRefuses() {
+        let rule = codex.decide(
+            app: "Slack", lastInput: UserInput(at: start + .seconds(3), typing: false), lastOutput: start + .seconds(1),
+            looked: start + .seconds(2), waitStarted: start + .seconds(9), now: start + .seconds(9))
+        #expect(rule == .refuse(.appChanged(app: "Slack", why: .byPerson)))
     }
 
     @Test func codexGivesUpAfterEightSecondsOfTyping() {

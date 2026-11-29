@@ -20,7 +20,7 @@ struct DoctorTests {
     ]
     private let safe = SafetyStatus(
         stopShortcut: .ready, activity: .ready, secureInput: false, secureInputHolder: nil, screen: .unlocked,
-        keyboard: .yours)
+        keyboard: .yours, displayAwake: false)
 
     private func doctor(_ engine: FakeEngine, safety: SafetyStatus? = nil) -> Doctor {
         let safety = safety ?? safe
@@ -107,11 +107,11 @@ struct DoctorTests {
         let ready = EngineStatus(state: .ready, version: "0.63.2", commit: nil)
         let locked = SafetyStatus(
             stopShortcut: .ready, activity: .ready, secureInput: false, secureInputHolder: nil, screen: .locked,
-            keyboard: .yours)
+            keyboard: .yours, displayAwake: false)
         let blind = SafetyStatus(
             stopShortcut: .ready, activity: .noKeyPresses, secureInput: false, secureInputHolder: nil,
             screen: .unlocked,
-            keyboard: .yours
+            keyboard: .yours, displayAwake: false
         )
         for safety in [locked, blind] {
             #expect(!DoctorReport.isReady(permissions: on, engine: ready, safety: safety))
@@ -126,7 +126,7 @@ struct DoctorTests {
         let secure = SafetyStatus(
             stopShortcut: .taken, activity: .ready, secureInput: true, secureInputHolder: "1Password",
             screen: .unlocked,
-            keyboard: .yours
+            keyboard: .yours, displayAwake: false
         )
         #expect(DoctorReport.isReady(permissions: on, engine: ready, safety: secure))
         let text = Doctor.text(
@@ -148,5 +148,21 @@ struct DoctorTests {
             host: golden.host, bundleID: golden.bundleID, macOS: golden.macOS, permissions: golden.permissions,
             engine: golden.engine, safety: golden.safety)
         #expect(text == golden.output)
+    }
+
+    @Test func theReportSaysWhetherTheDisplayIsKeptOnNow() {
+        let ready = EngineStatus(state: .ready, version: "0.63.2", commit: nil)
+        for (held, line) in [
+            (true, "✓ Display: stays on while an agent works in an app (an agent is working now)"),
+            (false, "✓ Display: stays on while an agent works in an app (no agent is working now)"),
+        ] {
+            let safety = SafetyStatus(
+                stopShortcut: .ready, activity: .ready, secureInput: false, secureInputHolder: nil, screen: .unlocked,
+                keyboard: .yours, displayAwake: held)
+            let text = Doctor.text(
+                host: host, bundleID: "b", macOS: "14.6.0", permissions: on, engine: ready, safety: safety)
+            #expect(text.contains(line))
+            #expect(DoctorReport.isReady(permissions: on, engine: ready, safety: safety))
+        }
     }
 }

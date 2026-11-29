@@ -23,30 +23,20 @@ struct MCPServer {
         // Some clients export no thread ID to their MCP subprocesses. The stdio connection is
         // their session boundary. Stop still binds to the host-verified calling process.
         let session = session ?? SessionKey("mcp:\(UUID().uuidString.lowercased())")
-        let output = Output(json: false)
-        let channel = Script.Channel()
-        func script(_ deadline: Deadline) -> Script {
-            Script(output: output, shell: shell, deadline: deadline, session: session, channel: channel)
-        }
-        var server = Self(
-            evaluate: { code, deadline in
-                await script(deadline).evaluateReply(code)
-            },
-            forget: { deadline in
-                await script(deadline).forgetReply()
-            })
+        let script = Script(output: Output(json: false), shell: shell, session: session)
+        var server = Self(evaluate: script.evaluateReply, forget: script.forgetReply)
         var lines = LineBuffer()
         var bytes = [UInt8](repeating: 0, count: 16 * 1024)
         do {
             while true {
-                if channel.connection != nil {
+                if script.connection != nil {
                     // The host dedicates a reader thread to each socket. Release it while this
                     // conversation is idle. Its JavaScript variables belong to the session.
                     var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
                     let ready = poll(&input, 1, Timing.mcpIdleConnectionMilliseconds)
                     if ready < 0 && errno == EINTR { continue }
                     if ready < 0 { return 74 }
-                    if ready == 0 { channel.connection = nil }
+                    if ready == 0 { script.connection = nil }
                 }
                 let size = read(STDIN_FILENO, &bytes, bytes.count)
                 if size < 0 && errno == EINTR { continue }

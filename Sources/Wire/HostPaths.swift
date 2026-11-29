@@ -39,6 +39,13 @@ public struct HostPaths: Sendable, Equatable {
     /// The child's home, so nothing it writes lands in the user's home folder.
     public var engineHome: URL { supportDirectory.appending(path: "engine", directoryHint: .isDirectory) }
 
+    /// The user's own Applications folder. The reading-and-input child lists the apps in it as
+    /// installed, through a link in its home.
+    public var userApplications: URL {
+        supportDirectory.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Applications", directoryHint: .isDirectory)
+    }
+
     /// Screenshots and saved trees, one folder per session. Disposable.
     public var sessionCaches: URL {
         supportDirectory.deletingLastPathComponent().deletingLastPathComponent()
