@@ -58,6 +58,7 @@ final class Pad: NSObject {
     let secret = NSSecureTextField(frame: NSRect(x: 20, y: 8, width: 300, height: 28))
     let canvas = Canvas(frame: NSRect(x: 160, y: 45, width: 300, height: 40))
     let button: NSButton
+    var recordPress: ((Int) -> Void)?
     var presses = 0
     var quitAfterStamp = false
     var web: WKWebView?
@@ -94,6 +95,7 @@ final class Pad: NSObject {
 
     @objc func stamp() {
         presses += 1
+        recordPress?(presses)
         if quitAfterStamp { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { NSApp.terminate(nil) } }
     }
 
@@ -212,6 +214,24 @@ final class Fixture: NSObject, NSApplicationDelegate {
             return event
         }
         add("Alpha")
+        if mode == "click-benchmark" {
+            add("Beta")
+            if let pad = pads["Alpha"] {
+                let frame = pad.window.frame
+                let button = pad.window.convertToScreen(pad.button.convert(pad.button.bounds, to: nil))
+                let x = (button.midX - frame.minX) / frame.width
+                let y = (frame.maxY - button.midY) / frame.height
+                update("button-center", "\(x) \(y)")
+            }
+            for (name, pad) in pads {
+                pad.recordPress = { [directory, weak pad] count in
+                    let received = DispatchTime.now().uptimeNanoseconds
+                    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+                    pad?.text.string = "Confirmed stamp " + String(count)
+                    write("\(count) \(received) \(front)", to: directory.appendingPathComponent(name + ".receipt"))
+                }
+            }
+        }
         if mode == "first-mouse" { pads["Alpha"]?.canvas.acceptsInactivePress = true }
         if mode == "two" { add("Beta") }
         if mode == "web" { pads["Alpha"]?.showWeb(directory: directory) }
@@ -242,7 +262,9 @@ final class Fixture: NSObject, NSApplicationDelegate {
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1000, height: 800)
         let pad = Pad(name, origin: NSPoint(x: frame.midX - 280, y: frame.midY - 190))
         pads[name] = pad
-        if order { pad.window.orderFront(nil) }
+        if order {
+            if mode == "click-benchmark" { pad.window.orderBack(nil) } else { pad.window.orderFront(nil) }
+        }
     }
 
     func addLargeTree() {

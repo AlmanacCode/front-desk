@@ -1,0 +1,32 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+
+set -euo pipefail
+if [[ $# != 2 || $1 != --live || ! -x $2 ]]; then
+  echo "usage: scripts/bench/click-latency --live /path/to/computer" >&2
+  exit 64
+fi
+bin=$2
+dir=$(cd "$(dirname "$0")/../scenarios" && pwd)
+source "$dir/common.sh"
+umask 077
+work=$(mktemp -d "${TMPDIR:-/tmp}/fd-click.XXXXXXXX")
+helper="$work/fixture"
+transcript="$work/transcript"
+err="$work/error"
+name=click-latency
+export CODEX_THREAD_ID="fd-click-${work##*.}"
+unset T3CODE_THREAD_ID CLAUDE_CODE_SESSION_ID COMPUTER_SESSION
+sessions=("$CODEX_THREAD_ID")
+pids=()
+jobs=()
+setup=yes
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+xcrun swiftc -O "$dir/Fixture.swift" -o "$helper"
+app="$work/Click Fixture.app"
+bundle "$app" "Click Fixture" benchmark
+launch "$app" "$work/agent" click-benchmark
+python3 "$dir/../bench/click-latency.py" "$bin" "$app" "$work/agent"

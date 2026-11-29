@@ -31,3 +31,22 @@ Run `python3 scripts/bench/message-latency.py /path/to/computer` with each build
 on the same Mac. This times a padded MCP ping over a pipe, from writing the
 request through reading the reply. Each size gets one warm-up and nine measured
 round trips. It exercises framing and JSON decoding without opening an app.
+
+
+## Background click latency
+
+Run the following on a Mac with Front Desk installed and its permissions enabled.
+
+```sh
+scripts/bench/click-latency --live "$(command -v computer)" > /tmp/front-desk-clicks.json
+```
+
+The benchmark creates two disposable background windows and clicks a button in
+Alpha through one MCP connection. It alternates element IDs and screenshot
+coordinates in balanced groups of four. The JSON includes four warm-up clicks,
+12 measured clicks per path, and the median for each path.
+
+`effect_ms` ends when the button handler runs. `confirmation_ms` measures the
+remaining time until the caller has read and decoded the reply. `total_ms`
+covers both. Each trial checks the receiving window, press count, visible label
+in the reply, and that the receiving app was in the background at delivery.
