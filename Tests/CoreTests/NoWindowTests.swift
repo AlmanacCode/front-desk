@@ -176,4 +176,19 @@ struct NoWindowTests {
             #expect(reply.problem?.detail.contains("super+n") == false)
         }
     }
+
+    /// The window closed with nobody's input (a script, the app itself): the session still pointed
+    /// at it, so ⌘N went to a closed window and came back as a question for the person.
+    @Test func aShortcutAfterTheWindowClosedUnseenGoesToTheApp() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let user = FakeUser(clock: clock)
+        _ = await run("app Notes", .app(name: "Notes"), engine, sessions, user)
+        await engine.closingMain()
+        await engine.opening(WindowListing(window: untitled, zIndex: 2, onScreen: true))
+        let reply = await run("key super+n", .key(chords: [newNote]), engine, sessions, user)
+        #expect(reply.problem == nil)
+        #expect(await engine.destinations == [.app(notesPID)])
+        #expect(reply.output.contains("Window \"Untitled\" in Notes."))
+    }
 }

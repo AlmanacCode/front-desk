@@ -187,7 +187,16 @@ extension Call {
     /// The app and window used last, held for the session, once the input may go there.
     private func current(_ run: inout Progress, for kind: InputKind) async throws -> SessionState.Focus {
         if kind == .point, run.state.current == nil { throw CallError.screenshotContextMissing }
-        let focus = try currentFocus(run)
+        var focus = try currentFocus(run)
+        // The window used last closed without the agent seeing it (the app or a script closed
+        // it). With no window left, a key or menu goes to the app's menu bar, as it would for an
+        // app the agent found windowless; the closed window would only be refused.
+        if kind == .keyboard || kind == .menu, let window = focus.window, mac.windowExists(window) == false,
+            try await AppFinder(engine: engine, mac: mac).frontWindow(of: focus.app, deadline: engineDeadline) == nil
+        {
+            focus = SessionState.Focus(app: focus.app, window: nil)
+            run.state.current = focus
+        }
         if kind == .point { try await checkPlacement(.point, focus) }
         if kind == .keyboard || kind == .menu { try await checkPlacement(.keyboard, focus) }
         try await sessions.acquire(focus.app, for: session, agent: agent, at: clock.now())
