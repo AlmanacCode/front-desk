@@ -55,6 +55,21 @@ struct AskLoopTests {
 
     // MARK - Front Desk asks for the agent
 
+    @Test(arguments: [EngineError.Refusal.needsForeground, .notReachable])
+    func backgroundReadRetriesReturnTheRefusalWithoutOpeningAnAsk(_ refusal: EngineError.Refusal) async throws {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        _ = await run("app Notes", .app(name: "Notes"), engine: engine, sessions: sessions)
+        await engine.closingMain(refusal: refusal)
+        for _ in 0..<2 {
+            let reply = await run("find Done", .find(words: "Done"), engine: engine, sessions: sessions)
+            #expect(reply.problem?.type == .needsFront)
+            #expect(askID(reply) == nil)
+            let pending = try await sessions.waitOn(nil, for: session, agent: agent, at: clock.now)
+            #expect(pending == nil)
+        }
+    }
+
     @Test func anInputOnlyTheFrontTakesAsksThePersonAndJoinsOnRetry() async throws {
         let engine = ScriptedEngine()
         let sessions = sessions()
