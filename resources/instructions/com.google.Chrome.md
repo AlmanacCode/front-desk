@@ -1,0 +1,1 @@
+- For a named profile, confirm the profile label in the exact window before browsing. Use the window selector when the title is unique. When New Tab needs the person, ask them to create it in the named profile, then verify the profile and the selected tab in that window before typing an address.
