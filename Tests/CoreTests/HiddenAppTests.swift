@@ -96,7 +96,7 @@ struct HiddenAppTests {
     @Test func appsMarksAHiddenApp() async {
         let (engine, sessions, _) = await started()
         let reply = await run("apps", .apps, engine, sessions)
-        #expect(reply.output.contains("Notes (com.apple.Notes) (hidden): \"Notes\""))
+        #expect(reply.output.contains("Notes (com.apple.Notes) (hidden) — PID 7, 1 window: \"Notes\""))
         // Only a running app can be hidden.
         #expect(!reply.output.contains("Keychain Access (com.apple.keychainaccess) (hidden)"))
     }

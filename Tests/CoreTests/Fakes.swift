@@ -88,7 +88,7 @@ actor ScriptedEngine: Engine {
         let main =
             mainClosed || mainUnlisted
             ? [] : [WindowListing(window: listed ?? window, zIndex: mainOffScreen ? nil : 1, onScreen: !mainOffScreen)]
-        return main + others
+        return (main + others).filter { $0.window.pid == pid }
     }
 
     /// Whether Notes's own window was closed (the user closed it): it is no longer listed, and

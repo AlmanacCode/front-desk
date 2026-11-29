@@ -32,6 +32,10 @@ public struct Problem: Error, Sendable, Equatable, Codable {
         self.detail = detail
         self.category = category ?? type.category
         self.effect = effect
+        var context = context
+        if type == .internalError, context["reason"]?.stringValue == nil {
+            context["reason"] = .string("unexpected_error")
+        }
         self.context = context
         self.instance = instance
     }
@@ -98,6 +102,9 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case windowNotOpen = "window_not_open"
     case windowNotFound = "window_not_found"
     case windowNotVisible = "window_not_visible"
+    case windowInStageManagerStrip = "window_in_stage_manager_strip"
+    case screenshotContextMissing = "screenshot_context_missing"
+    case screenshotTitleRedacted = "screenshot_title_redacted"
     case needsFront = "needs_front"
     case elementGone = "element_gone"
     case elementCovered = "element_covered"
@@ -141,6 +148,9 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .windowNotOpen: "The app has no open window"
         case .windowNotFound: "No window has that title"
         case .windowNotVisible: "The window is not visible"
+        case .windowInStageManagerStrip: "The window is in the Stage Manager strip"
+        case .screenshotContextMissing: "A new screenshot is needed"
+        case .screenshotTitleRedacted: "The window title contains private information"
         case .needsFront: "The app must be in front"
         case .elementGone: "The element no longer exists"
         case .elementCovered: "A sheet or dialog covers the element"
@@ -168,13 +178,13 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     public var category: Problem.Category {
         switch self {
         case .computerNotRunning, .versionMismatch, .screenLocked, .appQuit, .appNotResponding, .windowNotOpen,
-            .windowNotVisible, .askExpired:
+            .windowNotVisible, .screenshotTitleRedacted, .askExpired:
             .unavailable
         case .sandboxBlocked, .userStopped, .inputBlocked, .permissionMissing, .screenAccessOff, .setupDeclined,
-            .needsFront, .declinedByPerson:
+            .needsFront, .windowInStageManagerStrip, .declinedByPerson:
             .needsAuth
         case .invalidCommand, .appProtected, .appNotFound, .appAmbiguous, .appNotChosen, .windowNotFound,
-            .elementUnknown,
+            .elementUnknown, .screenshotContextMissing,
             .elementNotSettable, .actionNotFound, .textNotFound, .menuNotFound:
             .invalid
         case .scriptError, .scriptReset: .invalid

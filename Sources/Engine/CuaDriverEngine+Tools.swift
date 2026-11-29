@@ -71,6 +71,7 @@ extension CuaDriverEngine {
         _ window: Window, nameTag: String, file: URL, longestSide: Int, deadline: Deadline
     ) async throws(EngineError) -> ScreenshotFile {
         let capture = try await captureWindow(for: window, deadline: deadline)
+        guard !PrivateText.containsSecret(capture.title) else { throw .refused(.screenshotTitleRedacted) }
         let result = try await callTool(
             "get_window_state",
             [
@@ -99,7 +100,13 @@ extension CuaDriverEngine {
                 "pid": .number(Double(window.pid)), "window_id": .number(Double(window.number)),
                 "tree_format": .string("elements"), "include_screenshot": .bool(false), "max_elements": .number(1),
             ], deadline)
-        guard let rootFrame = ElementRecords.frame(read["structuredContent"]?["elements"]?.arrayValue?.first?["frame"]),
+        let structured = read["structuredContent"]
+        let root = structured?["elements"]?.arrayValue?.first
+        let titles = [window.title, structured?["window_title"]?.stringValue, root?["title"]?.stringValue]
+        guard !titles.compactMap({ $0 }).contains(where: PrivateText.containsSecret) else {
+            throw .refused(.screenshotTitleRedacted)
+        }
+        guard let rootFrame = ElementRecords.frame(root?["frame"]),
             let frame = window.frame, !Self.sameSize(rootFrame, frame)
         else { return window }
         let all = Self.listings(try await callTool("list_windows", [:], deadline))

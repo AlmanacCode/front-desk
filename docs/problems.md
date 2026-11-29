@@ -50,6 +50,9 @@ improve, the types are [public API](public-api.md).
 | <a id="window_not_open"></a>`window_not_open` | The app has no open window | `unavailable` | 69 |
 | <a id="window_not_found"></a>`window_not_found` | No window has that title | `invalid` | 64 |
 | <a id="window_not_visible"></a>`window_not_visible` | The window is not visible | `unavailable` | 69 |
+| <a id="window_in_stage_manager_strip"></a>`window_in_stage_manager_strip` | The window is in the Stage Manager strip | `needs_auth` | 77 |
+| <a id="screenshot_context_missing"></a>`screenshot_context_missing` | A new screenshot is needed | `invalid` | 64 |
+| <a id="screenshot_title_redacted"></a>`screenshot_title_redacted` | The window title contains private information | `unavailable` | 69 |
 | <a id="needs_front"></a>`needs_front` | The app must be in front | `needs_auth` | 77 |
 | <a id="element_gone"></a>`element_gone` | The element no longer exists | `conflict` | 80 |
 | <a id="element_covered"></a>`element_covered` | A sheet or dialog covers the element | `conflict` | 80 |

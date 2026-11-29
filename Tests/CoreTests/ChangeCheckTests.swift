@@ -147,6 +147,19 @@ struct ChangeCheckTests {
 
     // MARK - another page, or a moved window
 
+    @Test func anAddressAppearingInAPreviouslyBareWindowIsNotNavigation() {
+        var ids = ElementIDs()
+        let full = Chat().read
+        var root = full.roots[0]
+        root.children = []
+        let bare = WindowRead(window: full.window, appName: full.appName, roots: [root], lineage: full.lineage)
+        let first = Revision(bare, previous: nil, ids: &ids)
+        let after = Revision(full, previous: first, ids: &ids)
+        let saw = StateText.Baseline(first)
+        #expect(ChangeCheck.clash(.point, by: .app, saw: saw, now: after, focused: nil) == nil)
+        #expect(ChangeCheck.clash(.point, by: person, saw: saw, now: after, focused: nil) != nil)
+    }
+
     @Test func anotherPageStopsEveryInputWhoeverOpenedIt() {
         let moved: (inout Chat) -> Void = { $0.address = "https://chat.example/random" }
         #expect(check(.click("send"), by: .app, moved) == .navigated(byPerson: false))

@@ -66,7 +66,8 @@ struct Run {
                 let exported = destination.path(percentEncoded: false)
                 text = text.replacingOccurrences(of: ": " + capture.path + " (", with: ": " + exported + " (")
                 if screenshot == capture {
-                    screenshot = ScreenshotFile(path: exported, width: capture.width, height: capture.height)
+                    screenshot = ScreenshotFile(
+                        path: exported, width: capture.width, height: capture.height, notice: capture.notice)
                 }
             } catch {
                 failed = true

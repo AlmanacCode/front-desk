@@ -30,7 +30,11 @@ extension Call {
                     }
                 }
                 if failed == nil {
-                    if await stoppedMeanwhile(error), run.acted {
+                    if case EngineError.refused(.appGone) = error,
+                        let focus = run.state.current, run.lastMenu == focus.app.pid
+                    {
+                        problem = Self.quitAfterMenu(focus.app)
+                    } else if await stoppedMeanwhile(error), run.acted {
                         problem = SessionError.stoppedAfterRunning.problem
                     } else {
                         problem = Self.problem(for: error, line: nil, app: run.state.current?.app.name)
@@ -94,13 +98,7 @@ extension Call {
             run.state.lastOutput[focus.app.pid] = readStarted
             run.state.released.remove(focus.app.pid)
         }
-        var parts: [String] = []
-        if let bundleID = focus.app.bundleID, let block = instructions.block(for: bundleID),
-            !run.state.instructed.contains(bundleID) || run.repeatInstructions
-        {
-            parts.append(block)
-            if commit { run.state.instructed.insert(bundleID) }
-        }
+        var parts = [takeInstructions(focus.app, &run, commit: commit)].compactMap { $0 }
         if let note = run.external[focus.app.pid]?.text { parts.append(note) }
         if commit { run.external[focus.app.pid] = nil }
         guard let revision else {
@@ -111,6 +109,7 @@ extension Call {
         var started = clock.now()
         if await mac.isHidden(focus.app.pid) { parts.append(StateText.hidden(app: focus.app.name)) }
         let window = revision.window
+        if await mac.pointsMiss(window) == .stageStrip { parts.insert(CallError.stageStripNotice, at: 0) }
         let baseline = run.state.baselines[window]
         let diff = baseline.flatMap { run.printFull ? nil : StateText.diff(revision, since: $0, seen: run.state.seen) }
         var body: [String]
@@ -145,6 +144,18 @@ extension Call {
         return parts.joined(separator: "\n")
     }
 
+    func takeInstructions(_ app: App, _ run: inout Progress, commit: Bool = true) -> String? {
+        guard let id = app.bundleID, !run.state.instructed.contains(id) || run.repeatInstructions,
+            let block = instructions.block(for: id)
+        else { return nil }
+        if commit { run.state.instructed.insert(id) }
+        return block
+    }
+
+    static func quitAfterMenu(_ app: App) -> Problem {
+        Problem(.appQuit, detail: "\(ElementText.clean(app.name)) quit after the menu action.", effect: .applied)
+    }
+
     /// The current app's window, read, and where the session's focus now is. An action may have
     /// opened a window or a sheet, or closed its window: the output shows where it went. Without
     /// an action, the window used last may have closed since (the user closed it): the app's front
@@ -160,10 +171,9 @@ extension Call {
             // With only the already-resolved window on screen, there's no visible
             // sibling to follow. The exact AX read below still handles closure.
             // Resolve everything when a different window appears, even a sheet.
-            if !Self.isOnlyVisibleWindow(focus, before: before, mac: mac),
+            if !Self.isOnlyVisibleWindow(focus, before: before, mac: mac) {
                 let shown = try await finder.window(
                     after: focus.window, opened: before, of: focus.app, deadline: deadline)
-            {
                 focus = moved(focus, to: shown, &run)
             }
             run.trace.add("windows-after", since: finding, now: clock.now())

@@ -56,10 +56,13 @@ public struct ScreenshotFile: Sendable, Equatable, Codable {
     public let path: String
     public let width: Int
     public let height: Int
+    /// When the picture is useful to read but does not show where input can land.
+    public let notice: String?
 
-    public init(path: String, width: Int, height: Int) {
+    public init(path: String, width: Int, height: Int, notice: String? = nil) {
         self.path = path
         self.width = width
         self.height = height
+        self.notice = notice
     }
 }

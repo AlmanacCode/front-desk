@@ -25,6 +25,44 @@ struct CallTests {
 
     private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
 
+    @Test func likelySecretsInTitlesAndURLsKeepTheirSurroundingText() {
+        #expect(
+            PrivateText.redact("Scratch https://example.test/a?SESSION=short&view=day&%61pi_key=fake")
+                == "Scratch https://example.test/a?SESSION=[redacted]&view=day&%61pi_key=[redacted]")
+        #expect(
+            PrivateText.redact("Draft eyJhbGciOiJIUzI1NiJ9.abc123.def456 — q1Ax93LM0pR8nC6tsW2JfUi5gVXz")
+                == "Draft [redacted] — [redacted]")
+        #expect(PrivateText.redact("Project notes — April 2026") == "Project notes — April 2026")
+    }
+
+    @Test func selectingAnAppAndFindingInOneBatchPrintsTheMatchesOnce() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let reply = await call(
+            [line("app Notes", .app(name: "Notes")), line("find Done", .find(words: "Done"))],
+            engine: engine, sessions: sessions
+        ).run()
+        #expect(reply.problem == nil)
+        #expect(reply.output.components(separatedBy: "button Done").count == 2)
+        #expect(!reply.output.contains("Shopping"))
+        #expect(reply.output.contains("Use paste."))
+    }
+
+    @Test func aWindowTitleWithACredentialIsRedactedFromTextAndBlocksCapture() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let title = "Scratch https://example.test/play?token=fake-fixture-value&view=day"
+        await engine.listingAlso([
+            WindowListing(window: Window(pid: 7, number: 71, title: title), zIndex: 2, onScreen: true)
+        ])
+        let selected = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        #expect(selected.output.contains("token=[redacted]&view=day"))
+        #expect(!selected.output.contains("fake-fixture-value"))
+        let shot = await call([line("screenshot", .screenshot(file: nil))], engine: engine, sessions: sessions).run()
+        #expect(shot.problem?.type == .screenshotTitleRedacted)
+        #expect(shot.screenshot == nil)
+    }
+
     @Test func aClickWithoutDeliveryEvidenceNeedsAVisibleChange() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
@@ -379,6 +417,7 @@ struct CallTests {
         let finder = AppFinder(engine: engine, mac: mac)
         let notes = engine.notes
         let window = try await finder.window(titled: "shopping", of: notes, deadline: Deadline(fromNow: .seconds(5)))
+            .window
         #expect(window.number == 70 && window.title == "Shopping list")
         let front = try await finder.frontWindow(of: notes, deadline: Deadline(fromNow: .seconds(5)))
         #expect(front?.title == "Shopping list")

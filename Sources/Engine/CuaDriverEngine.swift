@@ -111,12 +111,9 @@ public actor CuaDriverEngine: Engine {
             in: result, tool: name, pointClick: pointClick, explicitAction: arguments["action"] != nil)
         {
             let structured = result["structuredContent"]
-            // The tool's own words say why; they stay in this Mac's log, for whoever debugs it.
-            let reason = result["content"]?.arrayValue?.first?["text"]?.stringValue.map { String($0.prefix(300)) }
-            let code = EngineRefusals.code(structured) ?? structured?["effect"]?.stringValue ?? "no code"
-            Log.engine.notice(
-                "\(name, privacy: .public) failed: \(code, privacy: .public) \(reason ?? "(no reason given)", privacy: .private)"
-            )
+            // The tool's message can echo window titles and page content. Keep only the code.
+            let code = EngineRefusals.code(structured) ?? structured?["effect"]?.stringValue ?? "no_code"
+            Log.engine.notice("\(name, privacy: .public) failed: \(code, privacy: .public)")
             if mutationPID != nil, case .refused(.other(let code)) = failure,
                 ["none", "tool_invocation_failed", "tool_output_invalid"].contains(code)
             {
@@ -316,7 +313,7 @@ public actor CuaDriverEngine: Engine {
         }
         guard let id = reply.id else { return }
         if let failure = reply.error {
-            Log.engine.error("Engine error \(failure.code, privacy: .public): \(failure.message, privacy: .private)")
+            Log.engine.error("Engine error \(failure.code, privacy: .public)")
             finish(id, with: .failure(pending[id]?.mutationPID == nil ? .appUnavailable : .deliveryUnconfirmed))
         } else {
             finish(id, with: .success(reply.result ?? .null))

@@ -55,6 +55,20 @@ struct AppQuitTests {
         #expect(await engine.inputs.isEmpty)
     }
 
+    @Test func aSuccessfulMenuQuitReportsThatItRan() async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        _ = await run(openNotes, engine, sessions)
+        await engine.quittingDuringNextInput()
+        let quit = await run(
+            [BatchLine(text: "menu Notes > Quit Notes", command: .menu(path: ["Notes", "Quit Notes"]))],
+            engine, sessions)
+        #expect(quit.problem?.type == .appQuit)
+        #expect(quit.problem?.effect == .applied)
+        #expect(quit.ran == ["menu Notes > Quit Notes"])
+        #expect(!quit.output.contains("has no open window"))
+    }
+
     @Test func anActionThatMayHaveRunBeforeTheAppQuitSaysBoth() async {
         let engine = ScriptedEngine()
         let sessions = sessions()

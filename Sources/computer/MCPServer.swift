@@ -157,8 +157,8 @@ struct MCPServer {
                     .object(["type": .string("image"), "mimeType": .string("image/jpeg"), "data": .string(jpeg)]))
             }
             if let problem {
-                content.append(
-                    .object(["type": .string("text"), "text": .string("[\(problem.type.rawValue)] \(problem.detail)")]))
+                let detail = "[\(problem.type.rawValue)] \(problem.detail)" + Output.reasonSuffix(problem)
+                content.append(.object(["type": .string("text"), "text": .string(detail)]))
             }
             return Self(id: id, result: .object(["content": .array(content), "isError": .bool(problem != nil)]))
         }

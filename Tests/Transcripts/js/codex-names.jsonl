@@ -15,6 +15,6 @@
 {"cli":{"id":4,"jsonrpc":"2.0","method":"evaluate","params":{"code":"computer.listApps().map((app) => `${app.name} ${app.running}`)","deadline":4102444800000,"session":"debug:script","shell":"claude_code"}}}
 {"host":{"evaluate":{"code":"computer.listApps().map((app) => `${app.name} ${app.running}`)"}}}
 {"runner":{"call":{"call":{"operation":{"apps":{}}}}}}
-{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"apps":{"apps":[{"bundleId":"com.apple.AddressBook","name":"Contacts","protected":false,"running":true,"windows":["New Contact"]},{"bundleId":"com.apple.Notes","name":"Notes","protected":false,"running":false,"windows":[]}]}}}}}}}
+{"host":{"answer":{"answer":{"done":{"printed":false,"value":{"apps":{"apps":[{"bundleId":"com.apple.AddressBook","name":"Contacts","pid":9,"protected":false,"running":true,"windows":["New Contact"]},{"bundleId":"com.apple.Notes","name":"Notes","protected":false,"running":false,"windows":[]}]}}}}}}}
 {"runner":{"finished":{"ending":{"value":["Contacts true","Notes false"],"valueText":"Contacts true\nNotes false"}}}}
 {"reply":{"id":4,"jsonrpc":"2.0","result":{"output":"Contacts true\nNotes false","ran":[],"value":["Contacts true","Notes false"]}}}

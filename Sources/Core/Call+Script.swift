@@ -247,7 +247,7 @@ extension Call {
             let focus = try currentFocus(run)
             let titles = try await AppFinder(engine: engine, mac: mac).windows(
                 of: focus.app.pid, deadline: engineDeadline
-            ).map(\.window.title)
+            ).map { PrivateText.redact($0.window.title) }
             return .done(value: .titles(titles: titles), printed: false)
         case .end:
             let released = try await sessions.end(session, agent: agent, at: clock.now()).map(\.name)
@@ -263,12 +263,17 @@ extension Call {
         case .app:
             try await note(perform(command, line: nil, &run), &run)
             let focus = try currentFocus(run)
-            if emit { run.script.printed.append(try await printState(&run, full: true)) }
+            if emit {
+                run.script.printed.append(contentsOf: run.notes)
+                run.script.printed.append(try await printState(&run, full: true))
+            }
+            run.notes = []
             let app = ScriptApp(
                 pid: focus.app.pid, name: focus.app.name, bundleId: focus.app.bundleID ?? ScriptElement.absent)
             return .done(value: .app(app: app), printed: false)
         case .window:
-            try await note(perform(command, line: nil, &run), &run)
+            // A script's app handle stays bound to the process it was created for.
+            try await note(perform(command, line: nil, &run, boundToProcess: true), &run)
             let focus = try currentFocus(run)
             let text = try await printState(
                 &run, full: focus.window.map { run.state.baselines[$0] == nil } ?? true, commit: emit)
@@ -331,6 +336,7 @@ extension Call {
             )
         }
         if emit {
+            if let notice = shot.notice { run.script.printed.append(notice) }
             run.script.imageBytes += jpeg.utf8.count
             run.script.images.append(ScriptImage(file: shot, jpeg: jpeg))
         }
@@ -373,15 +379,17 @@ extension Call {
 
     private func appInfos() async throws -> [ScriptAppInfo] {
         var infos: [ScriptAppInfo] = []
-        for app in try await engine.apps(deadline: engineDeadline) {
+        let finder = AppFinder(engine: engine, mac: mac)
+        for app in try await finder.catalog(deadline: engineDeadline) {
             let protected = await sessions.isProtected(app)
             let windows =
                 app.isRunning && !protected
-                ? try await AppFinder(engine: engine, mac: mac).windows(of: app.pid, deadline: engineDeadline)
-                    .map(\.window.title) : []
+                ? try await finder.windows(of: app.pid, deadline: engineDeadline)
+                    .map { PrivateText.redact($0.window.title) } : []
             infos.append(
                 ScriptAppInfo(
                     name: app.name, bundleId: app.bundleID ?? ScriptElement.absent, running: app.isRunning,
+                    pid: app.isRunning ? app.pid : nil,
                     windows: windows,
                     protected: protected))
         }
@@ -401,9 +409,12 @@ extension Call {
         return lines.compactMap { line in
             guard let element = byID[line.id] else { return nil }
             return ScriptElement(
-                id: line.id.rawValue, role: ElementText.roleWord(element), title: element.title ?? ScriptElement.absent,
-                description: element.description ?? ScriptElement.absent, value: element.value ?? ScriptElement.absent,
-                placeholder: element.placeholder ?? ScriptElement.absent, help: element.help ?? ScriptElement.absent,
+                id: line.id.rawValue, role: ElementText.roleWord(element),
+                title: element.title.map(PrivateText.redact) ?? ScriptElement.absent,
+                description: element.description.map(PrivateText.redact) ?? ScriptElement.absent,
+                value: element.value.map(PrivateText.redact) ?? ScriptElement.absent,
+                placeholder: element.placeholder.map(PrivateText.redact) ?? ScriptElement.absent,
+                help: element.help.map(PrivateText.redact) ?? ScriptElement.absent,
                 settable: element.settable == true,
                 states: ElementText.states(element), actions: ElementText.secondaryActions(element),
                 parent: line.parent?.rawValue, depth: line.depth, line: line.text, identifier: element.identifier)

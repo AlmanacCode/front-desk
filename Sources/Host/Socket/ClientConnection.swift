@@ -275,7 +275,7 @@ struct ClientConnection: Sendable {
             .internalError,
             detail: "Front Desk could not read the command, so nothing ran. "
                 + "Make sure `computer` and Front Desk come from the same install.",
-            category: .unavailable)
+            category: .unavailable, context: ["reason": .string("request_unreadable")])
     }
 
     private static var notGreeted: Problem {
@@ -283,7 +283,7 @@ struct ClientConnection: Sendable {
             .internalError,
             detail: "The command was sent before the connection was set up, so nothing ran. "
                 + "Make sure `computer` and Front Desk come from the same install.",
-            category: .unavailable)
+            category: .unavailable, context: ["reason": .string("greeting_missing")])
     }
 
     private static var versionMismatch: Problem {

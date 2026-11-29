@@ -383,7 +383,7 @@ struct ControlTests {
         #expect(await engine.launched.isEmpty)
         let apps = await run([line("apps", .apps)], engine: engine, sessions: sessions)
         #expect(apps.output.contains("  Keychain Access (com.apple.keychainaccess) (protected)"))
-        #expect(apps.output.contains("  Notes (com.apple.Notes): \"Notes\""))
+        #expect(apps.output.contains("  Notes (com.apple.Notes) — PID 7, 1 window: \"Notes\""))
     }
 
     @Test func theUserCanLetAgentsIntoADefaultApp() async {
