@@ -30,13 +30,14 @@ public struct ExternalChange: Sendable, Equatable {
         }
     }
 
-    /// "41 and 44 changed, 3 elements appeared and 1 disappeared".
+    /// "elements 41 and 44 changed, 3 elements appeared and 1 disappeared".
     private var summary: String {
         var parts: [String] = []
         if !changes.changed.isEmpty {
             let shown = changes.changed.prefix(Self.namedIDs).map { "\($0)" }
             let more = changes.changed.count - shown.count
-            parts.append((more > 0 ? shown + ["\(more) more"] : Array(shown)).spokenList + " changed")
+            let named = (more > 0 ? shown + ["\(more) more"] : Array(shown)).spokenList
+            parts.append("\(changes.changed.count == 1 ? "element" : "elements") \(named) changed")
         }
         if !changes.added.isEmpty {
             parts.append(changes.added.count == 1 ? "1 element appeared" : "\(changes.added.count) elements appeared")

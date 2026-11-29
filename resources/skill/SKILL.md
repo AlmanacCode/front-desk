@@ -163,7 +163,7 @@ select the folder if the panel gives you no way to reach or verify it.
 - If the user or the app changed the window after your last output (they typed, new messages
   arrived), your command still runs when the change is not in its way, also after a pause or
   `end`. The output then starts with what changed before it ran, such as "The user typed in Slack
-  after your last output. Before your command ran, 31 changed." Those changes are not your
+  after your last output. Before your command ran, element 31 changed." Those changes are not your
   command's.
 - It stops with `[app_changed]` and prints the state when the change is in its way: the user
   changed the element you named, typed in the field you write to (their text is kept), moved the

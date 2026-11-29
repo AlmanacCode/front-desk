@@ -180,13 +180,14 @@ struct ChangeCheckTests {
             changed: (1...7).map(ElementID.init), added: [ElementID(9), ElementID(10)], removed: [ElementID(8)])
         #expect(
             ExternalChange(app: "Slack", actor: .app, changes: changes).text
-                == "Slack changed after your last output, before your command ran: 1, 2, 3, 4, 5 and 2 more changed, "
+                == "Slack changed after your last output, before your command ran: elements 1, 2, 3, 4, 5 and 2 more "
+                + "changed, "
                 + "2 elements appeared and 1 disappeared.")
         #expect(
             ExternalChange(
                 app: "Slack", actor: .person(typing: true),
                 changes: ChangeCheck.Changes(changed: [ElementID(31)], added: [], removed: [])
-            ).text == "The user typed in Slack after your last output. Before your command ran, 31 changed.")
+            ).text == "The user typed in Slack after your last output. Before your command ran, element 31 changed.")
         #expect(
             ExternalChange(app: "Slack", actor: .app, changes: ChangeCheck.Changes(changed: [], added: [], removed: []))
                 .text == nil)

@@ -94,7 +94,8 @@ struct ControlTests {
             sessions: sessions, user: user)
         #expect(reply.problem == nil)
         #expect(
-            reply.output.hasPrefix("The user used Notes after your last output. Before your command ran, 3 changed."))
+            reply.output.hasPrefix(
+                "The user used Notes after your last output. Before your command ran, element 3 changed."))
         #expect(reply.output.contains("~\t3 text Value: Shopping list"))
         #expect(await engine.inputs == [.clickElement(ElementLocator("done"), Click())])
         // Their typing elsewhere does not hold up keys for the field the agent last saw focused.
@@ -117,7 +118,7 @@ struct ControlTests {
         let reply = await run(typeX, engine: engine, sessions: sessions)
         #expect(reply.problem == nil)
         #expect(
-            reply.output.hasPrefix("Notes changed after your last output, before your command ran: 3 changed."))
+            reply.output.hasPrefix("Notes changed after your last output, before your command ran: element 3 changed."))
         #expect(await engine.inputs == [.type("x")])
         // Said once: the next output starts from what the agent has now seen.
         let again = await run(typeX, engine: engine, sessions: sessions)
@@ -256,7 +257,8 @@ struct ControlTests {
         await engine.labelChanges(to: "Shopping (1)")
         let reply = await run(typeX, engine: engine, sessions: sessions)
         #expect(reply.problem == nil)
-        #expect(reply.output.hasPrefix("Notes changed after your last output, before your command ran: 3 changed."))
+        #expect(
+            reply.output.hasPrefix("Notes changed after your last output, before your command ran: element 3 changed."))
         // A read is never refused.
         _ = try await sessions.end(session, agent: agent, at: clock.now)
         #expect(await run(openNotes, engine: engine, sessions: sessions).problem == nil)
