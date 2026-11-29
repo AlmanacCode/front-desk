@@ -119,7 +119,7 @@ public struct ElementLocator: Sendable, Hashable {
     }
 }
 
-public struct Rect: Sendable, Equatable {
+public struct Rect: Sendable, Hashable {
     public let x: Double
     public let y: Double
     public let width: Double

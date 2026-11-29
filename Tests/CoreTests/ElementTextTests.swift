@@ -70,6 +70,17 @@ struct ElementTextTests {
         #expect(ElementText.line(element) == "text entry area Value: a\\nb\\tc\\\\d\\ne")
     }
 
+    @Test func commonLabelsAndCredentialBoundariesRenderCorrectly() {
+        #expect(ElementText.clean("Record item 42") == "Record item 42")
+        #expect(ElementText.clean("bEaReR x") == "bEaReR [redacted]")
+        #expect(ElementText.clean("Bearer\u{00a0}x") == "Bearer\u{00a0}[redacted]")
+        #expect(ElementText.clean("?key=xy") == "?key=[redacted]")
+        #expect(ElementText.clean("eyJa.b.c") == "[redacted]")
+        let short = String(repeating: "a", count: 26) + "1"
+        #expect(ElementText.clean(short) == short)
+        #expect(ElementText.clean(short + "2") == "[redacted]")
+    }
+
     @Test func terminalControlsAreRenderedAsText() {
         #expect(ElementText.clean("a\u{1B}b\u{7}c\u{9B}d\u{202E}e") == #"a\u{1b}b\u{7}c\u{9b}d\u{202e}e"#)
     }

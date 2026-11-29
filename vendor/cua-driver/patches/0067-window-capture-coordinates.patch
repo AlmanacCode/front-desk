@@ -1,0 +1,166 @@
+From 39e093b72ce159c9e9a1e776f8c89228f26092a9 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 13:48:23 +0530
+Subject: [PATCH] Align background screenshots to the selected window
+
+Keep child windows inside a window-scoped display crop. Invalidate the capture plan when visibility changes and retain independent capture for windows that do not fit a single display.
+---
+ .../rust/crates/platform-macos/src/capture.rs | 73 ++++++++++++++++---
+ 1 file changed, 62 insertions(+), 11 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/capture.rs b/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
+index 95947b3..0d1f898 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
+@@ -340,6 +340,7 @@ struct WindowCapturePlan {
+ /// ScreenCaptureKit report the same WindowServer frame.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ struct WindowCaptureIdentity {
++    on_screen: bool,
+     pid: i32,
+     layer: i32,
+     x: u64,
+@@ -349,10 +350,11 @@ struct WindowCaptureIdentity {
+ }
+ 
+ impl WindowCaptureIdentity {
+-    fn new(pid: i32, layer: i32, x: f64, y: f64, width: f64, height: f64) -> Self {
++    fn new(pid: i32, layer: i32, on_screen: bool, x: f64, y: f64, width: f64, height: f64) -> Self {
+         Self {
+             pid,
+             layer,
++            on_screen,
+             x: x.to_bits(),
+             y: y.to_bits(),
+             width: width.to_bits(),
+@@ -367,6 +369,7 @@ fn current_window_capture_identity(window_id: u32) -> anyhow::Result<WindowCaptu
+     Ok(WindowCaptureIdentity::new(
+         info.pid,
+         info.layer,
++        info.is_on_screen,
+         info.bounds.x,
+         info.bounds.y,
+         info.bounds.width,
+@@ -545,6 +548,7 @@ fn build_window_capture_plan(
+     let actual_identity = WindowCaptureIdentity::new(
+         owner_pid,
+         window.window_layer(),
++        window.is_on_screen(),
+         frame.origin.x,
+         frame.origin.y,
+         frame.size.width,
+@@ -575,7 +579,25 @@ fn build_window_capture_plan(
+     let out_w = rounded_pixel_dim(width_pts * scale, "width")?;
+     let out_h = rounded_pixel_dim(height_pts * scale, "height")?;
+ 
+-    let config = window_capture_config(out_w, out_h);
++    let mut config = window_capture_config(out_w, out_h);
++    // A child extending beyond the parent makes the independent filter fit
++    // their union into one image. Capture just this window and its children
++    // through a display-relative crop so screenshot and input origins agree.
++    let display_crop = content.displays().into_iter().find_map(|display| {
++        let crop = crop_in_display(frame, display.frame())?;
++        Some((display, crop))
++    });
++    let filter = if let Some((display, crop)) = display_crop.filter(|_| window.is_on_screen()) {
++        let mut scoped = SCContentFilter::create()
++            .with_display(&display)
++            .with_including_windows(&[&window])
++            .build();
++        scoped.set_include_menu_bar(false);
++        config = config.with_source_rect(crop).with_ignores_shadows_display(true);
++        scoped
++    } else {
++        filter
++    };
+ 
+     Ok(std::sync::Arc::new(WindowCapturePlan {
+         filter,
+@@ -584,6 +606,22 @@ fn build_window_capture_plan(
+     }))
+ }
+ 
++/// A window straddling displays has no single display-local crop.
++fn crop_in_display(
++    mut window: screencapturekit::cg::CGRect,
++    display: screencapturekit::cg::CGRect,
++) -> Option<screencapturekit::cg::CGRect> {
++    window.origin.x -= display.origin.x;
++    window.origin.y -= display.origin.y;
++    (window.size.width > 0.0
++        && window.size.height > 0.0
++        && window.origin.x >= 0.0
++        && window.origin.y >= 0.0
++        && window.origin.x + window.size.width <= display.size.width
++        && window.origin.y + window.size.height <= display.size.height)
++        .then_some(window)
++}
++
+ /// Output configuration for a single-window capture.
+ ///
+ /// The hardware pointer stays out. ScreenCaptureKit draws it by default, and
+@@ -1304,6 +1342,18 @@ pub fn png_dimensions(data: &[u8]) -> anyhow::Result<(u32, u32)> {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn crop_uses_display_local_points_and_requires_the_whole_window() {
++        use screencapturekit::cg::CGRect;
++        let display = CGRect::new(-1470.0, 508.0, 1470.0, 956.0);
++        let window = CGRect::new(-1450.0, 962.0, 700.0, 482.0);
++        assert_eq!(crop_in_display(window, display), Some(CGRect::new(20.0, 454.0, 700.0, 482.0)));
++        assert_eq!(crop_in_display(display, display), Some(CGRect::new(0.0, 0.0, 1470.0, 956.0)));
++        assert_eq!(crop_in_display(CGRect::new(-350.0, 962.0, 700.0, 482.0), display), None);
++        assert_eq!(crop_in_display(CGRect::zero(), display), None);
++    }
++
+     use std::cell::Cell;
+     use std::rc::Rc;
+     use std::sync::Arc;
+@@ -1608,25 +1658,26 @@ mod tests {
+ 
+     #[test]
+     fn window_capture_identity_changes_with_owner_layer_or_frame() {
+-        let original = WindowCaptureIdentity::new(10, 0, 1.0, 2.0, 800.0, 600.0);
++        let original = WindowCaptureIdentity::new(10, 0, true, 1.0, 2.0, 800.0, 600.0);
++        assert_ne!(original, WindowCaptureIdentity { on_screen: false, ..original });
+         assert_ne!(
+             original,
+-            WindowCaptureIdentity::new(11, 0, 1.0, 2.0, 800.0, 600.0)
++            WindowCaptureIdentity::new(11, 0, true, 1.0, 2.0, 800.0, 600.0)
+         );
+         assert_ne!(
+             original,
+-            WindowCaptureIdentity::new(10, 1, 1.0, 2.0, 800.0, 600.0)
++            WindowCaptureIdentity::new(10, 1, true, 1.0, 2.0, 800.0, 600.0)
+         );
+         assert_ne!(
+             original,
+-            WindowCaptureIdentity::new(10, 0, 1.0, 2.0, 801.0, 600.0)
++            WindowCaptureIdentity::new(10, 0, true, 1.0, 2.0, 801.0, 600.0)
+         );
+     }
+ 
+     #[test]
+     fn post_capture_identity_change_never_returns_stale_bytes() {
+-        let before = WindowCaptureIdentity::new(10, 0, 1.0, 2.0, 800.0, 600.0);
+-        let after = WindowCaptureIdentity::new(10, 0, 5.0, 2.0, 800.0, 600.0);
++        let before = WindowCaptureIdentity::new(10, 0, true, 1.0, 2.0, 800.0, 600.0);
++        let after = WindowCaptureIdentity::new(10, 0, true, 5.0, 2.0, 800.0, 600.0);
+ 
+         let outcome =
+             capture_then_validate_identity(before, || Ok(png(vec![1, 2, 3])), || Ok(after))
+@@ -1640,9 +1691,9 @@ mod tests {
+ 
+     #[test]
+     fn second_identity_change_during_retry_also_fails_closed() {
+-        let first = WindowCaptureIdentity::new(10, 0, 1.0, 2.0, 800.0, 600.0);
+-        let second = WindowCaptureIdentity::new(10, 0, 5.0, 2.0, 800.0, 600.0);
+-        let third = WindowCaptureIdentity::new(10, 0, 5.0, 2.0, 900.0, 600.0);
++        let first = WindowCaptureIdentity::new(10, 0, true, 1.0, 2.0, 800.0, 600.0);
++        let second = WindowCaptureIdentity::new(10, 0, true, 5.0, 2.0, 800.0, 600.0);
++        let third = WindowCaptureIdentity::new(10, 0, true, 5.0, 2.0, 900.0, 600.0);
+ 
+         let first_attempt =
+             capture_then_validate_identity(first, || Ok(png(vec![1])), || Ok(second))

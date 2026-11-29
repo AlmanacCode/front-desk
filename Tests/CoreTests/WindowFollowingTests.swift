@@ -43,6 +43,25 @@ struct WindowFollowingTests {
             .run()
     }
 
+    @Test(arguments: [false, true])
+    func onlyAClickIgnoresTitlesFromAlreadyKnownSiblingWindows(click: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = focusElsewhere()
+        let scopes = OSAllocatedUnfairLock(initialState: [Set<Int>]())
+        mac.watchSettle = { destination, siblings, _ in
+            #expect(destination.window?.number == 70)
+            scopes.withLock { $0.append(siblings) }
+            return SettleWait { _ in }
+        }
+        await started(engine, sessions, mac)
+        let command: Command =
+            click ? .click(target: .element(id: ElementID(2)), options: Click()) : .set(id: ElementID(2), text: "Eggs")
+        let reply = await call([line(command.line, command)], engine: engine, sessions: sessions, mac: mac).run()
+        #expect(reply.problem == nil)
+        #expect(scopes.withLock { $0 } == [click ? [71] : []])
+    }
+
     /// A paste into a document behind the app's focused one said "no change" for the focused one,
     /// although the text had arrived.
     @Test func anActionShowsTheWindowItActedInNotTheAppsFocusedOne() async {
@@ -82,6 +101,33 @@ struct WindowFollowingTests {
         #expect(changed.problem == nil)
         #expect(changed.output.hasPrefix("Window \"Untitled 4\" in Notes."))
         #expect(await engine.windowReads == reads + 3)
+    }
+
+    @Test(arguments: [71, 72, 74], [false, true])
+    func aFailedButtonPressOnlyFollowsItsNewlyReportedWindow(received: Int, personUsedSibling: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = focusElsewhere()
+        let input = OSAllocatedUnfairLock<UserInput?>(initialState: nil)
+        mac.lastUserInputInWindow = { _ in nil }
+        mac.lastUserInput = { pid in pid == 7 ? input.withLock { $0 } : nil }
+        await started(engine, sessions, mac)
+        let fresh = Window(pid: 7, number: 72, title: "Opened 72", frame: otherFrame)
+        await engine.opening(WindowListing(window: fresh, zIndex: 3, onScreen: true))
+        if personUsedSibling {
+            await engine.during { input.withLock { $0 = UserInput(at: .now, typing: false, window: 71) } }
+        }
+        await engine.failing(at: 0, with: .verifyOpenedWindow(pid: 7, number: received))
+        let click = line("click 3", .click(target: .element(id: ElementID(3)), options: Click()))
+        let result = await call([click], engine: engine, sessions: sessions, mac: mac).run()
+        if received == 72 && !personUsedSibling {
+            #expect(result.problem == nil)
+            #expect(result.output.contains("Window \"Opened 72\""))
+        } else {
+            #expect(result.problem?.type == .outcomeUnknown)
+            #expect(result.output.contains("in window \"Notes\""))
+        }
+        #expect(await engine.inputs.count == 1)
     }
 
     @Test func anActionThatOpensAWindowShowsTheNewWindow() async {
@@ -171,7 +217,7 @@ struct WindowFollowingTests {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         var mac = MacAccess.calm()
-        mac.watchSettle = { _ throws(EngineError) in throw .appUnavailable }
+        mac.watchSettle = { _, _, _ throws(EngineError) in throw .appUnavailable }
         _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions, mac: mac).run()
         let reply = await call([line("type x", .type(text: "x"))], engine: engine, sessions: sessions, mac: mac).run()
         #expect(reply.problem?.type == .appNotResponding)

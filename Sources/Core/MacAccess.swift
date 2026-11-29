@@ -19,7 +19,9 @@ public struct MacAccess: Sendable {
     public var modalWindow: @Sendable (_ pid: Int32) async -> Int?
     /// Starts noticing the app's interface changes; the returned wait ends once the app has been
     /// quiet for `Timing.settleQuiet`, or at `Timing.settleCap`, or at the deadline.
-    public var watchSettle: @Sendable (_ pid: Int32) async throws(EngineError) -> SettleWait
+    public var watchSettle:
+        @Sendable (_ destination: Destination, _ siblingWindows: Set<Int>, _ deadline: Deadline)
+            async throws(EngineError) -> SettleWait
     /// Where the person's keyboard is, and giving it back.
     public var keyboard: Keyboard
     /// The person's clipboard, kept and put back around an input that copies.
@@ -76,7 +78,7 @@ public struct MacAccess: Sendable {
     public init(
         focus: @escaping @Sendable (Window) async -> FocusReading,
         focusedWindow: @escaping @Sendable (Int32) async -> Int?,
-        watchSettle: @escaping @Sendable (Int32) async throws(EngineError) -> SettleWait,
+        watchSettle: @escaping @Sendable (Destination, Set<Int>, Deadline) async throws(EngineError) -> SettleWait,
         keyboard: Keyboard,
         macState: @escaping @Sendable () -> MacState,
         lastUserInput: @escaping @Sendable (Int32) -> UserInput?,

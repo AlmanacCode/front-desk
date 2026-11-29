@@ -51,7 +51,7 @@ extension MacAccess {
     static let quiet = MacAccess(
         focus: { _ in .none },
         focusedWindow: { _ in nil },
-        watchSettle: { _ in SettleWait { _ in } },
+        watchSettle: { _, _, _ in SettleWait { _ in } },
         keyboard: Keyboard(
             before: { _ in KeyboardFocus(front: nil) }, now: { KeyboardFocus(front: nil) }, giveBack: { _, _ in true },
             reachesRemotePanel: { _, _ in false }),

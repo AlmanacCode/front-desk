@@ -19,10 +19,9 @@ extension Call {
     /// Clicks the opener, then each item of the path in the menu the previous click opened.
     func choose(from opener: ElementID, path: [String], line: Int?, _ run: inout Progress) async throws {
         let (focus, node) = try await target(opener, line: line, &run, for: .element(opener, writes: false))
-        let revision = focus.window.flatMap { run.state.revisions[$0] }
-        if node.element.role == "AXPopUpButton", let revision,
-            revision.hasWebAreaAncestor(of: opener)
-        {
+        let before = focus.window.flatMap { run.state.revisions[$0] }
+        let webMenu = before?.hasWebAreaAncestor(of: opener) == true
+        if node.element.role == "AXPopUpButton", webMenu {
             guard path.count == 1, let option = path.first else {
                 throw CallError.needsFront(app: focus.app.name, line: line)
             }
@@ -35,24 +34,29 @@ extension Call {
             }
             return
         }
-        let before = revision?.ids ?? []
         try await observing(
             focus, &run, target: (opener, line), effect: .click, step: Self.clicking(node.element, id: opener),
-            input: { .clickElement(try locator($0, opener), Click()) })
+            stayInWindow: webMenu, input: { .clickElement(try locator($0, opener), Click()) })
         if run.finalObservation == nil {
             run.acted = true
-            _ = try await look(&run, exactWindow: false)
+            _ = try await look(&run, exactWindow: webMenu)
         }
+        var previous = before
+        var parent = opener
         var chosen: [String] = []
         for title in path {
             guard let window = run.state.current?.window, let revision = run.state.revisions[window] else {
                 throw CallError.menuItemMissing(
                     app: focus.app.name, opener: opener, path: chosen, item: title, items: [])
             }
-            let items = Self.menuItems(in: revision, new: revision.ids.subtracting(before))
+            let items = Self.menuItems(in: revision, under: parent, since: previous, first: chosen.isEmpty)
             guard let item = Self.item(titled: title, in: items) else {
                 throw CallError.menuItemMissing(
-                    app: focus.app.name, opener: opener, path: chosen, item: title, items: items.map(\.title))
+                    app: focus.app.name, opener: opener, path: chosen, item: title,
+                    items: items.filter { $0.enabled }.map(\.title))
+            }
+            guard item.enabled else {
+                throw CallError.menuItemDisabled(app: focus.app.name, title: item.title, effect: .applied)
             }
             // Pressed from the read that showed it, with no other read between: a page's pop-up can
             // close a moment after it opens, and its items' tokens are only good while it is open.
@@ -63,37 +67,63 @@ extension Call {
                 } else {
                     .clickElement(try locator(node, item.id), Click())
                 }
+            if webMenu, chosen.count + 1 == path.count {
+                // Only windows appearing after this choice can be its dialog. A browser can open
+                // an unrelated window while the agent is still traversing the page's menu.
+                let pid = focus.app.pid
+                let known = try await AppFinder(engine: engine, mac: mac).windowNumbers(
+                    of: pid, deadline: engineDeadline)
+                run.windowsBefore[pid, default: []].formUnion(known)
+            }
             do {
                 try await deliver(press, SessionState.Focus(app: focus.app, window: window), &run)
             } catch CallError.elementGone {
-                // The pop-up closed again as soon as the click that opened it ended: a page's
-                // `<select>` in a window behind the person's does. Only the front keeps it open,
-                // so the person is asked to choose; keys would reach the form (Return submits it).
-                throw CallError.needsFront(app: focus.app.name, line: line)
+                // A disappearing item only proves its locator expired. It can happen in any window.
+                throw CallError.menuItemGone(app: focus.app.name, title: item.title)
             }
             chosen.append(title)
             // A submenu, or the next level of a path, is read once the item has opened it.
-            if chosen.count < path.count { _ = try await look(&run, exactWindow: false) }
+            if chosen.count < path.count {
+                previous = revision
+                parent = item.id
+                _ = try await look(&run, exactWindow: webMenu)
+            }
         }
     }
 
     struct MenuItem: Equatable {
         let id: ElementID
         let title: String
+        let enabled: Bool
     }
 
-    /// The menu items the window shows, those the opener's click added first: a page can keep
-    /// other menus in its tree.
-    static func menuItems(in revision: Revision, new: Set<ElementID>) -> [MenuItem] {
-        let all = revision.lines.compactMap { line -> MenuItem? in
-            guard let element = revision.element(line.id)?.element, element.role == "AXMenuItem",
-                let title = [element.title, element.description, element.value].compactMap({ $0 })
-                    .first(where: { !$0.isEmpty })
-            else { return nil }
-            return MenuItem(id: line.id, title: title)
+    /// A submenu can be nested under the pressed item or published as a separate new menu.
+    /// Its parent menu can remain visible and offer an unrelated choice with the same title.
+    private static func menuItems(
+        in revision: Revision, under parent: ElementID, since previous: Revision?, first: Bool
+    ) -> [MenuItem] {
+        func choices(_ nodes: [Revision.Rendered], into items: inout [MenuItem]) {
+            for node in nodes {
+                let element = node.element
+                if element.role == "AXMenuItem" {
+                    if let title = [element.title, element.description, element.value].compactMap({ $0 })
+                        .first(where: { !$0.isEmpty })
+                    {
+                        items.append(MenuItem(id: node.id, title: title, enabled: element.enabled != false))
+                    }
+                } else {
+                    choices(node.children, into: &items)
+                }
+            }
         }
-        let added = all.filter { new.contains($0.id) }
-        return added.isEmpty ? all : added
+        var items: [MenuItem] = []
+        if let node = revision.element(parent) {
+            choices(node.children, into: &items)
+            if !items.isEmpty { return items }
+        }
+        choices(revision.roots, into: &items)
+        let added = items.filter { previous?.contains($0.id) != true }
+        return first && added.isEmpty ? items : added
     }
 
     /// The one item with this title: exactly, else ignoring case and a trailing ellipsis.

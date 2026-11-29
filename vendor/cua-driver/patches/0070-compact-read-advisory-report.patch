@@ -1,0 +1,85 @@
+From a2792573167e6e8361e5165d7411e104ef1f0e96 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:58:00 +0530
+Subject: [PATCH] Skip the advisory input report when the window read discards
+ it
+
+Keep the report for verbose, full, degraded and unshaped observation
+reads. The input paths still gather their own current target facts.
+---
+ .../cua-driver-core/src/window_state_view.rs  | 27 +++++++++++++++++--
+ .../src/tools/get_window_state.rs             |  3 ++-
+ 2 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs
+index 298912c..fcb3e69 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/window_state_view.rs
+@@ -211,6 +211,13 @@ impl ViewOptions {
+         })
+     }
+ 
++    /// Whether the shaped reply exposes the advisory background-input report.
++    pub fn keeps_background_input(&self, structured: &Value) -> bool {
++        self.full_output
++            || self.verbose
++            || structured.get("degraded").and_then(Value::as_bool) == Some(true)
++    }
++
+     /// Node budget for the walk. An explicit `max_elements` always wins;
+     /// otherwise a model-facing read gets [`DEFAULT_MAX_ELEMENTS`], while
+     /// `full_output` and internal observation reads keep the platform default.
+@@ -625,14 +632,14 @@ fn trim_metadata(opts: &ViewOptions, structured: &mut Value) {
+     if opts.verbose {
+         return;
+     }
+-    let degraded = structured.get("degraded").and_then(Value::as_bool) == Some(true);
++    let keep_background_input = opts.keeps_background_input(structured);
+     if let Some(obj) = structured.as_object_mut() {
+         obj.remove("_note");
+         // Linux restates the pixel-coordinate convention on every read; the
+         // tool description already carries it.
+         obj.remove("frame_note");
+ 
+-        if !degraded {
++        if !keep_background_input {
+             obj.remove("background_input");
+         }
+     }
+@@ -1204,6 +1211,22 @@ mod tests {
+         ViewOptions::from_args(&args).unwrap()
+     }
+ 
++    #[test]
++    fn advisory_probe_matches_the_visible_report() {
++        for verbose in [true, false] {
++            for full_output in [true, false] {
++                for degraded in [true, false] {
++                    let view = opts(json!({"verbose": verbose, "full_output": full_output}));
++                    assert_eq!(
++                        view.keeps_background_input(&json!({"degraded": degraded})),
++                        verbose || full_output || degraded
++                    );
++                }
++            }
++        }
++        assert!(!opts(json!({})).keeps_background_input(&json!({})));
++    }
++
+     #[test]
+     fn display_only_is_advertised_in_every_backend_schema() {
+         let schema = extend_input_schema(json!({"type": "object", "properties": {}}));
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+index aa8dd6f..16e51fe 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -915,7 +915,8 @@ impl Tool for GetWindowStateTool {
+         // not a promise. Old consumers ignore the extra field.
+         // A display-only frame cannot ground input, so skip the input probe:
+         // previews poll several times a second.
+-        if !display_only {
++        // Ordinary compact reads discard the report. Internal observations bypass view shaping.
++        if !display_only && (observation_only || view.keeps_background_input(&structured)) {
+             let capture_available = screenshot_dims.is_some();
+             let report = tokio::task::spawn_blocking(move || {
+                 let facts = crate::ax::exact_target::gather_background_facts(pid, window_id, None);

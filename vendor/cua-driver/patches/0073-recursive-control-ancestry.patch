@@ -1,0 +1,144 @@
+From 05e8105e7444387830c6830108c6c0a95da4482f Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 19:24:27 +0530
+Subject: [PATCH] Avoid revisiting an accessibility element in its own ancestry
+
+---
+ .../rust/crates/platform-macos/src/ax/tree.rs | 73 +++++++++++++++++--
+ 1 file changed, 67 insertions(+), 6 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+index 9dc18fd..46dcaad 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+@@ -507,7 +507,10 @@ fn walk_tree_with_web_content(
+         for (position, child) in walk_these.into_iter().enumerate() {
+             budget.release(shares.of(position));
+             walk_element(
+-                child,
++                WalkPath {
++                    element: child,
++                    parent: None,
++                },
+                 0,
+                 0,
+                 None,
+@@ -746,9 +749,36 @@ fn child_walk_depth(role: &str, walk_depth: usize) -> usize {
+     }
+ }
+ 
++/// Only the current ancestry is excluded. Another branch may legitimately expose the
++/// same control with its own context. The caller retains each element until its walk returns.
++struct WalkPath<'a> {
++    element: AXUIElementRef,
++    parent: Option<&'a WalkPath<'a>>,
++}
++
++impl WalkPath<'_> {
++    fn child(&self, element: AXUIElementRef) -> WalkPath<'_> {
++        WalkPath {
++            element,
++            parent: Some(self),
++        }
++    }
++
++    unsafe fn repeats_ancestor(&self) -> bool {
++        let mut next = self.parent;
++        while let Some(parent) = next {
++            if CFEqual(self.element as CFTypeRef, parent.element as CFTypeRef) != 0 {
++                return true;
++            }
++            next = parent.parent;
++        }
++        false
++    }
++}
++
+ #[allow(clippy::too_many_arguments)]
+ unsafe fn walk_element(
+-    element: AXUIElementRef,
++    path: WalkPath<'_>,
+     depth: usize,
+     walk_depth: usize,
+     parent_index: Option<usize>,
+@@ -765,6 +795,10 @@ unsafe fn walk_element(
+     max_children: Option<usize>,
+     frames: &mut FrameRead,
+ ) {
++    if path.repeats_ancestor() {
++        return;
++    }
++    let element = path.element;
+     if walk_depth > max_depth {
+         *depth_truncated = true;
+         return;
+@@ -824,7 +858,7 @@ unsafe fn walk_element(
+         for (position, child) in children.into_iter().enumerate() {
+             budget.release(shares.of(position));
+             walk_element(
+-                child,
++                path.child(child),
+                 depth,
+                 walk_depth,
+                 parent_index,
+@@ -903,7 +937,7 @@ unsafe fn walk_element(
+         for (position, child) in children.into_iter().enumerate() {
+             budget.release(shares.of(position));
+             walk_element(
+-                child,
++                path.child(child),
+                 child_depth,
+                 child_walk_depth,
+                 parent_index,
+@@ -1111,7 +1145,7 @@ unsafe fn walk_element(
+     for (position, child) in children.into_iter().enumerate() {
+         budget.release(shares.of(position));
+         walk_element(
+-            child,
++            path.child(child),
+             depth + 1,
+             child_walk_depth(&role, walk_depth),
+             next_parent,
+@@ -1225,7 +1259,10 @@ mod exact_value_tests {
+     fn a_value_keeps_its_line_breaks_and_spaces() {
+         assert_eq!(exact_value(Some("Abc\n".into())).as_deref(), Some("Abc\n"));
+         assert_eq!(exact_value(Some("\n".into())).as_deref(), Some("\n"));
+-        assert_eq!(exact_value(Some("  indented".into())).as_deref(), Some("  indented"));
++        assert_eq!(
++            exact_value(Some("  indented".into())).as_deref(),
++            Some("  indented")
++        );
+     }
+ 
+     #[test]
+@@ -1556,6 +1593,30 @@ mod tests {
+ 
+     /// Issue #4039: an unresolved scope reports how many top-level AXWindows
+     /// the SPI mapped to any CGWindowID, apart from how many there were.
++    #[test]
++    fn repeated_ancestors_are_skipped_only_on_the_current_branch() {
++        use super::{AXUIElementCreateApplication, CFRelease, CFTypeRef, WalkPath};
++        unsafe {
++            // Separate references for one PID compare equal through Core Foundation.
++            let root = AXUIElementCreateApplication(1);
++            let alias = AXUIElementCreateApplication(1);
++            let other = AXUIElementCreateApplication(std::process::id() as i32);
++            let first = WalkPath {
++                element: root,
++                parent: None,
++            };
++            let branch = first.child(other);
++            assert!(!first.repeats_ancestor());
++            assert!(!branch.repeats_ancestor());
++            assert!(branch.child(other).repeats_ancestor());
++            assert!(branch.child(alias).repeats_ancestor());
++            assert!(!first.child(other).repeats_ancestor());
++            for element in [root, alias, other] {
++                CFRelease(element as CFTypeRef);
++            }
++        }
++    }
++
+     #[test]
+     fn enumeration_counts_windows_and_mapped_windows_only() {
+         let mut enumeration = AXEnumerationSummary {

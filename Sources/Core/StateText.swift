@@ -30,14 +30,13 @@ public enum StateText {
             addresses = revision.addresses
             frame = ChangeCheck.frame(of: revision)
             self.focused = focused
-            previewTexts = view.map {
-                Dictionary($0.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+            // A preview only removes or combines rows. Equal counts preserve every rendered line.
+            previewTexts = view.flatMap { view in
+                guard view.lines.count != revision.lines.count else { return nil }
+                return Dictionary(view.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
             }
             more = view?.more ?? [:]
-            parents = Dictionary(
-                uniqueKeysWithValues: revision.lines.compactMap { line in
-                    line.parent.map { (line.id, $0) }
-                })
+            parents = revision.parents
         }
     }
 
@@ -106,9 +105,8 @@ public enum StateText {
                 lines.append("+\(indent)\(line.id) \(line.text)")
             }
         }
-        let current = revision.ids
         let removed = baseline.texts.keys.filter { id in
-            guard !current.contains(id), seen.contains(id) else { return false }
+            guard !revision.contains(id), seen.contains(id) else { return false }
             // A missing child of a previewed list may still be present in the app.
             var ancestor = baseline.parents[id]
             while let parent = ancestor, !revision.prunedLists.isEmpty {
@@ -140,8 +138,7 @@ public enum StateText {
     /// Focus identifies the receiver for keys. Selection can refer to a different part of the window.
     public static func trailer(_ revision: Revision, focus: FocusReading) -> String? {
         var parts: [String] = []
-        if let id = focusedElement(in: revision, focus: focus), let line = revision.lines.first(where: { $0.id == id })
-        {
+        if let id = focusedElement(in: revision, focus: focus), let line = revision.element(id) {
             parts.append("Focus: \(line.id) \(line.text)")
         }
 
@@ -149,11 +146,10 @@ public enum StateText {
             parts.append(
                 "Text selection:\n```\n\(AppInstructions.neutralise(PrivateText.redact(text)))\n```\n\n\(selectionNote)"
             )
-        } else {
-            let selected = Set(focus.selected.compactMap { match($0.role, $0.frame, in: revision) })
-            let lines = revision.lines.filter { selected.contains($0.id) }
-            if !lines.isEmpty {
-                let items = lines.map { "\($0.id) \($0.text)" }.joined(separator: "\n")
+        } else if !focus.selected.isEmpty {
+            let nodes = selectedNodes(in: revision, focus: focus)
+            if !nodes.isEmpty {
+                let items = nodes.map { "\($0.id) \($0.text)" }.joined(separator: "\n")
                 parts.append("Selected elements:\n\(items)\n\n\(selectionNote)")
             }
         }
@@ -166,6 +162,31 @@ public enum StateText {
     }
 
     static let selectionNote = "Use the request to decide whether it refers to this selection."
+
+    private struct SelectionKey: Hashable {
+        let role: String
+        let frame: Rect
+    }
+
+    /// Walk in display order and consume each match once. Overlapping elements with
+    /// identical roles and frames resolve to the first one, as they do for focus.
+    private static func selectedNodes(in revision: Revision, focus: FocusReading) -> [Revision.Rendered] {
+        var pending = Set(focus.selected.map { SelectionKey(role: $0.role, frame: $0.frame) })
+        var matches: [Revision.Rendered] = []
+        func visit(_ nodes: [Revision.Rendered]) {
+            for node in nodes {
+                guard !pending.isEmpty else { return }
+                if let frame = node.element.frame,
+                    pending.remove(SelectionKey(role: node.element.role, frame: frame)) != nil
+                {
+                    matches.append(node)
+                }
+                visit(node.children)
+            }
+        }
+        visit(revision.roots)
+        return matches
+    }
 
     /// The element with this role and frame: how a focus the host read itself finds its line.
     private static func match(_ role: String, _ frame: Rect, in revision: Revision) -> ElementID? {

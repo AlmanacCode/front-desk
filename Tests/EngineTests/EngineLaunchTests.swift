@@ -31,6 +31,10 @@ struct EngineLaunchTests {
             ])
         #expect(launch.arguments(.proxy) == ["mcp", "--embedded", "--socket", "\(home)/e.sock"])
         #expect(launch.environment(.proxy)["CUA_DRIVER_EMBEDDED"] == "1")
+        #expect(
+            launch.environment(.daemon)["CUA_DRIVER_CURSOR_THEME_DIR"]
+                == "/Applications/Front Desk.app/Contents/Resources/cursors")
+        #expect(launch.environment(.proxy)["CUA_DRIVER_CURSOR_THEME_DIR"] == nil)
         #expect(launch.environment(.daemon)["CUA_DRIVER_PARENT_LIVENESS_STDIN"] == "1")
         #expect(launch.environment(.proxy)["CUA_DRIVER_PARENT_LIVENESS_STDIN"] == nil)
     }

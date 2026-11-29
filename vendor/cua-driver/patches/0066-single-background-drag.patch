@@ -1,0 +1,174 @@
+From d52d3f7218a39bfc5fd65e66cc1f87f4ef4e0691 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 12:50:58 +0530
+Subject: [PATCH] Keep the background drag to one button sequence
+
+AppKit can deliver the off-window primer after tracking has started. Post just the requested move, down, drags and release so a late primer cannot terminate the gesture.
+---
+ .../crates/platform-macos/src/input/mouse.rs  | 60 ++++++-------------
+ 1 file changed, 18 insertions(+), 42 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+index c4a6546..f04c875 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+@@ -779,10 +779,6 @@ const DRAG_SESSION_POLL: std::time::Duration = std::time::Duration::from_millis(
+ enum BackgroundDragEventKind {
+     /// Stamped `mouseMoved` at the start point (cursor-tracking primer).
+     Move,
+-    /// Off-screen left down/up at (-1, -1): the same Chromium user-activation
+-    /// primer the background click recipe sends before its target pair.
+-    PrimerDown,
+-    PrimerUp,
+     Down,
+     Dragged,
+     Up,
+@@ -793,7 +789,7 @@ struct BackgroundDragStep {
+     kind: BackgroundDragEventKind,
+     /// Screen point: the event location.
+     point: (f64, f64),
+-    /// Field 0 gesture phase: move 2, primer down 1, primer up 2, gesture 3.
++    /// Field 0 gesture phase: move 2, gesture 3.
+     phase: i64,
+     click_state: i64,
+     delay_after_ms: u64,
+@@ -801,9 +797,9 @@ struct BackgroundDragStep {
+ 
+ /// The complete background drag gesture, as data.
+ ///
+-/// One stamped move primes the target's cursor-tracking state, an off-screen
+-/// primer click satisfies Chromium's user-activation gate, and then one
+-/// down, `steps` interpolated drags and one up make the gesture. Every event
++/// One stamped move primes the target's cursor-tracking state. AppKit can
++/// deliver an off-window primer click during the drag, ending the receiver's
++/// tracking. Post only one down, the interpolated drags and one up. Every event
+ /// is posted exactly once.
+ fn background_drag_plan(
+     from: (f64, f64),
+@@ -814,7 +810,6 @@ fn background_drag_plan(
+     use BackgroundDragEventKind::*;
+     let steps = steps.max(1);
+     let step_delay_ms = duration_ms / steps as u64;
+-    let off_screen = (-1.0, -1.0);
+     let step = |kind, point, phase, click_state, delay_after_ms| BackgroundDragStep {
+         kind,
+         point,
+@@ -822,10 +817,8 @@ fn background_drag_plan(
+         click_state,
+         delay_after_ms,
+     };
+-    let mut plan = Vec::with_capacity(steps + 5);
++    let mut plan = Vec::with_capacity(steps + 3);
+     plan.push(step(Move, from, 2, 0, 15));
+-    plan.push(step(PrimerDown, off_screen, 1, 1, 1));
+-    plan.push(step(PrimerUp, off_screen, 2, 1, 100));
+     // A short hold before the first drag lets drag sources (NSTableView,
+     // Chromium pointer capture) arm their tracking.
+     plan.push(step(Down, from, 3, 1, 30));
+@@ -848,12 +841,8 @@ fn background_drag_plan(
+ impl BackgroundDragStep {
+     /// The `CGEventSetWindowLocation` stamp. `stamp_origin` is the window's
+     /// screen origin on macOS 27+, which reads the stamp as window-local, and
+-    /// `(0, 0)` before, which reads it as the screen point. The off-screen
+-    /// primer keeps `(-1, -1)` either way, as the click recipe does.
++    /// `(0, 0)` before, which reads it as the screen point.
+     fn window_location(&self, stamp_origin: (f64, f64)) -> (f64, f64) {
+-        if self.point == (-1.0, -1.0) {
+-            return self.point;
+-        }
+         (self.point.0 - stamp_origin.0, self.point.1 - stamp_origin.1)
+     }
+ }
+@@ -943,13 +932,9 @@ where
+         if session.is_some() && step.kind == Dragged {
+             continue;
+         }
+-        // (type, button, button number, subtype). Primers keep the click
+-        // recipe's left button and touch subtype; the gesture itself is a
+-        // plain mouse drag (subtype 0), like the foreground drag.
++        // The tracking move has the click route's touch subtype. The drag is a plain mouse gesture.
+         let (event_type, event_button, event_button_number, subtype) = match step.kind {
+             Move => (CGEventType::MouseMoved, CGMouseButton::Left, 0, 3),
+-            PrimerDown => (CGEventType::LeftMouseDown, CGMouseButton::Left, 0, 3),
+-            PrimerUp => (CGEventType::LeftMouseUp, CGMouseButton::Left, 0, 3),
+             Down => (down_type, cg_button, button_number, 0),
+             Dragged => (dragged_type, cg_button, button_number, 0),
+             Up => (up_type, cg_button, button_number, 0),
+@@ -2272,29 +2257,24 @@ mod tests {
+         let kinds: Vec<_> = plan.iter().map(|step| step.kind).collect();
+         assert_eq!(
+             kinds,
+-            [Move, PrimerDown, PrimerUp, Down, Dragged, Dragged, Dragged, Dragged, Up]
++            [Move, Down, Dragged, Dragged, Dragged, Dragged, Up]
+         );
+         assert_eq!(plan[0].point, (100.0, 200.0));
++        assert_eq!(plan[1].point, (100.0, 200.0));
++        assert_eq!(plan[2].point, (150.0, 175.0));
+         assert_eq!(
+-            plan[1].point,
+-            (-1.0, -1.0),
+-            "the primer click stays off-screen"
+-        );
+-        assert_eq!(plan[3].point, (100.0, 200.0));
+-        assert_eq!(plan[4].point, (150.0, 175.0));
+-        assert_eq!(
+-            plan[7].point,
++            plan[5].point,
+             (300.0, 100.0),
+             "the last drag lands on the drop point"
+         );
+-        assert_eq!(plan[8].point, (300.0, 100.0));
+-        for step in &plan[3..] {
++        assert_eq!(plan[6].point, (300.0, 100.0));
++        for step in &plan[1..] {
+             assert_eq!(step.phase, 3, "down, drags and up share one gesture phase");
+             assert_eq!(step.click_state, 1);
+         }
+-        assert_eq!(plan[4].delay_after_ms, 100);
++        assert_eq!(plan[2].delay_after_ms, 100);
+         assert!(
+-            plan[7].delay_after_ms >= 50,
++            plan[5].delay_after_ms >= 50,
+             "the drop point settles before release"
+         );
+     }
+@@ -2314,8 +2294,6 @@ mod tests {
+             stamps,
+             [
+                 (Move, (100.0, 100.0)),
+-                (PrimerDown, (-1.0, -1.0)),
+-                (PrimerUp, (-1.0, -1.0)),
+                 (Down, (100.0, 100.0)),
+                 (Dragged, (150.0, 150.0)),
+                 (Dragged, (200.0, 200.0)),
+@@ -2367,8 +2345,6 @@ mod tests {
+             [
+                 "MouseMoved",
+                 "LeftMouseDown",
+-                "LeftMouseUp",
+-                "LeftMouseDown",
+                 "LeftMouseDragged",
+                 "LeftMouseDragged",
+                 "LeftMouseUp"
+@@ -2418,7 +2394,7 @@ mod tests {
+         assert!(posted
+             .iter()
+             .all(|posted| posted.route == PostRoute::PublicPid));
+-        let gesture: Vec<_> = posted[3..]
++        let gesture: Vec<_> = posted[1..]
+             .iter()
+             .map(|posted| (posted.event.as_str(), posted.button))
+             .collect();
+@@ -2459,10 +2435,10 @@ mod tests {
+         )
+         .unwrap();
+         assert_eq!(outcome, BackgroundDragOutcome::DragSession { ended: true });
+-        let gesture: Vec<_> = capture.posted()[3..]
++        let gesture: Vec<_> = capture.posted()[1..]
+             .iter()
+             .map(|posted| posted.event.clone())
+-            .zip(capture.locations()[3..].iter().copied())
++            .zip(capture.locations()[1..].iter().copied())
+             .collect();
+         let at = |event: &str, x: f64| (event.to_owned(), (x, 0.0));
+         assert_eq!(

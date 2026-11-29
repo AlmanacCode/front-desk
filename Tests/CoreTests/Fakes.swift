@@ -32,10 +32,10 @@ actor ScriptedEngine: Engine {
     func advertisePress() { buttonActions = ["AXPress"] }
 
     func clearTextFocus() { textHasFocus = false }
-    private var pendingSheet: (index: Int, element: Element)?
+    private var pendingSheets: [Int: Element] = [:]
     private var sheet: Element?
 
-    func showingSheet(onInput index: Int, _ element: Element) { pendingSheet = (index, element) }
+    func showingSheet(onInput index: Int, _ element: Element) { pendingSheets[index] = element }
     /// A password field in the window, as a sign-in page shows one; false takes it away again.
     var password = false
     func showingPassword(_ shown: Bool) { password = shown }
@@ -72,6 +72,9 @@ actor ScriptedEngine: Engine {
     var quitsOnNextInput = false
     func quitting() { quit = true }
     func quittingDuringNextInput() { quitsOnNextInput = true }
+    private var readRefusal: EngineError.Refusal?
+    func refusingReads(_ refusal: EngineError.Refusal) { readRefusal = refusal }
+
     func refusingBackground(_ refusal: EngineError.Refusal?) { backgroundRefusal = refusal }
     /// Refuses every Accessibility insert, like an app whose fields take text only as keys.
     func refusingInserts() { refusesInserts = true }
@@ -139,6 +142,7 @@ actor ScriptedEngine: Engine {
         _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
     ) async throws(EngineError) -> WindowRead {
         treeReads += 1
+        if let readRefusal { throw .refused(readRefusal) }
         lastReadBudget = deadline.remaining
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
         if quit { throw .refused(.appGone) }
@@ -211,12 +215,12 @@ actor ScriptedEngine: Engine {
             duringNextInput = nil
             during()
         }
-        if let pendingSheet, pendingSheet.index == inputs.count {
-            sheet = pendingSheet.element
-            self.pendingSheet = nil
-        }
+        if let next = pendingSheets.removeValue(forKey: inputs.count) { sheet = next }
         let result = failure.flatMap { $0.index == inputs.count ? $0.error : nil }
-        if let result, result != .effectUnverified { throw result }
+        switch result {
+        case nil, .effectUnverified, .verifyOpenedWindow: break
+        case let error?: throw error
+        }
         if let nextTitle {
             if deferTitleOnInput {
                 deferredTitle = nextTitle
@@ -335,7 +339,7 @@ extension MacAccess {
     /// A Mac with nothing focused, an unlocked screen and a user who does nothing.
     static func calm() -> MacAccess {
         MacAccess(
-            focus: { _ in .none }, focusedWindow: { _ in nil }, watchSettle: { _ in SettleWait { _ in } },
+            focus: { _ in .none }, focusedWindow: { _ in nil }, watchSettle: { _, _, _ in SettleWait { _ in } },
             keyboard: FakeKeyboard().keyboard,
             macState: { MacState(screen: .unlocked, secureInput: .off) }, lastUserInput: { _ in nil },
             lastUserInputAnywhere: { nil },

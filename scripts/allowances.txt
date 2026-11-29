@@ -13,7 +13,6 @@ Sources/Engine/CuaDriverEngine.swift | Task { | 3 | the deadline timer per call,
 Sources/Engine/CuaDriverEngine.swift | Task.sleep | 3 | waiting out a call's deadline, the restart delay after a failure, and the poll while a starting daemon opens its socket
 Sources/computer/HostClient.swift | Task.sleep | 1 | the wait between connection attempts while Front Desk starts
 Sources/Host/Reading/SettleWatch.swift | @unchecked Sendable | 1 | AXObserver and AXUIElement, which CF does not mark Sendable; both are used from the accessibility queue and the main run loop, which CF allows
-Sources/Host/Reading/SettleWatch.swift | OSAllocatedUnfairLock | 1 | the observer callback is a C function on the main run loop and must not wait on an actor; it records the time of the app's last change
 Sources/Core/CallClock.swift | Task.sleep | 1 | the real clock's wait, between looks at whether the user has paused; tests give the call a clock they move by hand
 Sources/Host/Script/Runner.swift | Task { | 1 | the reader of a runner's output, which lives as long as the runner process
 Sources/Host/Script/ScriptRunners.swift | Task { | 1 | the watch beside a running piece of code (group.addTask): it ends the runner on a deadline, a Stop or the memory limit

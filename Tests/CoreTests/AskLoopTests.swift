@@ -55,6 +55,59 @@ struct AskLoopTests {
 
     // MARK - Front Desk asks for the agent
 
+    @Test(arguments: [EngineError.Refusal.needsForeground, .notReachable])
+    func backgroundReadRetriesReturnTheRefusalWithoutOpeningAnAsk(_ refusal: EngineError.Refusal) async throws {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        _ = await run("app Notes", .app(name: "Notes"), engine: engine, sessions: sessions)
+        await engine.refusingReads(refusal)
+        for _ in 0..<2 {
+            let reply = await run("find Done", .find(words: "Done"), engine: engine, sessions: sessions)
+            #expect(reply.problem?.type == .needsFront)
+            #expect(askID(reply) == nil)
+            let pending = try await sessions.waitOn(nil, for: session, agent: agent, at: clock.now)
+            #expect(pending == nil)
+        }
+    }
+
+    @Test func listedWindowThatCodeCannotReadDoesNotInterruptThePerson() async throws {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        var mac = FakeUser(clock: clock).mac
+        mac.windowExists = { _ in true }
+        let call = Call(
+            session: session, agent: agent, shell: .codex, deadline: Deadline(fromNow: Timing.engineCall),
+            engine: engine, sessions: sessions, mac: mac, instructions: AppInstructions(texts: [:]),
+            files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)),
+            clock: clock.clock)
+        var progress = try await call.open().get()
+        let selected = await call.serve(
+            .init(app: nil, operation: .command(command: .app(name: "Notes"), emit: false)),
+            &progress)
+        guard case .done(value: .app(let app), _) = selected else {
+            Issue.record("Could not bind the fixture app")
+            return
+        }
+        await engine.refusingReads(.notReachable)
+        let windows = await call.serve(.init(app: app, operation: .windows), &progress)
+        #expect(windows == .done(value: .titles(titles: ["Notes"]), printed: false))
+        let reads: [ScriptOperation] = [
+            .command(command: .window(title: "Notes"), emit: false),
+            .command(command: .state(full: true, screenshot: false), emit: true),
+            .find(words: "Done"), .elements,
+        ]
+        for read in reads {
+            let reply = await call.serve(.init(app: app, operation: read), &progress)
+            guard case .failed(let problem) = reply else {
+                Issue.record("Expected a refused read")
+                continue
+            }
+            #expect(problem.type == .needsFront)
+        }
+        _ = await call.close(&progress, outcome: .finished(ScriptEnding()), note: nil)
+        #expect(try await sessions.waitOn(nil, for: session, agent: agent, at: clock.now) == nil)
+    }
+
     @Test func anInputOnlyTheFrontTakesAsksThePersonAndJoinsOnRetry() async throws {
         let engine = ScriptedEngine()
         let sessions = sessions()

@@ -14,10 +14,20 @@ enum EngineRefusals {
         let structured = result["structuredContent"]
         let effect = structured?["effect"]?.stringValue
         let failed = result["isError"]?.boolValue == true
+        if structured?["press_returned_error"]?.boolValue == true {
+            guard !failed, effect == "unverifiable", tool == "click", !pointClick, !explicitAction,
+                let windows = structured?["new_windows"]?.arrayValue, windows.count == 1,
+                let pid = windows[0]["pid"]?.numberValue.flatMap(Int32.init(exactly:)), pid > 0,
+                let number = windows[0]["window_id"]?.numberValue.flatMap(UInt32.init(exactly:)), number > 0
+            else { return .deliveryUnconfirmed }
+            return .verifyOpenedWindow(pid: pid, number: Int(number))
+        }
         // This pre-dispatch refusal also comes from older point tools that omit the effect field.
         let refusal = classify(structured)
         if refusal == .screenshotContextMissing || refusal == .screenshotStale { return .refused(refusal) }
         switch effect {
+        case "no_drop" where tool == "drag":
+            return .deliveryUnconfirmed
         case "partial", "unknown":
             return .deliveryUnconfirmed
         case "suspected_noop" where !failed:
@@ -37,7 +47,7 @@ enum EngineRefusals {
             }
             guard failed || effect == "refused" || structured?["status"]?.stringValue == "refused" else {
                 if effect != "confirmed",
-                    pointClick || !explicitAction && checksEffect(tool) && effect == "unverifiable"
+                    pointClick || tool == "drag" || !explicitAction && checksEffect(tool) && effect == "unverifiable"
                 {
                     return .effectUnverified
                 }

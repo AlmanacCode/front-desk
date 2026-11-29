@@ -50,6 +50,9 @@ public enum Limits {
     /// 99th percentile is about 700 lines), so only pathological pages are cut.
     public static let readElements = 3_000
 
+    /// Maximum parent-child depth retained from a single window read.
+    public static let readDepth = 64
+
     /// Screenshots are at most this many pixels on their longest side and on their shortest side.
     public static let screenshotLongestSide = 2_048
     public static let screenshotShortestSide = 768

@@ -96,6 +96,10 @@ public struct EngineLaunch: Sendable, Equatable {
     public func environment(_ role: Role) -> [String: String] {
         var environment = shared
         if role == .daemon {
+            // Load our signed artwork from the bundle for every session, including after relaunch.
+            let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
+            environment["CUA_DRIVER_CURSOR_THEME_DIR"] = contents.appending(path: "Resources/cursors")
+                .path(percentEncoded: false)
             environment["CUA_DRIVER_PARENT_LIVENESS_STDIN"] = "1"
             environment["CUA_DRIVER_HOST_PEERS_ONLY"] = "1"
             if Log.timingEnabled { environment["FRONT_DESK_TIMING"] = "1" }

@@ -9,6 +9,7 @@ extension Call {
         case receipt
         case change
         case navigation
+        case pageMenuBar
     }
 
     /// What the agent hears when the window shows no sign of the input's effect. A click on a web
@@ -18,12 +19,11 @@ extension Call {
     ) -> String {
         if evidence == .navigation, let before, let after {
             // The row, or the row the clicked label sits in.
-            let parents = Dictionary(uniqueKeysWithValues: after.lines.map { ($0.id, $0.parent) })
             var selected = false
             var current = target
             while let id = current, !selected {
                 selected = after.element(id)?.element.selected == true && before.element(id)?.element.selected != true
-                current = parents[id] ?? nil
+                current = after.parents[id]
             }
             if selected {
                 return "Selected it after \(step), but the window did not open it: its address did not change. "
@@ -39,19 +39,22 @@ extension Call {
 
     /// Web content can ignore a delivered click. For a navigation target,
     /// selection can also change while the main view stays on the same page.
-    static func clickEvidence(_ id: ElementID, button: Click.Button, in revision: Revision) -> ClickEvidence {
-        let parents = Dictionary(uniqueKeysWithValues: revision.lines.map { ($0.id, $0.parent) })
+    static func clickEvidence(_ id: ElementID, click: Click, in revision: Revision) -> ClickEvidence {
         var target: ElementID? = id
         var inNavigation = false
-        var inMenu = button == .right
+        var inMenu = click.button == .right
+        var inMenuBar = false
         while let current = target {
             switch revision.element(current)?.element.role {
-            case "AXWebArea": return inNavigation && !inMenu ? .navigation : .change
+            case "AXWebArea":
+                if inMenuBar && click == Click() { return .pageMenuBar }
+                return inNavigation && !inMenu ? .navigation : .change
+            case "AXMenuBar": inMenuBar = inMenu
             case "AXRow", "AXLink", "AXTab": inNavigation = true
             case "AXMenu", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton": inMenu = true
             default: break
             }
-            target = parents[current] ?? nil
+            target = revision.parents[current]
         }
         return .receipt
     }
@@ -92,7 +95,7 @@ extension Call {
             let urlsChanged = before.addresses != after.addresses
             if evidence == .navigation { return urlsChanged }
             let focusChanged: Bool
-            if evidence == .change {
+            if evidence == .change || evidence == .pageMenuBar {
                 // Background delivery can make focus readable without changing it.
                 // Compare identified elements, whose frames can also move independently.
                 let oldID = StateText.focusedElement(in: before, focus: focusedBefore)

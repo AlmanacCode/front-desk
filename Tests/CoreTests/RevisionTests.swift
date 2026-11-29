@@ -33,6 +33,18 @@ private func ids(_ revision: Revision) -> [String: Int] {
 }
 
 struct RevisionTests {
+    @Test func nestedPagesKeepTheirAddressOrderAndAnUnaddressedPageIsStillWebContent() {
+        var counter = ElementIDs()
+        let child = Element(role: "AXWebArea", url: "https://frame.example")
+        let page = Element(role: "AXWebArea", url: "https://page.example", children: [child])
+        let first = Revision(read([page, child]), previous: nil, ids: &counter)
+        #expect(first.addresses == ["https://page.example", "https://frame.example", "https://frame.example"])
+        let loading = Revision(read([Element(role: "AXWebArea")]), previous: first, ids: &counter)
+        #expect(loading.hasWebArea && loading.addresses.isEmpty)
+        let native = Revision(read([button("done")]), previous: loading, ids: &counter)
+        #expect(!native.hasWebArea && native.addresses.isEmpty)
+    }
+
     @Test func aFirstReadNumbersInTreeOrder() {
         var counter = ElementIDs()
         let revision = Revision(
@@ -48,6 +60,18 @@ struct RevisionTests {
         let second = Revision(
             read([group("w", [button("a"), button("new"), button("b")])]), previous: first, ids: &counter)
         #expect(ids(second) == ["w": 0, "a": 1, "new": 3, "b": 2])
+    }
+
+    @Test func lookupsReadTheRequestedRevisionAfterAnInsertion() {
+        var counter = ElementIDs(startingAt: 1_000_000)
+        let first = Revision(read([group("w", [button("a"), button("b")])]), previous: nil, ids: &counter)
+        let second = Revision(
+            read([group("w", [button("new"), button("a", "Updated"), button("b")])]), previous: first, ids: &counter)
+        let retained = ElementID(1_000_001)
+        #expect(first.element(retained)?.element.title == "a")
+        #expect(second.element(retained)?.element.title == "Updated")
+        #expect(first.element(ElementID(1_000_003)) == nil)
+        #expect(second.element(ElementID(1_000_003))?.element.title == "new")
     }
 
     @Test func aRemovedIDIsNeverGivenAgain() {
@@ -259,6 +283,27 @@ struct StateTextTests {
             try #require(StateText.trailer(revision, focus: text)).hasPrefix(
                 "Focus: 1 button a\n\nText selection:\n```\nhello\n```\n\nUse the request")
         )
+    }
+
+    @Test func duplicateSelectionsChooseTheFirstMatchingControlInTreeOrder() throws {
+        let firstFrame = Rect(x: 0, y: 0, width: 10, height: 10)
+        let lastFrame = Rect(x: 0, y: 20, width: 10, height: 10)
+        var first = button("first")
+        var duplicate = button("duplicate")
+        var last = button("last")
+        first.frame = firstFrame
+        duplicate.frame = firstFrame
+        last.frame = lastFrame
+        var ids = ElementIDs()
+        let revision = Revision(read([group("list", [first, duplicate]), last]), previous: nil, ids: &ids)
+        let focus = FocusReading(
+            focused: nil, selectedText: nil,
+            selected: [
+                ("AXButton", lastFrame), ("AXButton", firstFrame), ("AXButton", firstFrame), ("AXRow", lastFrame),
+            ])
+        #expect(
+            StateText.trailer(revision, focus: focus)
+                == "Selected elements:\n1 button first\n3 button last\n\n" + StateText.selectionNote)
     }
 
     @Test func findPrintsMatchesWithTheirParentsAndChildren() {

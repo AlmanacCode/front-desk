@@ -21,6 +21,12 @@ extension Call {
             try await observing(
                 focus, &run, target: (id, line), effect: .click, step: Self.clicking(node.element, id: id)
             ) { refreshed in
+                if click == Click(), let element = refreshed?.element, element.enabled == false,
+                    element.role == "AXMenuItem" || element.role == "AXMenuBarItem"
+                {
+                    throw CallError.menuItemDisabled(
+                        app: focus.app.name, title: Self.label(element) ?? id.description, effect: .none)
+                }
                 let locator = try locator(refreshed, id)
                 if let window = focus.window, await mac.pointsMiss(window) == .minimized {
                     guard click.button == .left, click.count == 1, click.modifiers.isEmpty,
@@ -100,7 +106,10 @@ extension Call {
                 .scroll(.point(point), direction, pages: pages), try await current(&run, for: .point), &run)
             return .scrolled(direction)
         case .drag(let from, let to):
-            try await deliver(.drag(from: from, to: to), try await current(&run, for: .point), &run)
+            let focus = try await current(&run, for: .point)
+            if try await deliver(.drag(from: from, to: to), focus, &run) == .unverified {
+                throw EngineError.deliveryUnconfirmed
+            }
             return .dragged
         case .select(let id, let text, let selection):
             let (focus, node) = try await target(id, line: line, &run, for: .element(id, writes: false))
@@ -238,7 +247,8 @@ extension Call {
     /// happened (the engine's own uncertainty, a crash, a timeout) is `outcome_unknown`.
     func observing(
         _ focus: SessionState.Focus, _ run: inout Progress, target: (id: ElementID, line: Int?)? = nil,
-        effect: ExpectedEffect, step: String, input: (Revision.Rendered?) async throws -> EngineInput
+        effect: ExpectedEffect, step: String, stayInWindow: Bool = false,
+        input: (Revision.Rendered?) async throws -> EngineInput
     ) async throws {
         let window = try focus.openWindow()
         try await clearToAct(focus, &run, for: nil)
@@ -272,14 +282,14 @@ extension Call {
         case .clickElement(_, let click):
             evidence =
                 if let target, let before {
-                    Self.clickEvidence(target.id, button: click.button, in: before)
+                    Self.clickEvidence(target.id, click: click, in: before)
                 } else {
                     .receipt
                 }
         case .clickPoint:
             // A screenshot point has no AX target in Core. Look for a change
             // if the window contains web content.
-            evidence = before?.webAreas.isEmpty == false ? .change : .receipt
+            evidence = before?.hasWebArea == true ? .change : .receipt
         default:
             evidence = .receipt
         }
@@ -290,7 +300,12 @@ extension Call {
             }
         let sentAt = clock.now()
         // The transport replied and the keyboard check passed: the input is spent. Never resend it.
-        let delivery = try await deliver(action, focus, &run, yielded: true)
+        let delivery: Delivery
+        do {
+            delivery = try await deliver(action, focus, &run, yielded: true)
+        } catch EngineError.verifyOpenedWindow(let pid, let number) {
+            return try await verifyOpenedWindow(pid, number, after: sentAt, focus: focus, &run)
+        }
         if evidence == .receipt, delivery == .sent { return }
 
         run.acted = true
@@ -301,7 +316,7 @@ extension Call {
             let observingAt = clock.now()
             let after: Revision?
             do {
-                (_, after) = try await look(&run, exactWindow: false)
+                (_, after) = try await look(&run, exactWindow: stayInWindow || evidence == .pageMenuBar)
             } catch {
                 if await stoppedMeanwhile(error) { throw SessionError.stoppedAfterRunning }
                 throw CallError.unreadAfterInput(app: focus.app.name)
@@ -409,15 +424,25 @@ extension Call {
         let pid = focus.app.pid
         // A look's read shows the window before this input, never after it.
         run.freshRead = nil
+        run.finalObservation = nil
         if run.windowsBefore[pid] == nil {
             run.windowsBefore[pid] = try await AppFinder(engine: engine, mac: mac).windowNumbers(
                 of: pid, deadline: engineDeadline)
         }
         run.trace.add("windows-before", since: started, now: clock.now())
         started = clock.now()
-        let settle = try await mac.watchSettle(focus.pid)
+        var siblings: Set<Int> = []
+        if let window = focus.window, window.pid == pid, let known = run.windowsBefore[pid],
+            known.contains(window.number)
+        {
+            switch input {
+            case .clickElement, .clickPoint: siblings = known.subtracting([window.number])
+            default: break
+            }
+        }
+        let settle = try await mac.watchSettle(focus.destination, siblings, deadline)
         run.trace.add("settle-watch", since: started, now: clock.now())
-        var unverified = false
+        var unverified: EngineError?
         let clipboard = clipboardBefore(input, focus, run)
         var clipboardChecked = false
         do {
@@ -433,7 +458,8 @@ extension Call {
             throw error
         }
         if !clipboardChecked { _ = await clipboardAfter(clipboard, focus, waiting: false, &run) }
-        return unverified ? .unverified : .sent
+        if let unverified, unverified != .effectUnverified { throw unverified }
+        return unverified == nil ? .sent : .unverified
     }
 
     /// How an input reached the app. Both mean it was delivered: `unverified` says the engine saw
@@ -446,14 +472,16 @@ extension Call {
     /// Sends the input and names what the engine refused in the agent's terms.
     private func send(
         _ input: EngineInput, _ focus: SessionState.Focus, _ run: inout Progress, tag: String,
-        settable: ElementID?, unverified: inout Bool
+        settable: ElementID?, unverified: inout EngineError?
     ) async throws {
         do {
             let sending = clock.now()
             defer { run.trace.add("input", since: sending, now: clock.now()) }
             try await send(input, focus, nameTag: tag, run)
         } catch EngineError.effectUnverified {
-            unverified = true
+            unverified = .effectUnverified
+        } catch EngineError.verifyOpenedWindow(let pid, let number) {
+            unverified = .verifyOpenedWindow(pid: pid, number: number)
         } catch EngineError.refused(.notSettable) where settable != nil {
             let id = settable ?? ElementID(0)
             throw CallError.elementNotSettable(
@@ -498,11 +526,12 @@ extension Call {
         try await checkForNewUserInput(focus, run, input: input)
         do {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
-        } catch .refused(.needsForeground) {
+        } catch {
+            guard error == .refused(.needsForeground) else { throw error }
             try await checkPlacement(.keyboard, focus)
             // A hidden app would have to be shown first, which is the person's alone: say that.
             if await mac.isHidden(focus.app.pid) { throw CallError.appHidden(app: focus.app.name, line: nil) }
-            throw EngineError.refused(.needsForeground)
+            throw error
         }
     }
 

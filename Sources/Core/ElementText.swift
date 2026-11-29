@@ -118,10 +118,15 @@ public enum ElementText {
 
     /// Escapes what would break a line (`\n`, `\r`, `\t`, `\`) and neutralises instruction tags.
     public static func clean(_ text: String) -> String {
+        let redacted = PrivateText.redact(text)
+        // Most labels consist entirely of printable ASCII and need no escaping or tag handling.
+        if redacted.utf8.allSatisfy({ (0x20...0x7E).contains($0) && $0 != 0x3C && $0 != 0x5C }) {
+            return redacted
+        }
         var escaped = ""
-        escaped.reserveCapacity(text.count)
+        escaped.reserveCapacity(redacted.utf8.count)
         // Neutralised first, so a tag split by a line break or a tab is caught before escaping hides it.
-        let normalised = AppInstructions.neutralise(PrivateText.redact(text)).replacingOccurrences(
+        let normalised = AppInstructions.neutralise(redacted).replacingOccurrences(
             of: "\r\n", with: "\n")
         for character in normalised.unicodeScalars {
             switch character {

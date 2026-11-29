@@ -11,7 +11,7 @@ struct CallTests {
     private let agent = Agent(name: "Claude Code", process: ProcessIdentity(pid: 100, startMicroseconds: 1))
     private let session = SessionKey("claude:a")
 
-    private func call(
+    func call(
         _ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions,
         deadline: Deadline = Deadline(fromNow: .seconds(30)), mac: MacAccess = .calm(),
         peer: (SessionKey, Agent)? = nil
@@ -25,7 +25,7 @@ struct CallTests {
             files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")))
     }
 
-    private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
+    func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
 
     @Test func likelySecretsInTitlesAndURLsKeepTheirSurroundingText() {
         #expect(
@@ -63,6 +63,19 @@ struct CallTests {
         let shot = await call([line("screenshot", .screenshot(file: nil))], engine: engine, sessions: sessions).run()
         #expect(shot.problem?.type == .screenshotTitleRedacted)
         #expect(shot.screenshot == nil)
+    }
+
+    @Test func anUnconfirmedDragKeepsItsUnknownOutcomeWithoutRetrying() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.failing(at: 0, with: .effectUnverified)
+        let from = ScreenshotPoint(x: 40, y: 40)
+        let to = ScreenshotPoint(x: 50, y: 50)
+        let drag = line("drag 40,40 50,50", .drag(from: from, to: to))
+        let reply = await call([drag], engine: engine, sessions: sessions).run()
+        #expect(reply.problem?.type == .outcomeUnknown)
+        #expect(await engine.inputs == [.drag(from: from, to: to)])
     }
 
     @Test func aBackgroundTextAppendCanBeConfirmedWithoutReadableFocus() async {
@@ -223,78 +236,6 @@ struct CallTests {
         #expect(changed.ran == [click.text])
         #expect(changed.output.contains("Data actions"))
         #expect(await engine.inputs.count == 3)
-    }
-
-    /// A native pop-up can be opened and chosen from in a single call.
-    @Test func aMenuAnElementOpensIsChosenFromInTheSameCall() async {
-        let engine = ScriptedEngine()
-        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
-        let popup = Element(
-            role: "AXPopUpButton", identity: ElementIdentity("category"), locator: ElementLocator("category"),
-            title: "Category")
-        func item(_ title: String) -> Element {
-            Element(
-                role: "AXMenuItem", identity: ElementIdentity(title), locator: ElementLocator(title), title: title,
-                actions: ["AXPick"])
-        }
-        let menu = Element(
-            role: "AXMenu", identity: ElementIdentity("menu"), children: [item("Travel"), item("Office supplies…")])
-        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
-        await engine.showingSheet(
-            onInput: 0,
-            Element(role: "AXGroup", identity: ElementIdentity("page"), title: "Controls", children: [popup]))
-        _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
-            .run()
-        await engine.showingSheet(
-            onInput: 1,
-            Element(role: "AXGroup", identity: ElementIdentity("page"), title: "Controls", children: [popup, menu]))
-
-        let choose = line("menu 5 > office supplies", .menu(path: ["5", "office supplies"]))
-        let reply = await call([choose], engine: engine, sessions: sessions).run()
-        #expect(reply.problem == nil)
-        #expect(reply.ran == [choose.text])
-        let inputs = await engine.inputs
-        #expect(inputs.count == 3)
-        // The opener is clicked; the item is picked from the read that showed it.
-        #expect(inputs.dropFirst().first == .clickElement(ElementLocator("category"), Click()))
-        #expect(inputs.last == .press(ElementLocator("Office supplies…"), action: "AXPick"))
-
-        let missing = await call(
-            [line("menu 5 > Food", .menu(path: ["5", "Food"]))], engine: engine, sessions: sessions
-        ).run()
-        #expect(missing.problem?.type == .menuNotFound)
-        #expect(missing.problem?.detail.contains("“Travel”, “Office supplies…”") == true)
-        #expect(missing.problem?.detail.contains("computer menu 5 > <item>") == true)
-    }
-
-    /// A browser that refuses the closed value write needs the person's help.
-    @Test(arguments: [false, true])
-    func aWebDropdownNeverOpensItsMenuOrSendsKeys(writeMayHaveRun: Bool) async throws {
-        let engine = ScriptedEngine()
-        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
-        let popup = Element(
-            role: "AXPopUpButton", identity: ElementIdentity("category"), locator: ElementLocator("category"),
-            title: "Category")
-        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
-        await engine.showingSheet(
-            onInput: 0, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup]))
-        _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
-            .run()
-        await engine.failing(at: 1, with: writeMayHaveRun ? .deliveryUnconfirmed : .refused(.needsForeground))
-        let reply = await call(
-            [line("menu 5 > Travel", .menu(path: ["5", "Travel"]))], engine: engine, sessions: sessions
-        )
-        .run()
-        if writeMayHaveRun {
-            #expect(reply.problem?.type == .outcomeUnknown)
-            #expect(reply.problem?.context["ask"] == nil)
-        } else {
-            #expect(reply.problem?.type == .waitingForPerson)
-            let id = try #require(
-                reply.problem?.context["ask"].flatMap { if case .string(let id) = $0 { id } else { nil } })
-            #expect(await sessions.ask(id)?.step == "choose “Travel” in “Category”")
-        }
-        #expect(await Array(engine.inputs.dropFirst()) == [.setValue(ElementLocator("category"), "Travel")])
     }
 
     @Test func aWebRowCanNavigateAfterTheFirstObservation() async {
