@@ -129,6 +129,18 @@ extension Call {
         guard let window = ask.window else { return nil }
         if mac.windowExists(window) == false { return .windowClosed }
         let now = clock.now()
+        if ask.reason == .yourWindow {
+            // Done once they have been out of that window (another window or app) for a moment.
+            let focused = await mac.focusedWindow(ask.app.pid)
+            let inWindow = mac.frontmostApp() == ask.app.pid && focused == window.number
+            guard !inWindow else {
+                watch.awaySince = nil
+                return nil
+            }
+            let away = watch.awaySince ?? now
+            watch.awaySince = away
+            return now - away >= Timing.askLeftFor ? .personLeft : nil
+        }
         let input = lastUserInput(SessionState.Focus(app: ask.app, window: window))
         if let turn {
             if let input, input.at >= turn { watch.used = true }
@@ -204,6 +216,10 @@ extension Call {
                 + "check the state below before you go on."
         case .captcha, .step:
             return "The person finished the step in \(ask.app.name) (\(took))."
+        case .yourWindow:
+            let how =
+                if case .done(.personSaidDone, _) = ask.phase { "gave the window back" } else { "left the window" }
+            return "The person \(how) (\(took)). What they changed is below; carry on from it."
         }
     }
 
@@ -221,6 +237,11 @@ extension Call {
             need = .front(line: line)
         case PasswordField.write(let id):
             need = .secureField(id: id, line: line)
+        case let person as PersonInWindow:
+            guard let focus = run.state.current else { return error }
+            let ask = await sessions.openAsk(
+                session, reason: .yourWindow, app: focus.app, window: person.window, at: clock.now())
+            return AskError.asked(ask, because: .yourWindow(line: line))
         default:
             return error
         }

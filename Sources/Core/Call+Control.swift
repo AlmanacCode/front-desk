@@ -83,19 +83,22 @@ extension Call {
         let started = clock.now()
         defer { run.trace.add("yield", since: started, now: clock.now()) }
         var waiting = false
-        var reportedYield = false
+        var asked: Ask?
         while true {
             let activity = await lastInput()
             let decision = rule.decide(
                 app: app, lastInput: activity, lastOutput: lastOutput, looked: looked, waitStarted: started,
                 now: clock.now())
+            let inWindow = await holdsWindow(focus, activity)
             switch decision {
             case .waitUntil, .refuse(.userActing):
-                if !reportedYield, let window = focus.window, activity?.window == window.number {
-                    reportedYield = true
-                    await sessions.yieldedToPerson(session, window: window)
-                }
+                if asked == nil, inWindow, let window = focus.window { asked = await personInWindow(window, focus) }
             default: break
+            }
+            // Keep it ends the wait at once; Carry on lets the input through once the person is quiet.
+            if let id = asked?.id, let now = await sessions.ask(id), now.phase == .declined {
+                await sessions.heard(id)
+                throw AskError.declined(now)
             }
             if case .waitUntil = decision {
                 if !waiting {
@@ -122,11 +125,17 @@ extension Call {
             }
             run.waited += clock.now() - started
             if waiting { await sessions.waiting(session, in: nil) }
-            switch decision {
-            case .refuse(let error): throw error
-            case .look(let input): return input
-            case .act, .waitUntil: return nil
+            if case .refuse(let error) = decision {
+                if case .userActing = error, inWindow, let window = focus.window { throw PersonInWindow(window) }
+                throw error
             }
+            if let id = asked?.id {
+                // They let the window go without answering: the ask is over.
+                await sessions.finish(id, .personLeft, at: clock.now())
+                await sessions.heard(id)
+            }
+            if case .look(let input) = decision { return input }
+            return nil
         }
     }
 
@@ -154,14 +163,31 @@ extension Call {
             looked: run.looked[focus.destination], waitStarted: now, now: now)
         switch decision {
         case .refuse(let error):
-            if case .userActing = error, let window = focus.window, activity?.window == window.number {
-                await sessions.yieldedToPerson(session, window: window)
+            if case .userActing = error, await holdsWindow(focus, activity), let window = focus.window {
+                _ = await personInWindow(window, focus)
+                throw PersonInWindow(window)
             }
             throw error
         // The target is fixed by now: new input is checked by the next command's look.
         case .look: throw SessionError.appChanged(app: focus.app.name, why: .byPerson)
         case .act, .waitUntil: return
         }
+    }
+
+    /// Whether the person holds the session's window itself, as opposed to the app's keyboard turn
+    /// after they gave the window back with Carry on (that waits for them to leave the app, with
+    /// no second ask).
+    private func holdsWindow(_ focus: SessionState.Focus, _ activity: UserInput?) async -> Bool {
+        guard let window = focus.window, activity?.window == window.number else { return false }
+        guard let given = await sessions.handedBack(window) else { return true }
+        return (lastUserInput(focus)?.at ?? given) > given
+    }
+
+    /// The person is in the window this session holds: the tile asks them whether the agent may
+    /// carry on (one ask, joined by every later wait in the same window).
+    private func personInWindow(_ window: Window, _ focus: SessionState.Focus) async -> Ask {
+        await sessions.yieldedToPerson(session, window: window)
+        return await sessions.openAsk(session, reason: .yourWindow, app: focus.app, window: window, at: clock.now())
     }
 
     private func lastOutput(
@@ -182,6 +208,11 @@ extension Call {
         guard mac.frontmostApp() == focus.app.pid else { return current }
         let readsKeyboard = wholeApp || keyboard
         if let window = focus.window, await mac.focusedWindow(focus.app.pid) == window.number {
+            // Carry on gave this window back: until the person uses it again, only keys and menus
+            // wait for them.
+            if !readsKeyboard, let given = await sessions.handedBack(window), (current?.at ?? given) <= given {
+                return current
+            }
             return UserInput(at: clock.now(), typing: readsKeyboard || current?.typing == true, window: window.number)
         }
         if readsKeyboard {
@@ -213,5 +244,14 @@ extension Call {
 
     private func lastUserInputAnywhereIdle() -> Duration? {
         mac.lastUserInputAnywhere().map { clock.now() - $0.at }
+    }
+}
+
+/// The person kept using the window the session holds for the whole wait.
+struct PersonInWindow: Error, Equatable {
+    let window: Window
+
+    init(_ window: Window) {
+        self.window = window
     }
 }

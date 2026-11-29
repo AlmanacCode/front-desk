@@ -14,6 +14,9 @@ public enum AskReason: String, Sendable, Codable, CaseIterable {
     case step
     /// The input takes effect only with its app in front, which Front Desk never does for an agent.
     case front
+    /// The person is using the window the agent holds: Carry on gives it back, Keep it makes it
+    /// theirs.
+    case yourWindow = "your-window"
 
     /// Opening a downloaded app for the first time can ask for approval from the person.
     case firstOpen = "first-open"
@@ -26,7 +29,7 @@ public enum AskReason: String, Sendable, Codable, CaseIterable {
     public var isPrivate: Bool {
         switch self {
         case .signIn, .payment: true
-        case .captcha, .step, .front, .firstOpen: false
+        case .captcha, .step, .front, .firstOpen, .yourWindow: false
         }
     }
 }

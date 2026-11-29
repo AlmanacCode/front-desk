@@ -72,7 +72,16 @@ final class AskDesk {
         guard let ask = known[id], ask.phase == .waiting else { return }
         notices.withdraw(id)
         guard yes else {
-            Task { [sessions] in await sessions.decline(id, at: .now) }
+            // Not now; in the person's own window, Keep it, which also ends the agent's hold of it.
+            let keeps = ask.reason == .yourWindow
+            Task { [sessions] in
+                if keeps { await sessions.keep(id, at: .now) } else { await sessions.decline(id, at: .now) }
+            }
+            return
+        }
+        guard ask.raisesWindow else {
+            // Carry on: the person is already in the window; nothing comes forward.
+            Task { [sessions] in await sessions.carryOn(id, at: .now) }
             return
         }
         if let front = personsFront, front != ask.app.pid, front != ask.window?.pid { returnTo[id] = front }

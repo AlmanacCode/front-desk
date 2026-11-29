@@ -24,6 +24,7 @@ struct AskFace: Equatable {
     let why: String
     let says: String?
     let primary: String
+    let secondary: String
     let appName: String
     var look: Look
     let openedAt: ContinuousClock.Instant
@@ -36,6 +37,7 @@ struct AskFace: Equatable {
         why = ask.why
         says = ask.says
         primary = ask.primary
+        secondary = ask.secondary
         appName = ask.app.name
         self.look = look
         openedAt = ask.openedAt
@@ -132,7 +134,7 @@ struct AskFaceView: View {
         switch face.look {
         case .asking:
             Button(face.primary) { actions.primary(face.id) }.buttonStyle(InkButtonStyle())
-            Button("Not now") { actions.notNow(face.id) }.buttonStyle(QuietButtonStyle())
+            Button(face.secondary) { actions.notNow(face.id) }.buttonStyle(QuietButtonStyle())
         case .personsTurn:
             Button("Done") { actions.done(face.id) }.buttonStyle(InkButtonStyle())
         case .handingBack:

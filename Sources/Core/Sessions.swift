@@ -57,6 +57,8 @@ public actor Sessions {
         let at: ContinuousClock.Instant
     }
     private var lastInputs: [Hold: InputStamp] = [:]
+    /// Windows the person gave back with Carry on, and when.
+    private var handedBack: [Window: ContinuousClock.Instant] = [:]
     /// The moments agents need the person (`Sessions+Asks.swift`).
     var asks: Asks
 
@@ -68,6 +70,8 @@ public actor Sessions {
         var apps: [App] = []
         /// The calling processes that use each held destination.
         var users: [Hold: Set<ProcessIdentity>] = [:]
+        /// Windows the person kept for themselves (Keep it): the session may not take them again.
+        var kept: Set<Window> = []
         /// Each calling process's current app and window, so one caller's `app` never redirects
         /// another's `type`.
         var focus: [ProcessIdentity: SessionState.Focus] = [:]
@@ -117,6 +121,9 @@ public actor Sessions {
         // A command can still name an app that quit; it hears `app_quit`, and nothing is held.
         guard running(app.pid) else { return }
         let hold = Hold(app: app.pid, window: observing ? nil : window, observation: observing)
+        if !observing, let window, records[session]?.kept.contains(window) == true {
+            throw .windowInUse(app: app.name, holder: "The person", window: window.title)
+        }
         if !observing, let error = conflict(hold, app: app, session: session) { throw error }
         records[session]?.users[hold, default: []].insert(agent.process)
         if window != nil, !observing {
@@ -513,6 +520,34 @@ public actor Sessions {
                 app: app, window: window)
         }
         return nil
+    }
+
+    /// Carry on: the person gives the asking agent its window back. Its window-local input runs
+    /// again even while they look at the window; their own next input there takes it back.
+    public func carryOn(_ id: String, at now: ContinuousClock.Instant) {
+        guard let ask = asks.ask(id), ask.reason == .yourWindow, ask.isOpen, let window = ask.window else { return }
+        handedBack[window] = now
+        finish(id, .personSaidDone, at: now)
+    }
+
+    /// When the person last gave this window back to its agent, if they did.
+    public func handedBack(_ window: Window) -> ContinuousClock.Instant? {
+        handedBack[window]
+    }
+
+    /// Keep it: the window is the person's. The asking session lets go of it, and of its app when
+    /// it holds no other window there; its wait hears `declined_by_person`.
+    public func keep(_ id: String, at now: ContinuousClock.Instant) {
+        guard let ask = asks.ask(id), ask.reason == .yourWindow, ask.isOpen, let window = ask.window else { return }
+        decline(id, at: now)
+        handedBack[window] = nil
+        records[ask.session]?.kept.insert(window)
+        records[ask.session]?.users[Hold(app: ask.app.pid, window: window)] = nil
+        if records[ask.session]?.users.keys.contains(where: { $0.app == ask.app.pid }) != true {
+            release(ask.session, only: [ask.app.pid])
+        } else {
+            publishWorking()
+        }
     }
 
     func yieldedToPerson(_ session: SessionKey, window: Window) {

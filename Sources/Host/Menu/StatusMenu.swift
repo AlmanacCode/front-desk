@@ -148,7 +148,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 menu.addItem(askEntry("Done", ask, #selector(askDone(_:))))
             } else {
                 menu.addItem(askEntry(ask.primary, ask, #selector(askYes(_:))))
-                menu.addItem(askEntry("Not now", ask, #selector(askNo(_:))))
+                menu.addItem(askEntry(ask.secondary, ask, #selector(askNo(_:))))
             }
         }
         menu.addItem(.separator())

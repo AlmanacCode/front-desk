@@ -49,5 +49,5 @@ Sources/Host/Setup/MenuBarPointer.swift | assumeIsolated | 2 | NSAnimationContex
 Sources/Host/Setup/TripView.swift | Task { | 1 | the user clicks Try Screen Access to run the asynchronous capture check
 Sources/Host/Setup/PermissionProbe.swift | try? | 1 | LaunchServices creates the result file asynchronously
 Sources/Host/Setup/PermissionProbe.swift | Task.sleep | 1 | wait for the one-shot probe result within its deadline
-Sources/Host/Asks/AskDesk.swift | Task { | 3 | the person's answer reaches the sessions actor from a button: Not now, Done, and the primary button, which starts their turn before it puts the window in front
+Sources/Host/Asks/AskDesk.swift | Task { | 4 | the person's answer reaches the sessions actor from a button: Not now (or Keep it), Done, Carry on, and the primary button that starts their turn before it puts the window in front
 Sources/Host/Asks/AskDesk.swift | assumeIsolated | 3 | the observer of app activation, registered on the main queue, and two main run loop timers: the hand back after a done step, and the look for an ask gone unanswered

@@ -55,6 +55,19 @@ struct AskMenuTests {
         #expect(MenuText.step(.personDid(.front), app: "Notes") == "You did a step in Notes")
     }
 
+    @Test func thePersonsOwnWindowOffersCarryOnAndKeepIt() {
+        var asks = Asks(start: 0)
+        let mine = asks.open(
+            session: SessionKey("codex:1"), agent: "Codex", nameTag: "Codex 1", reason: .yourWindow, app: chrome,
+            window: Window(pid: 40, number: 400, title: "Budget 2027", frame: nil), at: start)
+        let face = AskFace(mine, look: .asking)
+        #expect(face.headline == "Codex 1 is waiting for you")
+        #expect(face.primary == "Carry on")
+        #expect(face.secondary == "Keep it")
+        #expect(!mine.raisesWindow)
+        #expect(MenuText.ask(mine, now: start) == "Codex 1 is waiting for you in Google Chrome")
+    }
+
     @Test func theFaceSaysWhatTheAskSays() {
         let face = AskFace(ask(), look: .asking)
         #expect(face.headline == "Hey, can you sign in to Google Chrome?")
