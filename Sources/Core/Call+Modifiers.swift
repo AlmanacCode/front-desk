@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
-/// The person's held Shift, Control, Option, Command or Fn belongs to the whole Mac: an app reads
+/// The person's held Shift, Control, Option or Command belongs to the whole Mac: an app reads
 /// it while it handles the agent's input (Option for a button's other action, Shift to extend a
 /// selection, Command to open a link in a new window), whatever flags the input itself carries.
 /// So an input waits for the person to let go, for at most `Timing.heldModifierWait`, and then

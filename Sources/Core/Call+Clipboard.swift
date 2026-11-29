@@ -45,8 +45,15 @@ extension Call {
             }
         }
         guard count != before.count else { return false }
-        // The person copied something themselves meanwhile: theirs stays.
-        if let last = mac.lastUserInputAnywhere(), last.at >= before.at { return true }
+        // The person was at work meanwhile and may have copied something themselves: putting back
+        // the older clipboard could lose that, so it stays as it is, and both are told.
+        if let last = mac.lastUserInputAnywhere(), last.at >= before.at {
+            run.notes.append(
+                "The person was using the Mac while this ran, and the clipboard changed; Front Desk left it as it "
+                    + "is. It may hold what the app copied.")
+            await sessions.note(.clipboardChanged, app: focus.app.name, session: session)
+            return true
+        }
         if before.copies, let kept = before.kept {
             // A file or a picture can only be pasted from the clipboard itself, so a copy of one stays
             // there for the agent's paste, and the person is told.

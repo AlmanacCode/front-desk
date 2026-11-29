@@ -162,6 +162,22 @@ final class FakeClipboard: Sendable {
         #expect(await engine.inputs.last == .key(Self.paste))
     }
 
+    /// The person at work during the copy may have copied something themselves: their clipboard is
+    /// left as it is rather than put back to an older one, and both the agent and Recently are told.
+    @Test func whileThePersonWorksTheClipboardIsLeftAndTold() async {
+        let clipboard = FakeClipboard(text: "older")
+        var (engine, sessions, mac) = await setUp(clipboard)
+        mac.lastUserInputAnywhere = { UserInput(at: .now, typing: true) }
+        await engine.during { clipboard.write("newer") }
+        let reply = await call(
+            [line("key cmd+c", .key(chords: [Self.copy]))], engine: engine, sessions: sessions, mac: mac
+        )
+        .run()
+        #expect(clipboard.restores == 0)
+        #expect(clipboard.text == "newer")
+        #expect(reply.output.contains("left it as it is"))
+    }
+
     /// Edit > Copy is a copy too.
     @Test func aMenuCopyIsKeptApart() async {
         let clipboard = FakeClipboard(text: "mine")

@@ -12,8 +12,8 @@ public struct MacState: Sendable, Equatable {
     /// layout. It turns key presses into its own text in an app behind too, so text goes in by an
     /// exact insert instead of keys.
     public let inputMethod: String?
-    /// Whether the person is holding Shift, Control, Option, Command or Fn: every app sees those as
-    /// held while it handles an input, the agent's too.
+    /// Whether the person is holding Shift, Control, Option or Command: every app sees those as held
+    /// while it handles an input, the agent's too.
     public let modifiersHeld: Bool
 
     public init(

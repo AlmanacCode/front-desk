@@ -20,12 +20,13 @@ enum MacStatus {
     }
 
     /// A modifier counts as held when the keyboard's state says so and one of its keys is down: a
-    /// flag left in the state by a key that is up (a function key's Fn) is no key of the person's.
+    /// flag left in the state by a key that is up is no key of the person's. Fn is left out: apps
+    /// hardly read it, and dictation tools are held on it for as long as the person speaks.
     private static func modifiersHeld() -> Bool {
-        let flags: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn]
+        let flags: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
         guard !CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: flags) else { return false }
-        // Left and right Shift, Control, Option and Command, and Fn.
-        let keys: [CGKeyCode] = [56, 60, 59, 62, 58, 61, 55, 54, 63]
+        // Left and right Shift, Control, Option and Command.
+        let keys: [CGKeyCode] = [56, 60, 59, 62, 58, 61, 55, 54]
         return keys.contains { CGEventSource.keyState(.combinedSessionState, key: $0) }
     }
 
