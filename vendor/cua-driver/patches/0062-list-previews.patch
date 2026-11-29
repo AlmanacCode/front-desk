@@ -4,7 +4,7 @@ Date: Sun, 29 Nov 2026 06:29:28 -0800
 Subject: [PATCH] Limit tree walks per list and report omitted children
 
 ---
- .../crates/cua-driver-contract/src/windows.rs |   2 +
+ .../crates/cua-driver-contract/src/windows.rs |   3 +
  .../rust/crates/cua-driver-core/src/tool.rs   |   1 +
  .../cua-driver-core/src/ui_tree_revision.rs   |   1 +
  .../cua-driver-core/src/window_state_view.rs  |   3 +
@@ -14,21 +14,22 @@ Subject: [PATCH] Limit tree walks per list and report omitted children
  .../platform-macos/src/browser/setup_ui.rs    |   1 +
  .../src/tools/get_window_state.rs             |  44 +++++--
  .../src/tools/get_window_state.rs             |   1 +
- 10 files changed, 148 insertions(+), 16 deletions(-)
+ 10 files changed, 149 insertions(+), 16 deletions(-)
 
 diff --git a/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs b/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs
-index 9f78e8c..2c7ec8d 100644
+index 9f78e8c..bb7fc30 100644
 --- a/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs
 +++ b/libs/cua-driver/rust/crates/cua-driver-contract/src/windows.rs
-@@ -317,6 +317,8 @@ pub struct WindowElement {
+@@ -369,6 +369,9 @@ pub struct WindowObservation {
      /// sequence shared by `elements` and `observations`.
      #[serde(default, skip_serializing_if = "Option::is_none")]
      pub tree_order: Option<u64>,
++    /// Direct children skipped by an accessibility list preview.
 +    #[serde(default, skip_serializing_if = "Option::is_none")]
 +    pub omitted_children: Option<u64>,
-     /// macOS: AXRoleDescription, the localized role name.
+     /// macOS: AXTitle, AXDescription, AXRoleDescription, AXHelp and
+     /// AXIdentifier, which `label` folds into one string.
      #[serde(default, skip_serializing_if = "Option::is_none")]
-     pub role_description: Option<String>,
 diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs
 index 770d5c0..cdb6e98 100644
 --- a/libs/cua-driver/rust/crates/cua-driver-core/src/tool.rs
