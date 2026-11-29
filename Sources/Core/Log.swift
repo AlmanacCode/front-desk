@@ -14,6 +14,8 @@ public enum Log {
     public static let script = Logger(subsystem: subsystem, category: "script")
     public static let setup = Logger(subsystem: subsystem, category: "setup")
     public static let ui = Logger(subsystem: subsystem, category: "ui")
+    /// The agent desk (development builds, opt-in): its displays, caught windows and browser.
+    public static let desk = Logger(subsystem: subsystem, category: "desk")
     /// Set FrontDeskTiming in the host's launch arguments to collect counts and durations.
     public static let timingEnabled = UserDefaults.standard.bool(forKey: "FrontDeskTiming")
     public static let timing = Logger(subsystem: subsystem, category: "timing")

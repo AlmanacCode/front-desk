@@ -192,7 +192,7 @@ final class LiveView: NSObject {
             canSee = CGPreflightScreenCaptureAccess()
             if canSee {
                 let onScreen = WindowList.onScreen()
-                let displays = WindowList.displays()
+                let displays = WindowList.personDisplays()
                 let pointer = CGEvent(source: nil)?.location
                 let inUse = pointer.flatMap { point in displays.first { $0.contains(point) } }
                 let visible = inUse.map { [$0] } ?? displays

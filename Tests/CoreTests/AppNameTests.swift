@@ -73,6 +73,27 @@ struct AppNameTests {
         #expect(selected.window == exact)
     }
 
+    /// The agent desk keeps a browser of the agents' own: an agent naming the browser gets that
+    /// process, never the person's, and nothing is launched for it.
+    @Test func theHostsOwnInstanceStandsInForThePersonsApp() async throws {
+        let engine = ScriptedEngine()
+        await engine.adding([calculator])
+        let persons = App(pid: 40, name: "Google Chrome", bundleID: "com.google.Chrome")
+        let agents = App(pid: 41, name: "Google Chrome", bundleID: "com.google.Chrome")
+        var mac = MacAccess.calm()
+        mac.runningApps = { [persons] }
+        mac.ownInstance = { $0.bundleID == "com.google.Chrome" ? agents : nil }
+        let chosen = try await AppFinder(engine: engine, mac: mac).app(
+            named: "Google Chrome", deadline: Deadline(fromNow: .seconds(1))
+        ) { _ in }
+        #expect(chosen.app.pid == agents.pid && !chosen.launched)
+        let other = try await AppFinder(engine: engine, mac: mac).app(
+            named: "Calculator", deadline: Deadline(fromNow: .seconds(1))
+        ) { _ in }
+        #expect(other.app.bundleID == "com.apple.calculator")
+        #expect(await engine.launched.isEmpty)
+    }
+
     @Test func anInvisibleMarkLeavesTheName() {
         #expect(whatsApp.name == "WhatsApp")
         #expect(DisplayName.visible("\u{2068}Founders\u{2069} ") == "Founders")

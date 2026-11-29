@@ -33,6 +33,7 @@ let package = Package(
         .executable(name: "Host", targets: ["Host"]),
         .executable(name: "Practice", targets: ["Practice"]),
         .executable(name: "Script", targets: ["Script"]),
+        .executable(name: "Desk", targets: ["Desk"]),
     ],
     // One dependency: Sparkle, the standard macOS updater (EdDSA-signed appcasts). Its binary
     // target carries a checksum, and the exact pin is recorded in Package.resolved.
@@ -51,6 +52,10 @@ let package = Package(
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         .executableTarget(name: "computer", dependencies: ["Wire"], swiftSettings: strict),
         .executableTarget(name: "Practice", swiftSettings: strict),
+        // The agent desk's display holder (development builds, opt-in). Its display classes are
+        // looked up at run time from Objective-C, so nothing links against them.
+        .target(name: "DeskDisplay", cSettings: [.unsafeFlags(["-fobjc-arc"])]),
+        .executableTarget(name: "Desk", dependencies: ["DeskDisplay", "Core", "Wire"], swiftSettings: strict),
         .executableTarget(
             name: "Script", dependencies: ["Wire"], swiftSettings: strict,
             linkerSettings: [.unsafeFlags(runnerSections), .linkedFramework("JavaScriptCore")]),

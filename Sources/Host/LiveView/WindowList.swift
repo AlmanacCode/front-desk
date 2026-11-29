@@ -41,6 +41,20 @@ enum WindowList {
         return ids.prefix(Int(count)).map(CGDisplayBounds)
     }
 
+    /// The person's displays: every display but the agent desk's, which only software sees. A window
+    /// there is out of the person's sight, so the live view shows it.
+    static func personDisplays() -> [CGRect] {
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).filter { !isDesk($0) }.map(CGDisplayBounds)
+    }
+
+    static func isDesk(_ display: CGDirectDisplayID) -> Bool {
+        CGDisplayVendorNumber(display) == DeskPlan.vendor && CGDisplayModelNumber(display) == DeskPlan.product
+    }
+
     /// A pixel route needs a current, unscaled WindowServer presentation on an active display.
     static func pointsMiss(_ target: Window) -> PointsMiss? {
         guard

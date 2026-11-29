@@ -97,6 +97,11 @@ timers; it reaches the Mac only through the host, on an inherited socket.
 **`Sources/Practice`**: a tiny app with its own bundle ID, so setup's practice run never needs an
 exception to "agents are kept out of Front Desk".
 
+**`Sources/Desk`** and **`Sources/DeskDisplay`**: the agent desk's display holder
+(`Contents/Helpers/agent-desk`, development builds only), one process per virtual display, and
+the Objective-C wrapper that finds the display classes at run time. The host side is
+`Host/Desk/`. An opt-in experiment; see [docs/agent-desk.md](docs/agent-desk.md).
+
 **`Tests/`**: one target per module, swift-testing. `Tests/Transcripts` holds golden JSONL
 exchanges: the wire contract. `Tests/EngineTests/Replies` holds recorded engine replies and
 `Goldens` the state text rendered from them.
