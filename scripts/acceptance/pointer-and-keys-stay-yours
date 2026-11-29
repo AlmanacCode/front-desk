@@ -406,7 +406,7 @@ if person_in_front K; then
     [[ $marked == - ]] || fail K "with $source the agent's text was left composing ($marked)"
   done
   "$helpers" input-source "$source_before" > /dev/null
-  passed "K the agent's text is exact under Dvorak, Devanagari and Japanese input"
+  passed "K the agent's text is exact under every input source that could be turned on"
 fi
 
 echo "Front during the run:"
