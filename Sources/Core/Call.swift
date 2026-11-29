@@ -261,9 +261,11 @@ public struct Call: Sendable {
             if mac.windowExists(window) == false { throw EngineError.refused(.windowGone) }
             throw EngineError.refused(reason)
         }
-        run.trace.add("read", since: readStarted, now: clock.now())
+        let collected = clock.now()
+        run.trace.add("read", since: readStarted, now: collected)
         let revision = Revision(read, previous: run.state.revisions[window], ids: &run.state.ids, cut: cutValue)
         run.state.store(revision)
+        if Log.timingEnabled { run.trace.add("revision", since: collected, now: clock.now()) }
         return revision
     }
 

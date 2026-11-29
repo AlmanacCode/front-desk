@@ -78,3 +78,6 @@ sample, then clears the fixture outside the sample. The direct MCP arm keeps
 one stdio process open and measures the RPC without an agent. To see the host's
 read, input and settle phases, launch Dev with `--for-agent -FrontDeskTiming YES`
 and collect `log stream --level info --predicate 'category == "timing"'`.
+For a single-click script, `call js.click` measures the action and
+`call js.reply` measures preparation of the final reply, including any window
+read after the action. The benchmark measures the full round trip.

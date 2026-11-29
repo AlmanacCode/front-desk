@@ -168,6 +168,11 @@ extension Call {
             await handBack(&run)
             return RunReply(output: "", ran: run.script.actions.map(\.line), problem: problem)
         }
+        // A script returns the final window state after its last operation has already been timed.
+        if Log.timingEnabled {
+            run.trace = CallTrace()
+            run.started = clock.now()
+        }
         var focuses = run.script.acted
         let failedFocus = run.script.failedFocus
         if let problem, Self.showsStateAfter.contains(problem.type), let failedFocus {
@@ -226,6 +231,7 @@ extension Call {
         if let valueText { printed.append(valueText) }
         let output = fit(notes: notes, printed: printed, tail: tail)
         await sessions.checkIn(session, state: run.state, at: clock.now())
+        if Log.timingEnabled { logTiming(run, what: "js.reply", output: output, problem: problem) }
         return RunReply(
             output: output, ran: run.script.actions.map(\.line), screenshot: run.screenshot, problem: problem,
             value: value, images: run.script.images.isEmpty ? nil : run.script.images)
