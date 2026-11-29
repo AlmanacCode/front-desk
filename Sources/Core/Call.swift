@@ -157,7 +157,7 @@ public struct Call: Sendable {
                     await stoppedMeanwhile(error)
                     ? SessionError.stopped.problem
                     : Self.problem(
-                        for: error, line: number, app: run.state.current?.app.name, presence: mac.presence())
+                        for: error, line: number, app: run.state.current?.app.name, presence: presence())
                 if problem.type == .outcomeUnknown {
                     await sessions.note(.mayNotHaveRun, app: run.state.current?.app.name, session: session)
                 }

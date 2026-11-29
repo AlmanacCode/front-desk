@@ -149,4 +149,15 @@ extension Call {
             + (focus.pid == focus.app.pid ? [] : [mac.lastUserInput(focus.pid)])
         return inputs.compactMap { $0 }.max { $0.at < $1.at }
     }
+
+    /// Whether the person is at the Mac: their last input as the activity tap attributes it (never
+    /// an agent's or another tool's posted events), else the hardware idle time.
+    func presence() -> Presence {
+        let idle = lastUserInputAnywhereIdle() ?? mac.personIdle()
+        return Presence.of(screen: mac.macState().screen, idle: idle)
+    }
+
+    private func lastUserInputAnywhereIdle() -> Duration? {
+        mac.lastUserInputAnywhere().map { clock.now() - $0.at }
+    }
 }

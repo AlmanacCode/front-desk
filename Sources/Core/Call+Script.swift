@@ -106,7 +106,7 @@ extension Call {
             let problem =
                 await stoppedMeanwhile(error)
                 ? SessionError.stopped.problem
-                : Self.problem(for: error, line: nil, app: run.state.current?.app.name, presence: mac.presence())
+                : Self.problem(for: error, line: nil, app: run.state.current?.app.name, presence: presence())
             if let command, command.acts, problem.effect == .unknown, let app = run.state.current?.app.name {
                 run.script.actions.append(ScriptProgress.Action(line: command.line, app: app, outcomeUnknown: true))
             }

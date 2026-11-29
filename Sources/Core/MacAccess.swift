@@ -32,8 +32,9 @@ public struct MacAccess: Sendable {
     public var lastUserInput: @Sendable (_ pid: Int32) -> UserInput?
     /// The user's last click, scroll or key press in any app, never Front Desk's own.
     public var lastUserInputAnywhere: @Sendable () -> UserInput?
-    /// How long since the person's own hardware last sent input (mouse, trackpad, keyboard), from
-    /// before Front Desk started too. Agents' input never counts: it is never hardware input.
+    /// How long since the Mac's hardware last sent input (mouse, trackpad, keyboard), from before
+    /// Front Desk started too. Events other processes post at the hardware level count here, so
+    /// it only stands in for `lastUserInputAnywhere` before the activity tap has seen any input.
     public var personIdle: @Sendable () -> Duration?
     /// The app's windows as Accessibility reads them: titles, and which window each sheet belongs
     /// to.
@@ -112,10 +113,6 @@ public struct MacAccess: Sendable {
         self.personIdle = personIdle
     }
 
-    /// Whether the person is at the Mac.
-    public func presence() -> Presence {
-        Presence.of(screen: macState().screen, idle: personIdle())
-    }
 }
 
 /// An app's windows as Accessibility sees them, by window server number.
