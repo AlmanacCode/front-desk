@@ -179,29 +179,33 @@ extension Call {
         }
 
         run.acted = true
-        let observingAt = clock.now()
-        let after: Revision?
-        do {
-            (_, after) = try await look(&run, exactWindow: false)
-        } catch {
-            if await stoppedMeanwhile(error) { throw SessionError.stopped }
-            throw EngineError.deliveryUnconfirmed
-        }
-        let focusedAfter = if let after { await mac.focus(after.window) } else { FocusReading.none }
-        let personActed = lastUserInput(focus).map { $0.at >= sentAt } == true
-        let observed = Self.confirms(
-            effect, navigation: readsNavigation, before: before, after: after,
-            focusedBefore: focusedBefore, focusedAfter: focusedAfter)
-        guard observed && !personActed else {
-            if !observed {
-                run.notes.append(
-                    readsNavigation
-                        ? "The window did not show a new destination."
-                        : "The window did not show a change that confirms the action.")
+        // A web view can go quiet before its new title or URL reaches Accessibility.
+        // One more observation can confirm navigation; the input is already spent.
+        for _ in 0..<(readsNavigation ? 2 : 1) {
+            let observingAt = clock.now()
+            let after: Revision?
+            do {
+                (_, after) = try await look(&run, exactWindow: false)
+            } catch {
+                if await stoppedMeanwhile(error) { throw SessionError.stopped }
+                throw EngineError.deliveryUnconfirmed
             }
-            throw EngineError.deliveryUnconfirmed
+            let focusedAfter = if let after { await mac.focus(after.window) } else { FocusReading.none }
+            if lastUserInput(focus).map({ $0.at >= sentAt }) == true { throw EngineError.deliveryUnconfirmed }
+            if Self.confirms(
+                effect, navigation: readsNavigation, before: before, after: after,
+                focusedBefore: focusedBefore, focusedAfter: focusedAfter)
+            {
+                run.finalObservation = (observingAt, focusedAfter)
+                return
+            }
+            if deadline.remaining <= Timing.lineReserve { break }
         }
-        run.finalObservation = (observingAt, focusedAfter)
+        run.notes.append(
+            readsNavigation
+                ? "The window did not show a new destination."
+                : "The window did not show a change that confirms the action.")
+        throw EngineError.deliveryUnconfirmed
     }
 
     /// A selected row in a web sidebar can change while the main view stays on the same page.

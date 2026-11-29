@@ -76,6 +76,27 @@ struct CallTests {
         #expect(await engine.inputs.count == 2)
     }
 
+    @Test func aWebRowCanNavigateAfterTheFirstObservation() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let row = Element(
+            role: "AXRow", identity: ElementIdentity("row"), locator: ElementLocator("row"),
+            roleDescription: "row", title: "Second page")
+        let web = Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [row])
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(onInput: 0, web)
+        _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
+            .run()
+        await engine.changingTitleOnNextInput(to: "Second page", afterFirstRead: true)
+
+        let click = line("click 5", .click(target: .element(id: ElementID(5)), options: Click()))
+        let reply = await call([click], engine: engine, sessions: sessions).run()
+
+        #expect(reply.problem == nil)
+        #expect(reply.output.contains("Second page"))
+        #expect(await engine.inputs.count == 2)
+    }
+
     @Test func typingWithAnUnverifiedReceiptSucceedsWhenTheFocusedValueChanges() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))

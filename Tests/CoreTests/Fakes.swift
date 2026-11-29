@@ -26,6 +26,8 @@ actor ScriptedEngine: Engine {
     var listedTitle: String?
     private var observedTitle: String?
     private var nextTitle: String?
+    private var deferredTitle: String?
+    private var deferTitleOnInput = false
     var windowReads = 0
     var lastReadBudget = Duration.zero
     var launched: [App] = []
@@ -92,7 +94,10 @@ actor ScriptedEngine: Engine {
     func opening(_ window: WindowListing) { opensOnNextInput = window }
 
     func listing(title: String) { listedTitle = title }
-    func changingTitleOnNextInput(to title: String) { nextTitle = title }
+    func changingTitleOnNextInput(to title: String, afterFirstRead: Bool = false) {
+        nextTitle = title
+        deferTitleOnInput = afterFirstRead
+    }
 
     func launch(_ app: App, deadline: Deadline) async throws(EngineError) -> App {
         launched.append(app)
@@ -122,6 +127,12 @@ actor ScriptedEngine: Engine {
                 roleDescription: "standard window",
                 title: window.title)
             return WindowRead(window: window, appName: "Notes", roots: [other], lineage: "one")
+        }
+        defer {
+            if let deferredTitle {
+                observedTitle = deferredTitle
+                self.deferredTitle = nil
+            }
         }
         let shown = observedTitle.map {
             Window(pid: window.pid, number: window.number, title: $0, frame: window.frame)
@@ -158,7 +169,11 @@ actor ScriptedEngine: Engine {
         let result = failure.flatMap { $0.index == inputs.count ? $0.error : nil }
         if let result, result != .effectUnverified { throw result }
         if let nextTitle {
-            observedTitle = nextTitle
+            if deferTitleOnInput {
+                deferredTitle = nextTitle
+            } else {
+                observedTitle = nextTitle
+            }
             self.nextTitle = nil
         }
         if let opened = opensOnNextInput {
