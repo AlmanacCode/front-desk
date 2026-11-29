@@ -182,12 +182,15 @@ struct Doctor: Sendable {
         case .otherUser:
             lines.append("✗ Screen: another user is using it. Agents can't use apps until the user switches back.")
         }
+        lines.append(
+            "✓ Display: stays on while an agent works in an app"
+                + (safety.displayAwake ? " (an agent is working now)" : " (no agent is working now)"))
         return lines
     }
 
     /// The live safety checks, as the report shows them.
     static func safety(
-        shortcut: StopShortcutState, tap: UserActivityTap, mac: MacState, keyboard: KeyboardState
+        shortcut: StopShortcutState, tap: UserActivityTap, mac: MacState, keyboard: KeyboardState, displayAwake: Bool
     ) -> SafetyStatus {
         let holder: String?
         let secure: Bool
@@ -198,7 +201,7 @@ struct Doctor: Sendable {
         return SafetyStatus(
             stopShortcut: shortcut, activity: tap.state(trusted: AXIsProcessTrusted(), secureInput: secure),
             secureInput: secure,
-            secureInputHolder: holder, screen: mac.screen, keyboard: keyboard)
+            secureInputHolder: holder, screen: mac.screen, keyboard: keyboard, displayAwake: displayAwake)
     }
 
     private static var macOSVersion: String {

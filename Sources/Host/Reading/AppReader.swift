@@ -44,6 +44,18 @@ enum AppReader {
         }
     }
 
+    /// The app's focused window when Accessibility marks it modal. AppKit makes an app-modal
+    /// window the app's key window for as long as it runs, so the focused window is the one to ask.
+    static func modalWindow(_ pid: Int32) async -> Int? {
+        await onQueue {
+            let read = Read()
+            guard let window: AXUIElement = read.attribute(application(pid), kAXFocusedWindowAttribute),
+                (read.attribute(window, kAXModalAttribute) as Bool?) == true
+            else { return nil }
+            return read.id(window)
+        }
+    }
+
     static func isMinimized(_ target: Window) async -> Bool? {
         await onQueue {
             let read = Read()

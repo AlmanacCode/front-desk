@@ -21,10 +21,13 @@ extension Call {
             } catch {
                 Log.sessions.error(
                     "Could not read the state after a call: \(String(describing: error), privacy: .private)")
-                if failed?.type == .outcomeUnknown,
-                    case EngineError.refused(.windowGone) = error
-                {
-                    parts.append("The window used for the action is closed.")
+                if failed?.type == .outcomeUnknown, case EngineError.refused(let refusal) = error {
+                    let app = run.state.current.map { ElementText.clean($0.app.name) } ?? "The app"
+                    switch refusal {
+                    case .windowGone: parts.append("The window used for the action is closed.")
+                    case .appGone: parts.append("\(app) is no longer running.")
+                    default: break
+                    }
                 }
                 if failed == nil {
                     if await stoppedMeanwhile(error), run.acted {
@@ -160,6 +163,14 @@ extension Call {
                 focus = moved(focus, to: shown, &run)
             }
             run.trace.add("windows-after", since: finding, now: clock.now())
+        }
+        // A dialog that blocks the app is what a person sees of it, wherever it opened from: an
+        // earlier action, the app itself between calls, or the user.
+        if !exactWindow, let dialog = await mac.modalWindow(focus.app.pid), dialog != focus.window?.number,
+            let shown = try await finder.appWindows(of: focus.app.pid, deadline: deadline).all
+                .first(where: { $0.window.number == dialog })
+        {
+            focus = moved(focus, to: shown.window, &run)
         }
         guard let window = focus.window else { return (focus, nil) }
         let readLimit =

@@ -23,6 +23,9 @@ public struct EngineLaunch: Sendable, Equatable {
     /// The child's home and data folder, inside the host's own support folder, so it never shares
     /// settings with a standalone cua-driver install and writes nothing into the user's home.
     public let home: URL
+    /// The user's own Applications folder. The child lists `~/Applications` among the installed
+    /// apps, and its `~` is `home`, so a link there stands in for the user's folder.
+    public let userApplications: URL
     /// The host's own environment, from which only `inheritedVariables` pass through.
     public let hostEnvironment: [String: String]
 
@@ -31,13 +34,33 @@ public struct EngineLaunch: Sendable, Equatable {
         hostBundleID: String,
         hostPID: Int32,
         home: URL,
+        userApplications: URL,
         hostEnvironment: [String: String]
     ) {
         self.executable = executable
         self.hostBundleID = hostBundleID
         self.hostPID = hostPID
         self.home = home
+        self.userApplications = userApplications
         self.hostEnvironment = hostEnvironment
+    }
+
+    /// Where the child finds the user's Applications folder.
+    var applicationsLink: URL { home.appending(path: "Applications") }
+
+    /// Points the child's `~/Applications` at the user's. Without it, an app installed only for
+    /// this user (a web app, a game, a per-user install) is "not installed" until it is running,
+    /// so `app` cannot open it. The child only lists the folder; nothing is written through it.
+    func linkUserApplications(_ files: FileManager = .default) throws {
+        let link = applicationsLink.path(percentEncoded: false)
+        let target = userApplications.path(percentEncoded: false)
+        do {
+            guard try files.destinationOfSymbolicLink(atPath: link) != target else { return }
+            try files.removeItem(atPath: link)
+        } catch CocoaError.fileReadNoSuchFile {
+            // No link yet.
+        }
+        try files.createSymbolicLink(atPath: link, withDestinationPath: target)
     }
 
     /// The daemon's socket: short, so it fits `sun_path` under any home folder that fits the host's.
@@ -91,7 +114,8 @@ public struct EngineLaunch: Sendable, Equatable {
                 // Updates come only with a new Front Desk build.
                 "CUA_DRIVER_RS_UPDATE_CHECK": "0",
                 // Otherwise it holds a display assertion under its own name for minutes after each
-                // call; the host holds its own, named for Front Desk, while agents work.
+                // call; the host keeps the display awake under its own name while a session holds
+                // an app (`KeepAwake`).
                 "CUA_DRIVER_KEEP_DISPLAY_AWAKE": "0",
                 // Its scripts would call it directly, past Stop, the user's turn and kept-out apps.
                 "CUA_DRIVER_DISABLE_RUN_SCRIPT": "1",

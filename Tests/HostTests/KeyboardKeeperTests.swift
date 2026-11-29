@@ -158,7 +158,7 @@ struct KeyboardKeeperTests {
         ] {
             let safety = SafetyStatus(
                 stopShortcut: .ready, activity: .ready, secureInput: false, secureInputHolder: nil, screen: .unlocked,
-                keyboard: state)
+                keyboard: state, displayAwake: false)
             let text = Doctor.text(
                 host: host, bundleID: "b", macOS: "14.6.0", permissions: on, engine: ready, safety: safety)
             #expect(text.contains(line))

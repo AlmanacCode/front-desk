@@ -19,6 +19,9 @@ public actor Sessions {
     private var records: [SessionKey: Record] = [:]
     /// Whether an agent process still runs. An exited agent's turn is certainly over.
     private let alive: @Sendable (ProcessIdentity) -> Bool
+    /// Whether an app's process still runs. A session cannot be working in an app that quit, and
+    /// the same app opened again is a new process the session takes anew.
+    private let running: @Sendable (Int32) -> Bool
     /// Which session holds each app, by the app's pid. One at a time: two agents typing into one
     /// window would corrupt both their tasks.
     private var holders: [Int32: SessionKey] = [:]
@@ -54,12 +57,14 @@ public actor Sessions {
 
     public init(
         stops: StopSwitch, protection: ProtectedApps, savedIDs: SavedElementIDs = SavedElementIDs(file: nil),
-        alive: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true }
+        alive: @escaping @Sendable (ProcessIdentity) -> Bool = { _ in true },
+        running: @escaping @Sendable (Int32) -> Bool = { _ in true }
     ) {
         self.stops = stops
         self.protection = protection
         self.savedIDs = savedIDs
         self.alive = alive
+        self.running = running
         (events, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
     }
 
@@ -254,10 +259,10 @@ public actor Sessions {
         }
     }
 
-    /// Releases sessions idle for `Timing.idleRelease`, and the apps whose every user process has
-    /// exited; forgets sessions idle for `Timing.sessionRecord`, and lifts Stops whose agent went
-    /// quiet. A session in the middle of a call is never released: a call may wait minutes for the
-    /// user.
+    /// Releases sessions idle for `Timing.idleRelease`, the apps whose every user process has
+    /// exited, and the apps that quit; forgets sessions idle for `Timing.sessionRecord`, and lifts
+    /// Stops whose agent went quiet. A session in the middle of a call is never released: a call
+    /// may wait minutes for the user.
     public func sweep(at now: ContinuousClock.Instant) {
         stops.clearExpired(at: now)
         for (key, record) in records where !record.apps.isEmpty && !record.busy {
@@ -267,6 +272,8 @@ public actor Sessions {
             } else {
                 let exited = Set(record.users.values.joined().filter { !alive($0) })
                 if !exited.isEmpty { release(key, leaving: exited) }
+                let quit = Set(record.apps.map(\.pid).filter { !running($0) })
+                if !quit.isEmpty { release(key, only: quit) }
             }
         }
         for (key, record) in records where now - record.lastCall >= Timing.sessionRecord && !record.busy {
@@ -303,11 +310,15 @@ public actor Sessions {
     }
 
     /// Lets go of the session's apps: every one, or, `leaving` some processes, those no other
-    /// process of the session still uses. The cursor ends with the last app.
+    /// process of the session still uses, or `only` the apps with these pids. The cursor ends with
+    /// the last app.
     @discardableResult
-    private func release(_ session: SessionKey, leaving processes: Set<ProcessIdentity>? = nil) -> [App] {
+    private func release(
+        _ session: SessionKey, leaving processes: Set<ProcessIdentity>? = nil, only pids: Set<Int32>? = nil
+    ) -> [App] {
         guard let record = records[session] else { return [] }
         var apps = record.apps
+        if let pids { apps = apps.filter { pids.contains($0.pid) } }
         if let processes {
             for app in record.apps {
                 records[session]?.users[app.pid]?.subtract(processes)

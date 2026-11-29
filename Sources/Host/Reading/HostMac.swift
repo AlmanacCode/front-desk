@@ -55,6 +55,7 @@ enum HostMac {
                 if placement == .notOnScreen, await AppReader.isMinimized(window) == true { return .minimized }
                 return placement
             },
+            modalWindow: { await AppReader.modalWindow($0) },
             windowExists: { WindowList.exists($0.number, ownedBy: $0.pid) },
             onScreenWindows: { pid in
                 Set(WindowList.onScreen().lazy.filter { $0.pid == pid && $0.layer == 0 }.map(\.number))
