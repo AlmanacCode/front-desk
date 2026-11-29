@@ -17,17 +17,17 @@ import Core
 /// does, left the person's app behind for up to 2 s.
 ///
 /// The agents' doing: an app an agent sent input to recently (`KeyboardKeeper` keeps those), an app
-/// Front Desk opened, or an app that started within `Timing.launchWatch` of an agent's input. Only
-/// ordinary apps are put back: a security prompt or another system agent that comes forward stays.
+/// Front Desk opened, or an app that started within `Timing.launchWatch` while an agent was at
+/// work. Only ordinary apps are put back: a security prompt or another system agent that comes
+/// forward stays. With no ordinary app of the person's in front there is nothing to put back.
 @MainActor
 final class FrontKeeper {
     private let keyboard: KeyboardKeeper
-    /// The app the person last had in front.
+    /// The ordinary app the person last had in front. Nil while none is (only the login window, say):
+    /// then any app may take the front, and there is nothing of theirs to put back.
     private var person: NSRunningApplication?
     /// Apps Front Desk opened, until when, and what to do if one comes forward by itself.
     private var opened: [Int32: (until: ContinuousClock.Instant, cameForward: () -> Void)] = [:]
-    /// Apps that started soon after an agent's input, until when they count as its doing.
-    private var started: [Int32: ContinuousClock.Instant] = [:]
     /// Apps Front Desk itself is bringing forward because the person asked, until when.
     private var expected: [Int32: ContinuousClock.Instant] = [:]
     private var observers: [any NSObjectProtocol] = []
@@ -38,7 +38,7 @@ final class FrontKeeper {
 
     func start() {
         guard observers.isEmpty else { return }
-        person = NSWorkspace.shared.frontmostApplication
+        person = NSWorkspace.shared.frontmostApplication.flatMap { $0.activationPolicy == .regular ? $0 : nil }
         let center = NSWorkspace.shared.notificationCenter
         observers.append(
             center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) {
@@ -48,14 +48,6 @@ final class FrontKeeper {
                 }
                 let taker = FrontTaker.of(sinceClick: Self.sinceClick(), sinceKey: Self.sinceKey())
                 MainActor.assumeIsolated { self?.cameForward(app, taker: taker) }
-            })
-        observers.append(
-            center.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) {
-                [weak self] note in
-                guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
-                    return
-                }
-                MainActor.assumeIsolated { self?.didStart(app) }
             })
     }
 
@@ -71,22 +63,22 @@ final class FrontKeeper {
         expected[pid] = .now + Timing.ownActivation
     }
 
-    private func didStart(_ app: NSRunningApplication) {
-        guard let input = keyboard.lastAgentInput(), ContinuousClock.now - input < Timing.launchWatch else { return }
-        started[app.processIdentifier] = .now + Timing.launchWatch
-    }
-
     private func cameForward(_ app: NSRunningApplication, taker: FrontTaker) {
         let now = ContinuousClock.now
         opened = opened.filter { $0.value.until > now }
-        started = started.filter { $0.value > now }
         expected = expected.filter { $0.value > now }
         let pid = app.processIdentifier
-        let agents = opened[pid] != nil || started[pid] != nil || keyboard.agentUsed(pid)
+        // macOS says an app finished launching only after it may already have taken the front, so
+        // its own launch date is read instead: one that started while an agent was at work.
+        let startedMeanwhile =
+            keyboard.lastAgentInput() != nil
+            && app.launchDate.map { Date().timeIntervalSince($0) < Timing.launchWatch.timeInterval } == true
+        let agents = opened[pid] != nil || startedMeanwhile || keyboard.agentUsed(pid)
         let taker = expected.removeValue(forKey: pid) != nil ? .person : taker
-        switch Self.response(agents: agents, taker: taker, ordinary: app.activationPolicy == .regular) {
+        let ordinary = app.activationPolicy == .regular
+        switch Self.response(agents: agents, taker: taker, ordinary: ordinary) {
         case .personsChoice:
-            person = app
+            if ordinary { person = app }
             return
         case .leave:
             return
