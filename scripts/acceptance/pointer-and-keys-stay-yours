@@ -1,0 +1,388 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# Acceptance for "the person's mouse, keyboard and clipboard stay theirs, and agent input never
+# mixes with theirs". An agent works in Echo Pad, behind; the person works in Typing Target, in
+# front, through hardware-level input the script posts. Both apps log every event they receive, so
+# each case checks, exactly:
+#   - no event of the agent's reaches the person's app, and none of the person's reaches the agent's;
+#   - the agent's keys carry only the modifiers the agent asked for, while the person holds theirs,
+#     and the person's keys carry none of the agent's;
+#   - the pointer never moves, the menu bar and the front app never change, for agent input;
+#   - the person's clicks are never doubled, swallowed or redirected while an agent click is in
+#     flight; their drag, scroll and open menu go on undisturbed;
+#   - the person's clipboard is the same after an agent copies; typed text is exact under other
+#     keyboard layouts and input methods; nothing is typed while the person is in a password field.
+#
+# Like keyboard-stays-yours, it posts input as the person, so it runs ONLY in a macOS account made
+# for testing, a VM, or a session the owner has explicitly lent: create the marker below, remove it
+# after. The person's input goes only to its own stand-ins (the helpers refuse otherwise). It changes
+# the input source and Caps Lock for some cases and puts both back; the person's clipboard is kept in
+# memory around the copy case and put back exactly.
+#
+# With Stage Manager on, a window behind the person's is drawn only as a picture in the strip, and
+# pixel input to it is refused. The person's stand-in is therefore an accessory app (it does not
+# change the stage), and with a second display Echo Pad opens there.
+#
+# Run:  scripts/acceptance/pointer-and-keys-stay-yours     (about three minutes)
+# Each check prints PASS, FAIL or GAP (a measurement the run could not make, never a pass).
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+
+marker="$HOME/.front-desk-acceptance-account"
+if [[ ! -f $marker ]]; then
+  echo "pointer-and-keys-stay-yours: no $marker. Run this only in a macOS account made for testing." >&2
+  exit 77
+fi
+if [[ $(stat -f %Su /dev/console) != "$(id -un)" ]]; then
+  echo "pointer-and-keys-stay-yours: $(id -un) is not the account on screen. Switch to it first." >&2
+  exit 77
+fi
+command -v computer > /dev/null || { echo "pointer-and-keys-stay-yours: no computer command" >&2; exit 69; }
+
+work=$(mktemp -d)
+log="$work/log"
+mkdir -p "$log"
+export FD_ACCEPTANCE_LOG="$log"
+failures=0
+gaps=0
+pass() { echo "PASS $1"; }
+# A case passes only when none of its checks failed.
+begin() { case_failures=$failures; start=$(ms); }
+passed() { [[ $failures -eq $case_failures ]] && pass "$1"; }
+fail() { echo "FAIL $1: $2"; failures=$((failures + 1)); }
+gap() { echo "GAP  $1: $2"; gaps=$((gaps + 1)); }
+
+helpers="$work/helpers"
+cp scripts/acceptance/Helpers.swift "$work/main.swift"
+xcrun swiftc -O -o "$helpers" "$work/main.swift" scripts/acceptance/InputEcho.swift || exit 70
+bundle() { # name id [accessory]
+  local app="$work/$1.app"
+  mkdir -p "$app/Contents/MacOS"
+  cp "$helpers" "$app/Contents/MacOS/$1"
+  cat > "$app/Contents/Info.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>$2</string><key>CFBundleName</key><string>$1</string>
+<key>CFBundleExecutable</key><string>$1</string><key>CFBundlePackageType</key><string>APPL</string>
+$([[ ${3:-} == accessory ]] && echo "<key>LSUIElement</key><true/>")
+<key>LSEnvironment</key><dict><key>FD_ACCEPTANCE_LOG</key><string>$log</string></dict>
+</dict></plist>
+PLIST
+  codesign -s - -f "$app" 2> /dev/null
+}
+bundle "Typing Target" local.acceptance.typingtarget accessory
+bundle "Echo Pad" local.acceptance.echopad
+
+source_before=$("$helpers" input-source)
+caps_before=$("$helpers" caps)
+cleanup() {
+  "$helpers" input-source "$source_before" > /dev/null
+  for id in com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese com.apple.inputmethod.Kotoeri.RomajiTyping \
+    com.apple.keylayout.Dvorak com.apple.keylayout.Devanagari-QWERTY; do
+    [[ $id == "$source_before" ]] || "$helpers" input-source-off "$id"
+  done
+  "$helpers" caps "$caps_before" > /dev/null
+  kill "$watcher" "$sampler" 2> /dev/null
+  pkill -f "$work/Typing Target.app" 2> /dev/null
+  pkill -f "$work/Echo Pad.app" 2> /dev/null
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+# Echo Pad on a second display when there is one, so Stage Manager keeps it on screen.
+open --env "ECHO_ORIGIN=$("$helpers" echo-origin)" --env ECHO_FRONT=1 "$work/Echo Pad.app"
+sleep 2
+open "$work/Typing Target.app"
+sleep 2
+target_pid=$(pgrep -f "$work/Typing Target.app" | head -1)
+echo_pid=$(pgrep -f "$work/Echo Pad.app" | head -1)
+# Opening an accessory app does not bring it forward; the person's first click into it does.
+read -r tx ty _ _ < <("$helpers" frame "$target_pid" "Typing Target")
+click_point="$((tx + 235)) $((ty + 278))" # the person's click surface, which keeps no keyboard focus
+text_point="$((tx + 250)) $((ty + 148))"  # their text view, whose context menu case H opens
+drag_from="$((tx + 40)) $((ty + 298))"
+drop_at="$((tx + 445)) $((ty + 298))"
+FD_PERSON_CLICKS_IN=1 "$helpers" hid-click $click_point
+sleep 0.5
+"$helpers" watch-front "$log/front.log" &
+watcher=$!
+"$helpers" sample "$log/sample.log" &
+sampler=$!
+
+fd() { env -u T3CODE_THREAD_ID -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=acceptance-pointer-keys computer "$@"; }
+ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
+field() { sed -n "s/.*$1=\([^ ]*\).*/\1/p"; }
+
+# The person's stand-in in front before a case.
+person_in_front() { # case
+  local front
+  for _ in 1 2 3 4 5 6; do
+    front=$("$helpers" where | field front)
+    [[ $front == "$target_pid" ]] && return 0
+    open "$work/Typing Target.app"
+    sleep 0.5
+  done
+  gap "$1" "the person's app did not stay in front"
+  return 1
+}
+
+# Lines of a log since a case began. Event lines are "ev <ms> <type> ..."; others "<kind> <ms> ...".
+since() { awk -v t="$2" '$2 + 0 >= t' "$log/$1"; }
+input_types=" 1 2 3 4 6 7 10 11 12 22 25 26 "
+crossing() { # file marker start: input events of the other side in this app
+  since "$1" "$3" | awk -v m="mk=$2" -v types="$input_types" '$1 == "ev" && index(types, " " $3 " ") && index($0, m)'
+}
+apart() { # case start: neither side's input reached the other's app
+  local agent person
+  agent=$(crossing target.log 1 "$2" | wc -l | tr -d ' ')
+  person=$(crossing echo.log 0 "$2" | wc -l | tr -d ' ')
+  [[ $agent == 0 ]] || fail "$1 apart" "$agent of the agent's events reached the person's app: $(crossing target.log 1 "$2" | head -2)"
+  [[ $person == 0 ]] || fail "$1 apart" "$person of the person's events reached the agent's app: $(crossing echo.log 0 "$2" | head -2)"
+}
+# The pointer, menu bar and front during agent-only input.
+still() { # case start
+  local moved
+  moved=$(awk -v t="$2" '$1 >= t && ($2 == "pointer" || $2 == "menubar" || $2 == "front")' "$log/sample.log")
+  [[ -z $moved ]] || fail "$1 still" "$(head -3 <<< "$moved" | tr '\n' ' ')"
+}
+# The agent's events: each key and click carries exactly `mods` (hex, high bits).
+agent_mods() { # case start allowed-regex
+  local bad
+  bad=$(since echo.log "$2" | awk '$1 == "ev" && ($3 == 10 || $3 == 1 || $3 == 3) && /mk=1/' | grep -Ev "mods=($3) ")
+  [[ -z $bad ]] || fail "$1 modifiers" "the agent's events carried other modifiers: $(head -2 <<< "$bad" | tr '\n' ' ')"
+}
+person_mods() { # case start: the person's keys and clicks carry no modifiers
+  local bad
+  bad=$(since target.log "$2" | awk '$1 == "ev" && ($3 == 10 || $3 == 1) && /mk=0/' | grep -v "mods=0 ")
+  [[ -z $bad ]] || fail "$1 modifiers" "the person's events carried modifiers: $(head -2 <<< "$bad" | tr '\n' ' ')"
+}
+last_text() { # file name: the text view's last text, unescaped enough to compare
+  since "$1" 0 | awk -v n="$2" '$1 == "text" && $3 == n' | tail -1 | cut -d' ' -f6- | sed 's/\\s/ /g'
+}
+
+state=$(fd app "Echo Pad" 2>&1)
+id_text=$(grep -m1 "Description: Echo text" <<< "$state" | awk '{print $1}')
+id_button=$(grep -m1 "button Echo$" <<< "$state" | awk '{print $1}')
+id_tall=$(grep -m1 "Description: Tall text" <<< "$state" | awk '{print $1}')
+[[ -n $id_text && -n $id_button && -n $id_tall ]] || { fail setup "Echo Pad's elements are not in the state: $state"; exit 1; }
+shot=$(fd screenshot 2>&1)
+width=$(sed -n 's/.*(\([0-9]*\)×[0-9]* pixels).*/\1/p' <<< "$shot")
+px() { python3 -c "s = ${width:-520} / 520; print(f'{round($1 * s)},{round($2 * s)}')"; }
+# The agent's keys go to its focused element; a click on its pointer surface moves that focus.
+focus_text() { fd click "$id_text" > /dev/null 2>&1; }
+pixels=true
+out=$(fd click "$(px 315 263)" 2>&1) || { [[ $out == *needs_front* ]] && pixels=false; }
+$pixels || gap pixels "Echo Pad's window is not where its picture is (Stage Manager or another desktop): $out"
+
+# A. Agent pointer and keys alone: nothing of the person's moves.
+if person_in_front A; then
+  begin
+  if $pixels; then
+    fd click "$(px 315 263)" --right > /dev/null 2>&1
+    fd key Escape > /dev/null 2>&1
+    fd click "$(px 315 263)" --double > /dev/null 2>&1
+    fd scroll "$(px 260 408)" down > /dev/null 2>&1
+    fd drag "$(px 150 263)" "$(px 450 263)" > /dev/null 2>&1
+  fi
+  fd click "$id_button" > /dev/null 2>&1
+  fd scroll "$id_tall" down 2 > /dev/null 2>&1
+  focus_text
+  fd key cmd+shift+left > /dev/null 2>&1
+  fd type "Pointer stays" > /dev/null 2>&1
+  sleep 0.3
+  still A "$start"
+  apart A "$start"
+  passed "A agent clicks, scrolls, drags and keys leave the pointer, menu bar and front alone"
+  # The app-local activation some routes use is given back once the agent goes quiet.
+  sleep 2
+  [[ $(since echo.log "$start" | awk '$1 == "active"' | tail -1 | awk '{print $3}') != 1 ]] ||
+    fail A "Echo Pad still believes it is the active app 2 s after the agent's last input"
+  [[ $(since echo.log "$start" | awk '$1 == "palette" && $3 == 1' | wc -l | tr -d ' ') == 0 ]] ||
+    fail A "Echo Pad's palette, hidden while the app is inactive, came on screen over the person's work"
+fi
+
+# B. The person holds Shift, then Command and Option, while the agent types and clicks: the agent's
+#    input carries none of them, and the person's keys none of the agent's.
+if person_in_front B; then
+  begin
+  focus_text
+  "$helpers" hid-flags shift 2.5 &
+  held=$!
+  sleep 0.4
+  fd type "abc" > /dev/null 2>&1
+  fd click "$id_button" > /dev/null 2>&1
+  fd scroll "$id_tall" down > /dev/null 2>&1
+  wait $held
+  focus_text
+  "$helpers" hid-flags cmd,option 2 &
+  held=$!
+  sleep 0.4
+  fd type "def" > /dev/null 2>&1
+  wait $held
+  agent_mods B "$start" "0"
+  # The agent's wheel events carry no modifier of the person's either.
+  bad=$(since echo.log "$start" | awk '$1 == "ev" && $3 == 22 && /mk=1/' | grep -v "mods=0 ")
+  [[ -z $bad ]] || fail B "the agent's scroll carried the person's modifiers: $(head -1 <<< "$bad")"
+  apart B "$start"
+  [[ $(last_text echo.log main) == *abc*def* ]] || fail B "Echo Pad holds \"$(last_text echo.log main)\""
+  passed "B the person's held modifiers stay out of the agent's input"
+fi
+
+# C. Caps Lock on: the agent's text is exactly what it typed.
+if person_in_front C; then
+  begin
+  fd set "$id_text" "-" > /dev/null 2>&1
+  focus_text
+  "$helpers" caps on > /dev/null
+  fd type "MiXed case" > /dev/null 2>&1
+  "$helpers" caps off > /dev/null
+  [[ $(last_text echo.log main) == *"MiXed case"* ]] || fail C "Echo Pad holds \"$(last_text echo.log main)\""
+  passed "C Caps Lock does not change the agent's text"
+fi
+
+# D. The person types throughout while the agent sends chords and text: every key of theirs lands
+#    in their app with no modifier of the agent's, and none of the agent's reaches them.
+if person_in_front D; then
+  begin
+  focus_text
+  "$helpers" hid-type "thepersontypesallthewhile" &
+  typer=$!
+  for chord in cmd+shift+left shift+right option+left cmd+a ctrl+e; do fd key "$chord" > /dev/null 2>&1; done
+  fd type "ABC" > /dev/null 2>&1
+  wait $typer || gap D "another app took the front while the person typed"
+  sleep 0.5
+  person_mods D "$start"
+  apart D "$start"
+  [[ $(last_text target.log person) == *thepersontypesallthewhile* ]] ||
+    fail D "the person's app holds \"$(last_text target.log person)\""
+  passed "D the person's typing and the agent's chords never mix"
+fi
+
+# E. The person clicks while an agent click is in flight: one click each, in its own app, never
+#    doubled or turned into a double click.
+if person_in_front E; then
+  begin
+  (sleep 0.1; "$helpers" hid-click $click_point) &
+  clicker=$!
+  if $pixels; then fd click "$(px 315 263)" > /dev/null 2>&1; else fd click "$id_button" > /dev/null 2>&1; fi
+  wait $clicker
+  fd click "$id_button" > /dev/null 2>&1
+  "$helpers" hid-click $click_point
+  sleep 0.5
+  downs=$(since target.log "$start" | awk '$1 == "ev" && $3 == 1 && /mk=0/' | wc -l | tr -d ' ')
+  ups=$(since target.log "$start" | awk '$1 == "ev" && $3 == 2 && /mk=0/' | wc -l | tr -d ' ')
+  counts=$(since target.log "$start" | awk '$1 == "ev" && $3 == 1' | field cc | sort -u | tr '\n' ' ')
+  [[ $downs == 2 && $ups == 2 ]] || fail E "the person's app got $downs downs and $ups ups for 2 clicks"
+  [[ $counts == "1 " ]] || fail E "the person's clicks had click counts $counts"
+  apart E "$start"
+  passed "E the person's clicks during agent clicks arrive once each, as single clicks"
+fi
+
+# F. The person drags and drops in their app while the agent clicks and types.
+if person_in_front F; then
+  begin
+  "$helpers" hid-drag $drag_from $drop_at 25 1200 &
+  dragger=$!
+  sleep 0.3
+  fd click "$id_button" > /dev/null 2>&1
+  focus_text
+  fd type "zz" > /dev/null 2>&1
+  wait $dragger
+  sleep 0.5
+  since target.log "$start" | grep -q "^drop .* dragged-token" ||
+    fail F "the person's drop did not land: $(since target.log "$start" | grep '^drag\|^drop' | tr '\n' ' ')"
+  apart F "$start"
+  passed "F the person's drag and drop goes on while the agent works"
+fi
+
+# G. Both scroll at once: each scroll goes only to its own app.
+if person_in_front G; then
+  begin
+  "$helpers" hid-scroll $click_point -3 15 &
+  scroller=$!
+  fd scroll "$id_tall" up > /dev/null 2>&1
+  wait $scroller
+  apart G "$start"
+  passed "G the person's and the agent's scrolls stay apart"
+fi
+
+# H. The person has a menu open in their app: agent input elsewhere does not close it.
+if person_in_front H; then
+  begin
+  "$helpers" hid-rclick $text_point
+  sleep 0.4
+  fd click "$id_button" > /dev/null 2>&1
+  focus_text
+  fd type "menu" > /dev/null 2>&1
+  ended=$(since target.log "$start" | awk '$1 == "menu" && $3 == "end"' | wc -l | tr -d ' ')
+  "$helpers" hid-keys 53
+  sleep 0.3
+  [[ $(since target.log "$start" | awk '$1 == "menu" && $3 == "begin"' | wc -l | tr -d ' ') -ge 1 ]] ||
+    gap H "the person's menu did not open"
+  [[ $ended == 0 ]] || fail H "the person's open menu closed while the agent worked"
+  passed "H the person's open menu stays open"
+fi
+
+# I. The person is in a password field (secure input): no agent text is sent at all.
+if person_in_front I; then
+  begin
+  focus_text
+  "$helpers" hid-keys 96
+  sleep 0.3
+  out=$(fd type "secret" 2>&1)
+  status=$?
+  "$helpers" hid-keys 97
+  [[ $status -ne 0 && $out == *input_blocked* ]] || fail I "type while secure input is on: exit $status: $out"
+  [[ $(last_text echo.log main) != *secret* ]] || fail I "text reached Echo Pad while secure input was on"
+  passed "I nothing is typed while the person is in a password field"
+fi
+
+# J. The agent copies in its app: the person's clipboard is exactly as it was, and the agent's
+#    paste puts in what it copied.
+if person_in_front J; then
+  begin
+  fd set "$id_text" "copy me" > /dev/null 2>&1
+  fd select "$id_text" "copy me" > /dev/null 2>&1
+  verdict=$("$helpers" clip-guard env -u T3CODE_THREAD_ID -u CLAUDE_CODE_SESSION_ID \
+    CODEX_THREAD_ID=acceptance-pointer-keys computer menu "Edit > Copy")
+  [[ $verdict == *changed=0* ]] || fail J "the agent's copy changed the person's clipboard ($verdict)"
+  fd window "Echo Pad Two" > /dev/null 2>&1
+  id_two=$(fd state 2>&1 | grep -m1 "Description: Second text" | awk '{print $1}')
+  fd click "$id_two" > /dev/null 2>&1
+  verdict=$("$helpers" clip-guard env -u T3CODE_THREAD_ID -u CLAUDE_CODE_SESSION_ID \
+    CODEX_THREAD_ID=acceptance-pointer-keys computer key cmd+v)
+  [[ $verdict == *changed=0* ]] || fail J "the agent's paste changed the person's clipboard ($verdict)"
+  [[ $(last_text echo.log two) == *"copy me"* ]] || fail J "Echo Pad Two holds \"$(last_text echo.log two)\""
+  fd window "Echo Pad" > /dev/null 2>&1
+  passed "J the agent's copy and paste leave the person's clipboard alone"
+fi
+
+# K. Other keyboard layouts and input methods: the agent's text is exact, and the person's own
+#    composing is theirs.
+if person_in_front K; then
+  begin
+  for source in com.apple.keylayout.Dvorak com.apple.keylayout.Devanagari-QWERTY \
+    com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese; do
+    [[ $source == *Kotoeri* ]] && "$helpers" input-source com.apple.inputmethod.Kotoeri.RomajiTyping > /dev/null
+    "$helpers" input-source "$source" > /dev/null || { gap K "could not select $source"; continue; }
+    sleep 0.4
+    fd set "$id_text" "-" > /dev/null 2>&1
+    focus_text
+    fd type "konnichiwa नमस्ते 42" > /dev/null 2>&1
+    got=$(last_text echo.log main)
+    [[ $got == *"konnichiwa नमस्ते 42"* ]] || fail K "with $source the agent's text is \"$got\""
+    marked=$(since echo.log 0 | awk '$1 == "text" && $3 == "main"' | tail -1 | field marked)
+    [[ $marked == - ]] || fail K "with $source the agent's text was left composing ($marked)"
+  done
+  "$helpers" input-source "$source_before" > /dev/null
+  passed "K the agent's text is exact under Dvorak, Devanagari and Japanese input"
+fi
+
+echo "Front during the run:"
+sed 's/^/  /' "$log/front.log" | tail -20
+fd end > /dev/null 2>&1
+echo "$failures failure(s), $gaps gap(s)"
+[[ $failures -eq 0 && $gaps -eq 0 ]] && echo "complete"
+exit "$failures"

@@ -50,7 +50,8 @@ gap() { echo "GAP  $1: $2"; gaps=$((gaps + 1)); }
 # The stand-ins: one binary, two app bundles (the person's app, and a sandboxed app with a Save
 # sheet, whose panel another process draws), and the helper commands.
 helpers="$work/helpers"
-xcrun swiftc -O -o "$helpers" scripts/acceptance/Helpers.swift || exit 70
+cp scripts/acceptance/Helpers.swift "$work/main.swift"
+xcrun swiftc -O -o "$helpers" "$work/main.swift" scripts/acceptance/InputEcho.swift || exit 70
 bundle() { # name id sandboxed
   local app="$work/$1.app"
   mkdir -p "$app/Contents/MacOS"

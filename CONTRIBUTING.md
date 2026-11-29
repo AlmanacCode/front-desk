@@ -62,7 +62,10 @@ Anything that sends input, brings a window forward or opens scratch apps runs on
 account made for testing (Fast User Switching, with its own switches) or a VM, never in the
 session someone is working in: one stray background key once sent its owner's typing into a
 hidden Save panel. `scripts/acceptance/keyboard-stays-yours` checks that the person's keyboard,
-front app and clipboard stay theirs; it refuses to start without that account's marker file.
+front app and clipboard stay theirs, and `scripts/acceptance/pointer-and-keys-stay-yours` that the
+person's pointer, held keys, clicks, drags, menus, clipboard and input sources stay theirs while an
+agent clicks, types and scrolls behind them; both refuse to start without that account's marker
+file.
 
 ## Style
 

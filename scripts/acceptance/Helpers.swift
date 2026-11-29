@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 //
-// Stand-ins for the acceptance run in a separate macOS account. Built by keyboard-stays-yours;
-// never run in anyone's own session. One binary, chosen by bundle id or first argument:
+// Stand-ins for the acceptance runs in a separate macOS account. Built by keyboard-stays-yours and
+// pointer-and-keys-stay-yours, copied to main.swift and compiled with InputEcho.swift; never run in
+// anyone's own session. One binary, chosen by bundle id or first argument (InputEcho.swift lists
+// its own):
 //
 //   Typing Target.app   the person's app: in front, logs every key it receives to $LOG/target.log
+//                       ("key ..."), and every event, text change and drop (InputEcho's lines)
 //   Save Pad.app        sandboxed (id local.acceptance.savepad.<run>), window behind, a Save
 //                       sheet open (drawn by another process);
 //                       being sandboxed it cannot write a log: read it with `savename`
@@ -45,16 +48,21 @@ func append(_ file: String, _ line: String) {
 
 final class TypingTarget: NSObject, NSApplicationDelegate {
     var window: NSWindow?
+    let log = EchoLog(file: "target.log")
     func applicationDidFinishLaunching(_ notification: Notification) {
         let window = NSWindow(
             contentRect: NSRect(x: 200, y: 200, width: 500, height: 300), styleMask: [.titled], backing: .buffered,
             defer: false)
         window.title = "Typing Target"
-        let field = NSTextView(frame: window.contentView!.bounds)
+        let field = EchoText(frame: window.contentView!.bounds.insetBy(dx: 0, dy: 30).offsetBy(dx: 0, dy: 30))
+        field.file = "target.log"
+        field.name = "person"
         window.contentView?.addSubview(field)
+        addPersonExtras(to: window, text: field)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(field)
         self.window = window
+        log.start()
         NSApp.activate()
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             append("target.log", "key \(event.charactersIgnoringModifiers ?? "") \(Int(Date().timeIntervalSince1970 * 1_000))")
@@ -82,6 +90,8 @@ final class SavePad: NSObject, NSApplicationDelegate {
 /// Stand-in bundle ids start with this; the sandboxed one carries the run's own suffix (see
 /// `savepad_id` in keyboard-stays-yours).
 let standInPrefix = "local.acceptance."
+/// The person's own app: the only one their keys and clicks go to.
+let personStandIn = "local.acceptance.typingtarget"
 
 func frontBundle() -> String? { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
 
@@ -91,10 +101,10 @@ func frontBundle() -> String? { NSWorkspace.shared.frontmostApplication?.bundleI
 /// not itself or another agent as the person.
 let hid = CGEventSource(stateID: .hidSystemState)
 
-/// Exits with 3 (a gap in the test, not a result) when an app other than the stand-ins is in front:
-/// the key would land in someone's real app.
+/// Exits with 3 (a gap in the test, not a result) when an app other than the person's stand-in is in
+/// front: the key would land in someone's real app, or in an app the agent is using.
 func requireStandInInFront() {
-    guard let front = frontBundle(), front.hasPrefix(standInPrefix) else {
+    guard let front = frontBundle(), front == personStandIn else {
         FileHandle.standardError.write(Data("not typing: \(frontBundle() ?? "nothing") is in front\n".utf8))
         exit(3)
     }
@@ -293,7 +303,12 @@ case "local.acceptance.savepad":
     let delegate = SavePad()
     NSApplication.shared.delegate = delegate
     NSApplication.shared.run()
+case "local.acceptance.echopad":
+    let delegate = EchoPad()
+    NSApplication.shared.delegate = delegate
+    NSApplication.shared.run()
 default:
+    if echoCommand(Array(arguments)) { exit(0) }
     switch arguments.first {
     case "hid-type": type(arguments.dropFirst().joined(separator: " "))
     case "press-when-front":
