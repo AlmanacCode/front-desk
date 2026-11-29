@@ -37,7 +37,7 @@ index 2573fae..b9d6bfc 100644
                      }
                  }
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
-index 763847d..a828b3b 100644
+index 763847d..2389859 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
 @@ -21,6 +21,7 @@ pub(super) struct CursorFrame {
@@ -78,7 +78,23 @@ index 763847d..a828b3b 100644
              };
              if let Some((position, relative_to)) = order {
                  // A WindowServer order is only observable after AppKit has
-@@ -169,31 +177,53 @@ impl Drop for CursorSurface {
+@@ -130,9 +138,14 @@ impl CursorSurface {
+                 self.shown = false;
+                 return;
+             }
+-            if !self.shown && stack.is_none() {
++            if !self.shown && !refresh {
+                 return;
+             }
++            if let Some((target_pid, between)) = stack_gap(self.id, pin, stack) {
++                for window in between.iter().filter(|w| w.pid == target_pid && w.alpha > 0.0) {
++                    frame.clip(&window.bounds);
++                }
++            }
+ 
+             let Some(image) = super::overlay::pixmap_to_cgimage(&frame.pixels) else {
+                 self.hide();
+@@ -169,31 +182,53 @@ impl Drop for CursorSurface {
      }
  }
  
@@ -150,7 +166,7 @@ index 763847d..a828b3b 100644
          if window.layer == pin.level {
              (-1, window.window_id)
          } else {
-@@ -208,7 +238,7 @@ mod tests {
+@@ -208,7 +243,7 @@ mod tests {
      use crate::windows::WindowBounds;
  
      #[test]
@@ -159,7 +175,7 @@ index 763847d..a828b3b 100644
          let window = |window_id, pid, alpha| WindowDescription {
              window_id,
              pid,
-@@ -225,12 +255,36 @@ mod tests {
+@@ -225,12 +260,36 @@ mod tests {
          let mut stack = vec![window(2, owner, 1.0), window(3, target_pid, 0.0), window(1, target_pid, 1.0)];
          assert_eq!(required_order(2, pin, &stack), None);
          stack[1].alpha = 1.0;
