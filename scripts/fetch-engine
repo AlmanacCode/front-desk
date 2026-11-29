@@ -87,7 +87,8 @@ if curl -q --fail --silent --location --max-time 120 --output "$download/release
   exit 0
 fi
 
-repository=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+# Actions already names the repository. Resolve it through gh only from a local checkout.
+repository=${GITHUB_REPOSITORY:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 # Builds are not bit-for-bit reproducible, so several artifacts may share the name; take the one
 # whose binary matches the recorded checksum.
 runs=$(gh api "repos/$repository/actions/artifacts?name=$name&per_page=20" \
