@@ -81,3 +81,40 @@ and collect `log stream --level info --predicate 'category == "timing"'`.
 For a single-click script, `call js.click` measures the action and
 `call js.reply` measures preparation of the final reply, including any window
 read after the action. The benchmark measures the full round trip.
+
+## Combined background build, 29 November 2026
+
+On an Apple silicon Mac running macOS 27.0.1, the shared build at `98deaa5`
+was compared with `aa38bce`, which adds the two native patches from PR #25 at
+`59545f2`. Each build ran 12 measured clicks per method at each size, after
+four warm-ups. All 144 measured clicks landed once in the selected background
+window, and every reply showed the new count.
+
+| Additional controls | Element ID, shared → combined | Coordinates, shared → combined |
+| ---: | ---: | ---: |
+| 0 | 475 → 471 ms | 372 → 369 ms |
+| 1,400 | 860 → 863 ms | 704 → 699 ms |
+| 9,999 | 1,784 → 1,805 ms | 1,272 → 1,281 ms |
+
+Times are medians from command to confirmed reply. In the combined build, the
+small fixture itself registered the click after 131 ms by ID and 89 ms by
+coordinates. For the largest fixture those values were 1,060 and 582 ms.
+
+In a separate background fixture, a field after a group of 4,000 controls was
+absent from the shared build's printed state. The combined build put the field
+on the fourth line. Both builds could find it by name. The combined build also
+kept both background windows discoverable with slow child roles, refused a
+button covered by a sheet, and delivered Cancel to the sheet.
+
+The combined build sent one Command-N to a fixture that launched with no
+windows. Its menu handler ran once, created one window and kept the keyboard
+with the original app. Closing an existing last window is a separate failure.
+With a retained closed NSWindow, the first `state --full` returned
+`needs_front` or `window_not_open` on all four combined runs and all three
+shared runs. Releasing the fixture's reference sometimes allowed the full
+scenario to pass. A retained-window probe still returned an error after
+1.4 seconds of added waits. Reproduce with `scripts/scenarios/scenario
+closed-last-window` on the acceptance account. This remains open alongside
+the windowless reporting work in PR #24.
+
+[Combined macOS build](https://github.com/AlmanacCode/front-desk/actions/runs/46274991393)
