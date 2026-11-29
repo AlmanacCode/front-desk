@@ -20,9 +20,8 @@ extension Call {
     func choose(from opener: ElementID, path: [String], line: Int?, _ run: inout Progress) async throws {
         let (focus, node) = try await target(opener, line: line, &run, for: .element(opener, writes: false))
         let before = focus.window.flatMap { run.state.revisions[$0] }
-        if node.element.role == "AXPopUpButton", let before,
-            before.hasWebAreaAncestor(of: opener)
-        {
+        let webMenu = before?.hasWebAreaAncestor(of: opener) == true
+        if node.element.role == "AXPopUpButton", webMenu {
             guard path.count == 1, let option = path.first else {
                 throw CallError.needsFront(app: focus.app.name, line: line)
             }
@@ -37,10 +36,10 @@ extension Call {
         }
         try await observing(
             focus, &run, target: (opener, line), effect: .click, step: Self.clicking(node.element, id: opener),
-            input: { .clickElement(try locator($0, opener), Click()) })
+            stayInWindow: webMenu, input: { .clickElement(try locator($0, opener), Click()) })
         if run.finalObservation == nil {
             run.acted = true
-            _ = try await look(&run, exactWindow: false)
+            _ = try await look(&run, exactWindow: webMenu)
         }
         var previous = before
         var parent = opener
@@ -56,7 +55,9 @@ extension Call {
                     app: focus.app.name, opener: opener, path: chosen, item: title,
                     items: items.filter { $0.enabled }.map(\.title))
             }
-            guard item.enabled else { throw CallError.menuItemDisabled(app: focus.app.name, title: item.title) }
+            guard item.enabled else {
+                throw CallError.menuItemDisabled(app: focus.app.name, title: item.title, effect: .applied)
+            }
             // Pressed from the read that showed it, with no other read between: a page's pop-up can
             // close a moment after it opens, and its items' tokens are only good while it is open.
             let node = revision.element(item.id)
@@ -66,6 +67,14 @@ extension Call {
                 } else {
                     .clickElement(try locator(node, item.id), Click())
                 }
+            if webMenu, chosen.count + 1 == path.count {
+                // Only windows appearing after this choice can be its dialog. A browser can open
+                // an unrelated window while the agent is still traversing the page's menu.
+                let pid = focus.app.pid
+                let known = try await AppFinder(engine: engine, mac: mac).windowNumbers(
+                    of: pid, deadline: engineDeadline)
+                run.windowsBefore[pid, default: []].formUnion(known)
+            }
             do {
                 try await deliver(press, SessionState.Focus(app: focus.app, window: window), &run)
             } catch CallError.elementGone {
@@ -77,7 +86,7 @@ extension Call {
             if chosen.count < path.count {
                 previous = revision
                 parent = item.id
-                _ = try await look(&run, exactWindow: false)
+                _ = try await look(&run, exactWindow: webMenu)
             }
         }
     }
