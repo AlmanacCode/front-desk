@@ -243,7 +243,17 @@ extension Call {
         case .key(let chords): return "press " + chords.map(\.description).joined(separator: " ")
         case .type: return "type into the focused field"
         case .paste: return "paste text"
-        case .menu(let path): return "choose " + path.joined(separator: " > ")
+        case .menu(let path):
+            if let opener = menuOpener(path) {
+                let label = state.element(opener).flatMap { node in
+                    [node.element.element.title, node.element.element.description].compactMap { $0 }.first {
+                        !$0.isEmpty
+                    }
+                }
+                let item = path.dropFirst().map { "“\(ElementText.clean($0))”" }.joined(separator: " > ")
+                return "choose \(item)" + (label.map { " in “\(ElementText.clean($0))”" } ?? "")
+            }
+            return "choose " + path.joined(separator: " > ")
         case .set: return "fill in a field"
         case .select: return "select text"
         case .action(_, let name): return "use “\(name)”"

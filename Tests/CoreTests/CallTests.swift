@@ -228,6 +228,36 @@ struct CallTests {
         #expect(missing.problem?.detail.contains("computer menu 5 > <item>") == true)
     }
 
+    /// In the background a page's `<select>` closes as soon as the click that opened it ends, so
+    /// its item is gone before it can be pressed: the person is asked to choose it.
+    @Test func aPopUpThatClosesBeforeItsItemAsksThePerson() async throws {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let popup = Element(
+            role: "AXPopUpButton", identity: ElementIdentity("category"), locator: ElementLocator("category"),
+            title: "Category")
+        let item = Element(
+            role: "AXMenuItem", identity: ElementIdentity("travel"), locator: ElementLocator("travel"),
+            title: "Travel", actions: ["AXPick"])
+        let menu = Element(role: "AXMenu", identity: ElementIdentity("menu"), children: [item])
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(
+            onInput: 0, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup]))
+        _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
+            .run()
+        await engine.showingSheet(
+            onInput: 1, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup, menu]))
+        await engine.failing(at: 2, with: .refused(.elementGone))
+        let reply = await call(
+            [line("menu 5 > Travel", .menu(path: ["5", "Travel"]))], engine: engine, sessions: sessions
+        )
+        .run()
+        #expect(reply.problem?.type == .waitingForPerson)
+        let id = try #require(
+            reply.problem?.context["ask"].flatMap { if case .string(let id) = $0 { id } else { nil } })
+        #expect(await sessions.ask(id)?.step == "choose “Travel” in “Category”")
+    }
+
     @Test func aWebRowCanNavigateAfterTheFirstObservation() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))

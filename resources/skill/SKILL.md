@@ -73,9 +73,10 @@ To choose from a menu you are about to open, open and choose in one line: `menu 
 - In a large window, `computer find <words>` prints only the elements whose line has all the words.
 - Pop-ups, menu buttons and menus inside a web page (a `<select>`, a spreadsheet toolbar) close
   when your call ends, so their item IDs don't last to your next command. Open and choose in one
-  line: `menu 12 > Office supplies`, or `menu 31 > Format > Bold` through a submenu. Never press
-  Return or arrow keys to pick a pop-up item: in a form, Return submits it. Use `menu File > New`
-  (titles, no ID) for the app's macOS menu bar.
+  line: `menu 12 > Office supplies`, or `menu 31 > Format > Bold` through a submenu. A page's
+  `<select>` in a window behind the person's closes as soon as it opens; then Front Desk asks the
+  person to choose (`[waiting_for_person]`). Never press Return or arrow keys to pick a pop-up item:
+  in a form, Return submits it. Use `menu File > New` (titles, no ID) for the app's macOS menu bar.
 - If a row's accessibility help explicitly says to double-click or double-tap to open it, use
   `click <id> --double`. Verify that the item opened before doing anything inside it.
 - Use `computer` for app interfaces, not AppleScript, `osascript`, System Events or synthetic

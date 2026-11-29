@@ -43,7 +43,14 @@ extension Call {
                 } else {
                     .clickElement(try locator(node, item.id), Click())
                 }
-            try await deliver(press, SessionState.Focus(app: focus.app, window: window), &run)
+            do {
+                try await deliver(press, SessionState.Focus(app: focus.app, window: window), &run)
+            } catch CallError.elementGone {
+                // The pop-up closed again as soon as the click that opened it ended: a page's
+                // `<select>` in a window behind the person's does. Only the front keeps it open,
+                // so the person is asked to choose; keys would reach the form (Return submits it).
+                throw CallError.needsFront(app: focus.app.name, line: line)
+            }
             chosen.append(title)
             // A submenu, or the next level of a path, is read once the item has opened it.
             if chosen.count < path.count { _ = try await look(&run, exactWindow: false) }
