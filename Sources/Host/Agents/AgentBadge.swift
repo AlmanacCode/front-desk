@@ -43,8 +43,8 @@ enum AgentIcons {
     }
 
     /// A copy sized for a menu row; the icon keeps every representation, so it stays sharp.
-    static func menuImage(for agent: String) -> NSImage? {
-        guard let icon = icon(for: agent)?.copy() as? NSImage else { return nil }
+    static func menuPresenceImage(for nameTag: String) -> NSImage? {
+        guard let icon = presenceMark(for: nameTag) else { return nil }
         icon.size = NSSize(width: 16, height: 16)
         return icon
     }

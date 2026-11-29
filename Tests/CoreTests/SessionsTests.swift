@@ -43,8 +43,8 @@ struct SessionsTests {
         try await sessions.acquire(notes, for: codexThread, agent: codex, at: start + .seconds(1))
         #expect(
             await sessions.working == [
-                WorkingSession(session: claudeThread, agent: "Claude Code", apps: ["Mail"]),
-                WorkingSession(session: codexThread, agent: "Codex", apps: ["Notes"]),
+                WorkingSession(session: claudeThread, nameTag: "Claude 1", apps: ["Mail"]),
+                WorkingSession(session: codexThread, nameTag: "Codex 1", apps: ["Notes"]),
             ])
     }
 
@@ -117,13 +117,13 @@ struct SessionsTests {
         for await event in sessions.events.prefix(3) {
             events.append(event)
         }
-        #expect(events[0] == .working([WorkingSession(session: claudeThread, agent: "Claude Code", apps: ["Mail"])]))
+        #expect(events[0] == .working([WorkingSession(session: claudeThread, nameTag: "Claude 1", apps: ["Mail"])]))
         #expect(events[1] == .working([]))
         guard case .happened(let entry) = events[2] else {
             Issue.record("no Recently entry")
             return
         }
-        #expect(entry.agent == "Claude Code" && entry.app == "Mail" && entry.step == .stoppedByUser)
+        #expect(entry.nameTag == "Claude 1" && entry.app == "Mail" && entry.step == .stoppedByUser)
     }
 
     @Test func theSweepLiftsAStopOnceTheAgentWentQuiet() async throws {

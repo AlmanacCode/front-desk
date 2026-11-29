@@ -27,7 +27,7 @@ struct WorkingWindowTests {
 
         var events: [SessionEvent] = []
         for await event in sessions.events.prefix(3) { events.append(event) }
-        #expect(events[0] == .working([WorkingSession(session: thread, agent: "Claude Code", apps: ["Mail"])]))
+        #expect(events[0] == .working([WorkingSession(session: thread, nameTag: "Claude 1", apps: ["Mail"])]))
         #expect(
             events[1]
                 == .workingIn(

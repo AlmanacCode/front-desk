@@ -38,6 +38,7 @@ public actor Sessions {
         var focusOwner: ProcessIdentity?
         var lastCall: ContinuousClock.Instant
         var state = SessionState()
+        var nameTag: String { state.nameTag ?? agent.name }
         /// A call of this session is running; the next one waits for it.
         var busy = false
         var waiting: [CheckedContinuation<Void, Never>] = []
@@ -114,10 +115,6 @@ public actor Sessions {
         try begin(session, agent: agent, at: now)
         records[session]?.busy = true
         takeFocus(session, for: agent.process)
-        if records[session]?.state.nameTag == nil {
-            let tag = nameTag(for: agent)
-            records[session]?.state.nameTag = tag
-        }
         if let released = records[session]?.released, !released.isEmpty {
             records[session]?.state.released.formUnion(released)
             records[session]?.released = []
@@ -276,7 +273,7 @@ public actor Sessions {
             .sorted { $0.key.rawValue < $1.key.rawValue }
             .map {
                 WorkingSession(
-                    session: $0.key, agent: $0.value.agent.name, apps: $0.value.apps.map(\.name),
+                    session: $0.key, nameTag: $0.value.nameTag, apps: $0.value.apps.map(\.name),
                     waitingIn: $0.value.waitingIn)
             }
     }
@@ -291,6 +288,7 @@ public actor Sessions {
         if records[session] == nil {
             var record = Record(agent: agent, lastCall: now)
             record.state.ids = ElementIDs(startingAt: savedIDs.next(for: session))
+            record.state.nameTag = nameTag(for: agent)
             records[session] = record
         }
         // The latest agent wins: under T3 Code a thread's key outlives the agent process behind it.
@@ -333,7 +331,7 @@ public actor Sessions {
 
     private func note(_ step: RecentStep, app: String?, record: Record, _ session: SessionKey) {
         continuation.yield(
-            .happened(RecentEntry(session: session, agent: record.agent.name, app: app, step: step, at: Date())))
+            .happened(RecentEntry(session: session, nameTag: record.nameTag, app: app, step: step, at: Date())))
     }
 
     /// Tells the live view which window the session works in, when the call showed the agent that
@@ -354,7 +352,7 @@ public actor Sessions {
         continuation.yield(
             .workingIn(
                 WorkingWindow(
-                    session: session, agent: record.agent.name, nameTag: record.state.nameTag ?? record.agent.name,
+                    session: session, agent: record.agent.name, nameTag: record.nameTag,
                     app: focus.app, window: window)))
     }
 

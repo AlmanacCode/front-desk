@@ -9,12 +9,12 @@ import Wire
 @testable import Host
 
 struct MenuTextTests {
-    private let claude = WorkingSession(session: SessionKey("claude:a"), agent: "Claude Code", apps: ["Mail"])
-    private let codex = WorkingSession(session: SessionKey("codex:b"), agent: "Codex", apps: ["Slack", "Notes"])
+    private let claude = WorkingSession(session: SessionKey("claude:a"), nameTag: "Claude 1", apps: ["Mail"])
+    private let codex = WorkingSession(session: SessionKey("codex:b"), nameTag: "Codex 1", apps: ["Slack", "Notes"])
 
     @Test func theHeaderSaysWhoIsWorking() {
         #expect(MenuText.header(working: [], switchesOff: []) == "No agents working")
-        #expect(MenuText.header(working: [claude], switchesOff: []) == "Claude Code is using Mail")
+        #expect(MenuText.header(working: [claude], switchesOff: []) == "Claude 1 is using Mail")
         #expect(MenuText.header(working: [claude, codex], switchesOff: []) == "2 agents working")
     }
 
@@ -29,26 +29,26 @@ struct MenuTextTests {
 
     @Test func aWaitingAgentSaysWhoItWaitsFor() {
         let waiting = WorkingSession(
-            session: SessionKey("codex:b"), agent: "Codex", apps: ["Slack"], waitingIn: "Slack")
-        #expect(MenuText.row(waiting) == "Codex is waiting for you in Slack")
+            session: SessionKey("codex:b"), nameTag: "Codex 1", apps: ["Slack"], waitingIn: "Slack")
+        #expect(MenuText.row(waiting) == "Codex 1 is waiting for you in Slack")
     }
 
     @Test func recentlySpeaksPlainWords() {
         let now = Date()
         let session = SessionKey("codex:b")
         var row = HostModel.RecentRow(
-            session: session, agent: "Codex", app: "Slack", steps: [.read, .typed("hi"), .pressed("return")],
+            session: session, nameTag: "Codex 1", app: "Slack", steps: [.read, .typed("hi"), .pressed("return")],
             actions: 2, latest: now.addingTimeInterval(-180))
-        #expect(MenuText.recent(row, now: now) == "Codex · Slack · 2 actions · 3 min ago")
+        #expect(MenuText.recent(row, now: now) == "Codex 1 · Slack · 2 actions · 3 min ago")
         row.steps.append(.stoppedByUser)
-        #expect(MenuText.recent(row, now: now) == "Codex · Slack · stopped by you · 3 min ago")
+        #expect(MenuText.recent(row, now: now) == "Codex 1 · Slack · stopped by you · 3 min ago")
         let cut = HostModel.RecentRow(
-            session: session, agent: "Claude Code", app: "Notes", steps: [.typed("x"), .cutOff], actions: 1,
+            session: session, nameTag: "Claude 1", app: "Notes", steps: [.typed("x"), .cutOff], actions: 1,
             latest: now)
-        #expect(MenuText.recent(cut, now: now) == "Claude Code · Notes · cut off, may have run · now")
+        #expect(MenuText.recent(cut, now: now) == "Claude 1 · Notes · cut off, may have run · now")
         let looked = HostModel.RecentRow(
-            session: session, agent: "Claude Code", app: nil, steps: [.stoppedByUser], actions: 0, latest: now)
-        #expect(MenuText.recent(looked, now: now) == "Claude Code · stopped by you · now")
+            session: session, nameTag: "Claude 1", app: nil, steps: [.stoppedByUser], actions: 0, latest: now)
+        #expect(MenuText.recent(looked, now: now) == "Claude 1 · stopped by you · now")
         #expect(MenuText.ago(now.addingTimeInterval(-7_300), now: now) == "2 h ago")
     }
 
@@ -79,7 +79,7 @@ struct HostModelTests {
     @Test func theGlyphFollowsTheSwitchesThenTheWork() {
         let model = HostModel()
         #expect(model.glyph == .idle)
-        model.apply(.working([WorkingSession(session: SessionKey("claude:a"), agent: "Claude Code", apps: ["Mail"])]))
+        model.apply(.working([WorkingSession(session: SessionKey("claude:a"), nameTag: "Claude 1", apps: ["Mail"])]))
         #expect(model.glyph == .working)
         model.update([PermissionStatus(permission: .screenRecording, granted: false)])
         #expect(model.glyph == .needsYou)
@@ -92,11 +92,12 @@ struct HostModelTests {
         let b = SessionKey("b")
         model.apply(
             .happened(
-                RecentEntry(session: a, agent: "A", app: nil, step: .stoppedByUser, at: now.addingTimeInterval(-90_000))
+                RecentEntry(
+                    session: a, nameTag: "A", app: nil, step: .stoppedByUser, at: now.addingTimeInterval(-90_000))
             ),
             now: now)
-        model.apply(.happened(RecentEntry(session: b, agent: "B", app: nil, step: .stoppedByUser, at: now)), now: now)
-        #expect(model.recent.map(\.agent) == ["B"])
+        model.apply(.happened(RecentEntry(session: b, nameTag: "B", app: nil, step: .stoppedByUser, at: now)), now: now)
+        #expect(model.recent.map(\.nameTag) == ["B"])
     }
 
     @Test func recentlyHasOneRowPerSessionPerApp() {
@@ -105,13 +106,14 @@ struct HostModelTests {
         let claude = SessionKey("claude:a")
         let codex = SessionKey("codex:b")
         for (session, agent, app, step) in [
-            (claude, "Claude Code", "Mail", RecentStep.read),
-            (claude, "Claude Code", "Mail", .typed("hi")),
-            (codex, "Codex", "Slack", .read),
-            (claude, "Claude Code", "Mail", .pressed("return")),
-            (claude, "Claude Code", "Notes", .read),
+            (claude, "Claude 1", "Mail", RecentStep.read),
+            (claude, "Claude 1", "Mail", .typed("hi")),
+            (codex, "Codex 1", "Slack", .read),
+            (claude, "Claude 1", "Mail", .pressed("return")),
+            (claude, "Claude 1", "Notes", .read),
         ] {
-            model.apply(.happened(RecentEntry(session: session, agent: agent, app: app, step: step, at: now)), now: now)
+            model.apply(
+                .happened(RecentEntry(session: session, nameTag: agent, app: app, step: step, at: now)), now: now)
         }
         #expect(model.recent.map(\.app) == ["Notes", "Mail", "Slack"])
         #expect(model.recent[1].steps == [.read, .typed("hi"), .pressed("return")])

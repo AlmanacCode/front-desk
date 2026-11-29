@@ -82,7 +82,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         let header = label(MenuText.header(working: model.working, switchesOff: model.switchesOff))
         if model.switchesOff.isEmpty, model.working.count == 1 {
-            header.image = AgentIcons.menuImage(for: model.working[0].agent)
+            header.image = AgentIcons.menuPresenceImage(for: model.working[0].nameTag)
         }
         menu.addItem(header)
         if actions.unfinished() { menu.addItem(entry("Resume Setup…", #selector(resume))) }
@@ -95,7 +95,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         for session in model.working {
             let row = entry(model.working.count > 1 ? MenuText.row(session) : "Stop", #selector(stop(_:)))
             row.representedObject = session.session.rawValue
-            if model.working.count > 1 { row.image = AgentIcons.menuImage(for: session.agent) }
+            if model.working.count > 1 { row.image = AgentIcons.menuPresenceImage(for: session.nameTag) }
             if model.working.count > 1 { row.attributedTitle = Self.withStop(MenuText.row(session)) }
             menu.addItem(row)
         }
@@ -113,7 +113,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             for row in recent.prefix(3) {
                 let item = NSMenuItem(title: MenuText.recent(row, now: now), action: nil, keyEquivalent: "")
                 item.indentationLevel = 1
-                item.image = AgentIcons.menuImage(for: row.agent)
+                item.image = AgentIcons.menuPresenceImage(for: row.nameTag)
                 let steps = NSMenu()
                 for step in row.steps {
                     steps.addItem(label(MenuText.step(step, app: row.app)))
@@ -143,7 +143,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return label
     }
 
-    /// "Claude Code is using Mail" with "Stop" at the right edge; the whole row is the button.
+    /// "Claude 1 is using Mail" with "Stop" at the right edge; the whole row is the button.
     private static func withStop(_ title: String) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         // 320 pt: wider than any row's text, so "Stop" lines up at the right edge.
