@@ -268,7 +268,8 @@ struct CallTests {
     }
 
     /// A browser that refuses the closed value write needs the person's help.
-    @Test func aWebDropdownAsksWithoutOpeningItsMenuOrSendingKeys() async throws {
+    @Test(arguments: [false, true])
+    func aWebDropdownNeverOpensItsMenuOrSendsKeys(writeMayHaveRun: Bool) async throws {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         let popup = Element(
@@ -279,15 +280,20 @@ struct CallTests {
             onInput: 0, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup]))
         _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
             .run()
-        await engine.failing(at: 1, with: .refused(.needsForeground))
+        await engine.failing(at: 1, with: writeMayHaveRun ? .deliveryUnconfirmed : .refused(.needsForeground))
         let reply = await call(
             [line("menu 5 > Travel", .menu(path: ["5", "Travel"]))], engine: engine, sessions: sessions
         )
         .run()
-        #expect(reply.problem?.type == .waitingForPerson)
-        let id = try #require(
-            reply.problem?.context["ask"].flatMap { if case .string(let id) = $0 { id } else { nil } })
-        #expect(await sessions.ask(id)?.step == "choose “Travel” in “Category”")
+        if writeMayHaveRun {
+            #expect(reply.problem?.type == .outcomeUnknown)
+            #expect(reply.problem?.context["ask"] == nil)
+        } else {
+            #expect(reply.problem?.type == .waitingForPerson)
+            let id = try #require(
+                reply.problem?.context["ask"].flatMap { if case .string(let id) = $0 { id } else { nil } })
+            #expect(await sessions.ask(id)?.step == "choose “Travel” in “Category”")
+        }
         #expect(await Array(engine.inputs.dropFirst()) == [.setValue(ElementLocator("category"), "Travel")])
     }
 
