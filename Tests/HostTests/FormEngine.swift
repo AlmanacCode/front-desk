@@ -34,7 +34,9 @@ actor FormEngine: Engine {
         [WindowListing(window: window, zIndex: 1, onScreen: true)]
     }
 
-    func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
+    func read(
+        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+    ) async throws(EngineError) -> WindowRead {
         let children: [Element]
         if saved {
             children = [

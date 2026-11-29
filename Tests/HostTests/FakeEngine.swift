@@ -17,7 +17,9 @@ struct FakeEngine: Engine {
 
     func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing] { [] }
 
-    func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
+    func read(
+        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+    ) async throws(EngineError) -> WindowRead {
         throw .refused(.windowGone)
     }
 

@@ -45,15 +45,17 @@ extension CuaDriverEngine {
         }
     }
 
-    public func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
-        let result = try await callTool(
-            "get_window_state",
-            [
-                "pid": .number(Double(window.pid)), "window_id": .number(Double(window.number)),
-                "tree_format": .string("elements"), "include_screenshot": .bool(false),
-                "max_elements": .number(Double(Limits.readElements)),
-                "timeout_ms": .number(Double(Timing.readWalk.timeInterval * 1000)), "session": .string(nameTag),
-            ], deadline)
+    public func read(
+        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+    ) async throws(EngineError) -> WindowRead {
+        var arguments: [String: JSONValue] = [
+            "pid": .number(Double(window.pid)), "window_id": .number(Double(window.number)),
+            "tree_format": .string("elements"), "include_screenshot": .bool(false),
+            "max_elements": .number(Double(Limits.readElements)),
+            "timeout_ms": .number(Double(Timing.readWalk.timeInterval * 1000)), "session": .string(nameTag),
+        ]
+        if let maxChildren { arguments["max_children"] = .number(Double(maxChildren)) }
+        let result = try await callTool("get_window_state", arguments, deadline)
         guard let structured = result["structuredContent"] else { throw .refused(.other(code: "no_structured")) }
         guard structured["pid"]?.numberValue == Double(window.pid),
             structured["window_id"]?.numberValue == Double(window.number)

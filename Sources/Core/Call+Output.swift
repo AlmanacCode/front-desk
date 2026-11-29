@@ -211,8 +211,10 @@ extension Call {
             ? Deadline(fromNow: min(Timing.ambiguousObservation, deadline.remaining - Timing.lineReserve))
             : deadline
         guard readLimit.remaining > .zero else { throw EngineError.appUnavailable }
+        // These reads can prove that input reached a target found outside the preview.
+        let maxChildren = run.acted || run.repeatInstructions ? nil : Limits.childPreview
         do {
-            let revision = try await read(window, app: focus.app, &run, by: readLimit)
+            let revision = try await read(window, app: focus.app, &run, by: readLimit, maxChildren: maxChildren)
             return (moved(focus, to: revision.window, &run), revision)
         } catch EngineError.refused(.windowGone) {
             if mac.windowExists(window) != false {
@@ -226,7 +228,7 @@ extension Call {
             }
             focus = moved(focus, to: try await finder.frontWindow(of: focus.app, deadline: deadline), &run)
             guard let front = focus.window else { return (focus, nil) }
-            return (focus, try await read(front, app: focus.app, &run))
+            return (focus, try await read(front, app: focus.app, &run, maxChildren: maxChildren))
         }
     }
 
@@ -267,9 +269,11 @@ extension Call {
             kept.append(line)
             size += line.count + 1
         }
-        let whole = ([StateText.header(revision)] + StateText.full(revision)).joined(separator: "\n")
+        let whole =
+            ([StateText.header(revision)] + StateText.full(revision) + WindowText(revision).overflowText(since: nil))
+            .joined(separator: "\n")
         let place =
-            files.save(whole, stem: "tree").map { "The whole tree is in \($0)" } ?? "The rest could not be saved"
+            files.save(whole, stem: "tree").map { "The read is saved in \($0)" } ?? "The rest could not be saved"
         let printed = max(0, kept.count - 1)
         kept.append(
             "Printed \(StateText.count(printed)) of \(StateText.count(revision.lines.count)) lines. \(place); use "

@@ -10,14 +10,17 @@ struct WindowText {
     var more: [ElementID: Int] = [:]
 
     init(_ revision: Revision) {
-        append(revision.roots, depth: 0, parent: nil, isList: false)
+        append(revision.roots, depth: 0, parent: nil, isList: false, omittedChildren: 0)
     }
 
     private mutating func append(
-        _ siblings: [Revision.Rendered], depth: Int, parent: ElementID?, isList: Bool
+        _ siblings: [Revision.Rendered], depth: Int, parent: ElementID?, isList: Bool, omittedChildren: Int
     ) {
         let displayed: ArraySlice<Revision.Rendered>
-        if isList, let parent, siblings.count > Limits.childPreview {
+        if let parent, omittedChildren > 0 {
+            more[parent] = omittedChildren
+            displayed = siblings[...]
+        } else if isList, let parent, siblings.count > Limits.childPreview {
             more[parent] = siblings.count - Limits.childPreview
             displayed = siblings.prefix(Limits.childPreview)
         } else {
@@ -51,7 +54,9 @@ struct WindowText {
                 children = []
             }
             lines.append(.init(id: node.id, depth: depth, text: node.text, parent: parent))
-            append(children, depth: depth + 1, parent: node.id, isList: Self.listRoles.contains(node.element.role))
+            append(
+                children, depth: depth + 1, parent: node.id, isList: Self.listRoles.contains(node.element.role),
+                omittedChildren: node.element.omittedChildren)
         }
         finishTextRun(&run, first: &first, depth: depth, parent: parent)
     }
@@ -95,7 +100,7 @@ struct WindowText {
                 return "The list under \(id) no longer has hidden rows in its preview."
             }
             return
-                "\(StateText.count(count)) more children under \(id). Use `computer state --full` or `computer find <words>`."
+                "\(StateText.count(count)) more children under \(id). Use `computer find <words>` or scroll."
         }
     }
 }
