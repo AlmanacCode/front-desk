@@ -9,7 +9,8 @@ moved() { [[ $(cat "$target/Alpha.screen") != "$original" ]]; }
 within moved
 target_window
 snapshot Alpha
-refusal outcome_unknown click "$((w * 35 / 100)),$((h * 84 / 100))"
+# A delivered point with no visible effect is not an error: exit 0 and a note.
+fd click "$((w * 35 / 100)),$((h * 84 / 100))"
 within is_value "$target/Alpha.clicks" 1
 equals "$person/Alpha.clicks" 0
 keyboard_is_mine

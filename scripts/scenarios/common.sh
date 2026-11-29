@@ -58,6 +58,11 @@ refusal() {
   (( status != 0 )) && grep -Eq "\[($types)\]" "$err" || fail "computer $*: expected [$types], exit $status"
 }
 contains() { grep -Fq -- "$1" "$out" || fail "output missing '$1'"; }
+# The output names the window it is about: `Window "Alpha" in …` on a first read, or
+# `No changes in window "Alpha".` / `Updates in window "Alpha" …` once the agent has seen it.
+shows_window() {
+  grep -Fq -- "Window \"$1\"" "$out" || grep -Fq -- "window \"$1\"" "$out" || fail "output is not about window \"$1\""
+}
 element() { awk -v label="$1" '$1 ~ /^[0-9]+$/ && index($0,label) {print $1; exit}' "$out"; }
 id() {
   fd find "$1"
@@ -150,8 +155,18 @@ start() {
   bundle "$person_app" "Person Fixture" "person"
   launch "$person_app" "$person" person
   person_pid=$launched
+  # With Stage Manager on, a window an app shows while it is behind goes to the strip, where only
+  # element actions reach it. Stage Manager keeps one stage per display: the person's app moves to
+  # another display, the agent fixture comes forward once on its own (setup, before any command),
+  # and then the person's app takes the front on its display without moving the fixture off stage.
+  local staged=no
+  if stage_manager && (( $("$helper" screen-count) > 1 )); then
+    stimulus "$person" another-display
+    staged=yes
+  fi
   launch "$target_app" "$target" "$mode"
   target_pid=$launched
+  if [[ $staged == yes ]]; then stimulus "$target" focus; fi
   stimulus "$person" focus
   within focus_is "$person_pid"
   activations=$(cat "$target/activations")
@@ -183,8 +198,9 @@ snapshot() {
 target_window() {
   fd app "$target_app"
   fd window "${1:-Alpha}"
-  contains "Window \"${1:-Alpha}\""
+  shows_window "${1:-Alpha}"
 }
+stage_manager() { [[ $(defaults read com.apple.WindowManager GloballyEnabled 2>/dev/null) == 1 ]]; }
 prompt_for() {
   [[ ${FD_SCENARIO_ASSISTED:-0} == 1 && -t 0 ]] ||
     skip "set FD_SCENARIO_ASSISTED=1 with a verifier at the console"

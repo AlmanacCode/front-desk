@@ -236,7 +236,9 @@ final class Fixture: NSObject, NSApplicationDelegate {
 
     func add(_ name: String, order: Bool = true) {
         guard pads[name] == nil else { return }
-        let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1000, height: 800)
+        // The display with the menu bar, not the one the person is using: fixtures open on one
+        // known display, and the person's fixture can move to another (see `start` in common.sh).
+        let frame = NSScreen.screens.first?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1000, height: 800)
         let pad = Pad(name, origin: NSPoint(x: frame.midX - 280, y: frame.midY - 190))
         pads[name] = pad
         if order { pad.window.orderFront(nil) }
