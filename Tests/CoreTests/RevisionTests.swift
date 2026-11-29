@@ -93,6 +93,23 @@ struct RevisionTests {
         #expect(ids(second) == ["w": 0, "d": 5, "a": 1, "b": 2, "c": 3])
     }
 
+    @Test func controlsThatExchangeParentsAreNewInBothLocations() {
+        var counter = ElementIDs()
+        var a = button("a", "Open")
+        a.identifier = "open"
+        var b = button("b", "Open")
+        b.identifier = "open"
+        let first = Revision(
+            read([group("left", [a]), group("right", [b])]), previous: nil, ids: &counter)
+        let second = Revision(
+            read([group("left", [b]), group("right", [a])]), previous: first, ids: &counter)
+
+        #expect(second.element(ElementID(1)) == nil)
+        #expect(second.element(ElementID(3)) == nil)
+        #expect(second.element(ElementID(4))?.element.locator == b.locator)
+        #expect(second.element(ElementID(5))?.element.locator == a.locator)
+    }
+
     @Test func anElementThatMovesToAnotherParentGetsANewID() {
         var counter = ElementIDs()
         let first = Revision(
