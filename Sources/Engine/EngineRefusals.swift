@@ -8,18 +8,29 @@ import Wire
 /// code sits in `error.code` (action results), `refusal.code`, or `code`; the message text beside it
 /// is for people and is never read.
 enum EngineRefusals {
-    static func failure(in result: JSONValue, tool: String = "", pointClick: Bool = false) -> EngineError? {
+    static func failure(
+        in result: JSONValue, tool: String = "", pointClick: Bool = false, explicitAction: Bool = false
+    ) -> EngineError? {
         let structured = result["structuredContent"]
         let effect = structured?["effect"]?.stringValue
         let failed = result["isError"]?.boolValue == true
         switch effect {
-        case "partial", "unknown", "suspected_noop":
+        case "partial", "unknown":
             return .deliveryUnconfirmed
-        case "unverifiable" where failed || tool == "type_text":
+        case "suspected_noop" where !failed && !explicitAction && checksEffect(tool):
+            return .effectUnverified
+        case "suspected_noop":
+            return .deliveryUnconfirmed
+        case "unverifiable" where failed:
             return .deliveryUnconfirmed
         default:
             guard failed || effect == "refused" || structured?["status"]?.stringValue == "refused" else {
-                return pointClick && effect != "confirmed" ? .deliveryUnconfirmed : nil
+                if effect != "confirmed",
+                    pointClick || !explicitAction && checksEffect(tool) && effect == "unverifiable"
+                {
+                    return .effectUnverified
+                }
+                return nil
             }
             if code(structured) == "tool_invocation_failed",
                 ["click", "double_click", "right_click", "type_text"].contains(tool)
@@ -28,6 +39,10 @@ enum EngineRefusals {
             }
             return .refused(classify(structured))
         }
+    }
+
+    private static func checksEffect(_ tool: String) -> Bool {
+        ["click", "right_click", "double_click", "type_text"].contains(tool)
     }
 
     static func code(_ structured: JSONValue?) -> String? {

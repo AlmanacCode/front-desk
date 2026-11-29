@@ -6,6 +6,7 @@ import Carbon
 import Core
 import CoreGraphics
 import Darwin
+import IOKit
 import Wire
 
 /// Reads whether the screen is available and whether secure input is on. Read fresh for every
@@ -25,14 +26,30 @@ enum MacStatus {
         return (session["CGSSessionScreenIsLocked"] as? Bool) == true ? .locked : .unlocked
     }
 
-    /// `IsSecureEventInputEnabled` is the public answer to whether secure input is on. Only the
-    /// session dictionary names which process turned it on.
+    /// Carbon reports whether keys are protected. The console entry and WindowServer can name
+    /// different processes for the same login session. Use the console's recorded holder.
     private static func secureInput(_ session: NSDictionary?) -> MacState.SecureInput {
         guard IsSecureEventInputEnabled() else { return .off }
-        guard let pid = (session?["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value, pid > 0 else {
-            return .on(holder: nil)
-        }
+        guard let pid = consoleHolder(session) ?? holder(in: session) else { return .on(holder: nil) }
         return .on(holder: NSRunningApplication(processIdentifier: pid)?.localizedName ?? processName(pid))
+    }
+
+    private static func consoleHolder(_ session: NSDictionary?) -> pid_t? {
+        guard let id = session?["CGSSessionUniqueSessionUUID"] as? String else { return nil }
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        guard root != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(root) }
+        let users = IORegistryEntryCreateCFProperty(root, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0)
+        let sessions = users?.takeRetainedValue() as? [NSDictionary]
+        let console = sessions?.first {
+            $0["CGSSessionUniqueSessionUUID"] as? String == id && $0["kCGSSessionOnConsoleKey"] as? Bool == true
+        }
+        return holder(in: console)
+    }
+
+    private static func holder(in session: NSDictionary?) -> pid_t? {
+        guard let pid = (session?["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value, pid > 0 else { return nil }
+        return pid
     }
 
     private static func processName(_ pid: pid_t) -> String? {

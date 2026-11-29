@@ -167,15 +167,18 @@ extension CuaDriverEngine {
                 // follow, quick enough not to hold the agent up.
                 "cursor_motion": .object([
                     "style": .string("spring_settle"), "timing": .string("steady"),
-                    "idle_hide_ms": .number(Timing.cursorQuiet.timeInterval * 1_000),
+                    // Sessions ends the cursor when it releases the last app.
+                    "idle_hide_ms": .number(0),
                 ]),
                 "cursor_badge": .object(["show_session_label": .bool(true)]),
             ], deadline)
+        if Log.timingEnabled { Log.timing.info("Presence cursor started") }
     }
 
     public func endCursor(nameTag: String) async {
         do {
             _ = try await callTool("end_session", ["session": .string(nameTag)], Deadline(fromNow: Timing.engineCall))
+            if Log.timingEnabled { Log.timing.info("Presence cursor retired") }
         } catch {
             Log.engine.error("Could not end an agent cursor: \(String(describing: error), privacy: .public)")
         }

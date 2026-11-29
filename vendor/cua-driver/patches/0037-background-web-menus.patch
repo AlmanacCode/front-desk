@@ -1,0 +1,334 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Subject: [PATCH] Click Chromium page menus in their exact window
+
+Route web menu items and controls that link to a page menu through the
+same window-addressed pointer path as Chromium rows. A popup role can
+also identify a native HTML select, so only use the new route for a
+popup control that identifies the menu drawn by the page.
+
+---
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
+@@ -742,7 +742,15 @@
+ pub unsafe fn copy_children_checked(
+     element: AXUIElementRef,
+ ) -> Result<Vec<AXUIElementRef>, AXError> {
+-    let attr = CFStr::new("AXChildren");
++    copy_element_list_attr(element, "AXChildren")
++}
++
++/// Copy a list-valued AX attribute. The caller releases each returned element.
++pub unsafe fn copy_element_list_attr(
++    element: AXUIElementRef,
++    attribute: &str,
++) -> Result<Vec<AXUIElementRef>, AXError> {
++    let attr = CFStr::new(attribute);
+     let mut value: CFTypeRef = std::ptr::null();
+     let err = AXUIElementCopyAttributeValue(element, attr.as_concrete_TypeRef(), &mut value);
+     if err != kAXErrorSuccess || value.is_null() {
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+@@ -333,6 +333,8 @@
+     Moved,
+     LeftDown,
+     LeftUp,
++    RightDown,
++    RightUp,
+ }
+ 
+ impl MouseKind {
+@@ -341,6 +343,8 @@
+         match self {
+             Self::LeftDown => 1,
+             Self::LeftUp => 2,
++            Self::RightDown => 3,
++            Self::RightUp => 4,
+             Self::Moved => 5,
+         }
+     }
+@@ -416,11 +420,12 @@
+ /// own key window. Keep that pair outside the window and confirm that real
+ /// foreground and keyboard ownership did not change before touching the row.
+ #[cfg(target_os = "macos")]
+-pub fn click_web_row(
++pub fn click_web_element(
+     (pid, window_id): (i32, u32),
+     screen: (f64, f64),
+     local: (f64, f64),
+     window_height: f64,
++    right_button: bool,
+     validate_target: impl FnOnce() -> anyhow::Result<()>,
+ ) -> anyhow::Result<()> {
+     let front = super::skylight::front_process_pid()
+@@ -463,7 +468,14 @@
+     };
+ 
+     validate_target()?;
+-    for event in events.into_iter().skip(1) {
++    for mut event in events.into_iter().skip(1) {
++        if right_button {
++            event.kind = match event.kind {
++                MouseKind::LeftDown => MouseKind::RightDown,
++                MouseKind::LeftUp => MouseKind::RightUp,
++                other => other,
++            };
++        }
+         check_focus()?;
+         post_ns_mouse_event(pid, window_id, screen, event, true)?;
+         std::thread::sleep(EVENT_GAP);
+@@ -523,6 +535,9 @@
+                     return false;
+                 }
+                 CGEventSetIntegerValueField(cg, 7, 3); // Touch mouse subtype.
++                if matches!(event.kind, MouseKind::RightDown | MouseKind::RightUp) {
++                    CGEventSetIntegerValueField(cg, 3, 1); // Right mouse button.
++                }
+                 CGEventSetIntegerValueField(cg, 40, pid as i64);
+                 CGEventSetIntegerValueField(cg, 51, window_id as i64);
+             }
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -906,8 +906,9 @@
+                 }
+             }
+ 
+-            let web_row = if !delivery_mode.is_foreground()
+-                && button_str == "left"
++            let right_button = button_str == "right";
++            let web_pointer = if !delivery_mode.is_foreground()
++                && matches!(button_str.as_str(), "left" | "right")
+                 && count == 1
+                 && action == "press"
+                 && modifiers.is_empty()
+@@ -916,19 +917,22 @@
+                 let guard = element_guard.clone();
+                 tokio::task::spawn_blocking(move || unsafe {
+                     let element = guard.as_ptr() as AXUIElementRef;
+-                    let role = copy_string_attr(element, "AXRole").unwrap_or_default();
+-                    web_row_needs_pointer(&role, || ancestor_roles(element))
++                    web_element_needs_pointer(element, right_button)
+                 })
+                 .await
+                 .unwrap_or(false)
+             } else {
+                 false
+             };
++            if args.bool_or("require_web_pointer", false) && !web_pointer {
++                return ToolResult::error("The element no longer identifies a page menu.")
++                    .with_structured(serde_json::json!({ "code": "element_unavailable" }));
++            }
+ 
+             // Coordinate delivery requires the stricter gate. Check window
+             // ownership before doing any cursor work or sending input.
+             let _mutation_lease = if !delivery_mode.is_foreground() {
+-                let gate_action = if button_str == "middle" || web_row {
++                let gate_action = if button_str == "middle" || web_pointer {
+                     cua_driver_core::background_input::BackgroundAction::WindowPointer
+                 } else {
+                     cua_driver_core::background_input::BackgroundAction::AxSemantic
+@@ -964,7 +968,7 @@
+                 wid,
+                 &args,
+                 element_ptr,
+-                button_str == "middle" || web_row,
++                button_str == "middle" || web_pointer,
+             )
+             .await
+             {
+@@ -997,6 +1001,7 @@
+             // open its menu and raise the browser window (CUA-1795): steer to
+             // set_value before anything is sent.
+             if !delivery_mode.is_foreground()
++                && !web_pointer
+                 && matches!(effective_action.as_str(), "press" | "show_menu")
+             {
+                 let select_guard = element_guard.clone();
+@@ -1182,9 +1187,9 @@
+                 self.state.cursor_registry.note_press(&cursor_key, cx, cy);
+             }
+ 
+-            let web_point = if web_row {
++            let web_point = if web_pointer {
+                 let Some(screen) = center else {
+-                    return ToolResult::error("The row does not have a visible click point.")
++                    return ToolResult::error("The element does not have a visible click point.")
+                         .with_structured(serde_json::json!({ "code": "element_unavailable" }));
+                 };
+                 let frame = match super::px_frame::resolve_or_refuse(wid).await {
+@@ -1195,7 +1200,7 @@
+                 if !(0.0..frame.bounds.width).contains(&point.window_x)
+                     || !(0.0..frame.bounds.height).contains(&point.window_y)
+                 {
+-                    return ToolResult::error("The row is outside its window.")
++                    return ToolResult::error("The element is outside its window.")
+                         .with_structured(serde_json::json!({ "code": "element_unavailable" }));
+                 }
+                 if let Err(refusal) = super::refuse_point_under_own_popup(pid, wid, screen.0, screen.1).await {
+@@ -1340,23 +1345,27 @@
+                                 };
+                                 anyhow::ensure!(
+                                     center == Some((point.screen_x, point.screen_y))
++                                        && unsafe {
++                                            web_element_needs_pointer(element_ptr as AXUIElementRef, right_button)
++                                        }
+                                         && crate::windows::same_app_surface_over(
+                                             pid, wid, point.screen_x, point.screen_y,
+                                         ).is_none(),
+-                                    "The row moved or was covered before the click"
++                                    "The element changed, moved or was covered before the click"
+                                 );
+                                 Ok(())
+                             };
+                             validate()?;
+-                            crate::input::appkit_activation::click_web_row(
++                            crate::input::appkit_activation::click_web_element(
+                                 (pid, wid),
+                                 (point.screen_x, point.screen_y),
+                                 (point.window_x, point.window_y),
+                                 height,
++                                right_button,
+                                 validate,
+                             )?;
+                             Ok((AxClickOutcome {
+-                                summary: "Sent the click to the row’s window.".into(),
++                                summary: "Sent the click to the element’s window.".into(),
+                                 needs_webkit_delay: false,
+                                 unadvertised: false,
+                                 selection_verified: false,
+@@ -2320,35 +2329,92 @@
+     roles
+ }
+ 
+-/// A Chromium row can advertise AXPress and only select. Choose the pointer
+-/// before dispatch, so a press with an ambiguous result is never replayed.
+-fn web_row_needs_pointer(role: &str, read_ancestors: impl FnOnce() -> Vec<String>) -> bool {
+-    if !matches!(role, "AXRow" | "AXStaticText") {
++/// Choose the pointer before dispatch for rows that may only select on
++/// AXPress and for menus that are drawn by the page.
++pub(super) unsafe fn web_element_needs_pointer(element: AXUIElementRef, right: bool) -> bool {
++    let role = copy_string_attr(element, "AXRole").unwrap_or_default();
++    web_pointer_route(
++        &role, right, || ancestor_roles(element), || has_linked_page_menu(element),
++    )
++}
++
++fn web_pointer_route(
++    role: &str,
++    right: bool,
++    read_ancestors: impl FnOnce() -> Vec<String>,
++    has_linked_menu: impl FnOnce() -> bool,
++) -> bool {
++    if !right && !matches!(role, "AXRow" | "AXStaticText" | "AXMenuBarItem" | "AXMenuItem"
++        | "AXMenuButton" | "AXPopUpButton" | "AXButton")
++    {
+         return false;
+     }
+     let ancestors = read_ancestors();
+     let Some(web) = ancestors.iter().position(|role| role == "AXWebArea") else {
+         return false;
+     };
+-    role == "AXRow" || ancestors[..web].iter().any(|role| role == "AXRow")
++    let inside_select = ancestors[..web].iter().any(|role| role == "AXPopUpButton");
++    if inside_select {
++        return false;
++    }
++    if right {
++        return !matches!(role, "AXPopUpButton" | "AXMenuButton") && has_linked_menu();
++    }
++    match role {
++        "AXRow" | "AXMenuBarItem" | "AXMenuItem" => true,
++        "AXStaticText" => ancestors[..web].iter().any(|role| {
++            matches!(role.as_str(), "AXRow" | "AXMenuBarItem" | "AXMenuItem")
++        }),
++        _ => has_linked_menu(),
++    }
++}
++
++/// Chromium exposes aria-controls through AXLinkedUIElements. AXPopUpButton
++/// and hasPopup alone are also reported by native HTML selects, whose popup
++/// can raise the browser above the person’s window.
++unsafe fn has_linked_page_menu(element: AXUIElementRef) -> bool {
++    if !matches!(copy_string_attr(element, "AXPopupValue").as_deref(), Some("menu" | "true")) {
++        return false;
++    }
++    let Ok(links) = crate::ax::bindings::copy_element_list_attr(element, "AXLinkedUIElements") else {
++        return false;
++    };
++    let mut has_menu = false;
++    for link in links {
++        if !has_menu {
++            has_menu = copy_string_attr(link, "AXRole").as_deref() == Some("AXMenu");
++        }
++        CFRelease(link as CFTypeRef);
++    }
++    has_menu
+ }
+ 
+ #[cfg(test)]
+-mod web_row_route_tests {
+-    use super::web_row_needs_pointer;
++mod web_pointer_route_tests {
++    use super::web_pointer_route;
+ 
+     #[test]
+-    fn pointer_is_reserved_for_rows_and_their_labels_inside_web_content() {
+-        for (role, parents, expected) in [
+-            ("AXButton", &["AXWindow"][..], false),
+-            ("AXLink", &["AXRow", "AXWebArea"][..], false),
+-            ("AXRow", &["AXOutline", "AXWindow"][..], false),
+-            ("AXRow", &["AXOutline", "AXWebArea"][..], true),
+-            ("AXStaticText", &["AXGroup", "AXRow", "AXWebArea"][..], true),
+-            ("AXStaticText", &["AXWebArea", "AXRow"][..], false),
++    fn use_exact_window_events_for_web_rows_and_menus() {
++        for (role, parents, right, linked, expected) in [
++            ("AXRow", &["AXOutline", "AXWebArea"][..], false, false, true),
++            ("AXRow", &["AXOutline", "AXWindow"][..], false, false, false),
++            ("AXLink", &["AXRow", "AXWebArea"][..], false, false, false),
++            ("AXStaticText", &["AXGroup", "AXRow", "AXWebArea"][..], false, false, true),
++            ("AXStaticText", &["AXWebArea", "AXRow"][..], false, false, false),
++            ("AXMenuItem", &["AXMenuBar", "AXWebArea"][..], false, false, true),
++            ("AXMenuItem", &["AXMenu", "AXWebArea"][..], false, false, true),
++            ("AXMenuItem", &["AXMenu", "AXWindow"][..], false, false, false),
++            ("AXMenuItem", &["AXPopUpButton", "AXWebArea"][..], false, false, false),
++            ("AXPopUpButton", &["AXWebArea"][..], false, true, true),
++            ("AXPopUpButton", &["AXWebArea"][..], false, false, false),
++            ("AXButton", &["AXWindow"][..], false, true, false),
++            ("AXTable", &["AXWebArea"][..], true, true, true),
++            ("AXTable", &["AXWebArea"][..], true, false, false),
+         ] {
+             assert_eq!(
+-                web_row_needs_pointer(role, || parents.iter().map(|role| role.to_string()).collect()),
++                web_pointer_route(
++                    role, right, || parents.iter().map(|role| role.to_string()).collect(), || linked,
++                ),
+                 expected,
+                 "{role} in {parents:?}"
+             );
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/right_click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/right_click.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/right_click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/right_click.rs
+@@ -129,6 +129,20 @@
+             (element_index, window_id, element_guard)
+         {
+             let element_ptr = element_guard.as_ptr();
++            if !delivery_mode.is_foreground() && modifiers.is_empty()
++                && super::type_text::is_chromium_embedder(pid)
++            {
++                let guard = element_guard.clone();
++                let page_menu = tokio::task::spawn_blocking(move || unsafe {
++                    super::click::web_element_needs_pointer(guard.as_ptr() as AXUIElementRef, true)
++                }).await.unwrap_or(false);
++                if page_menu {
++                    let mut args = args;
++                    args["button"] = Value::String("right".into());
++                    args["require_web_pointer"] = Value::Bool(true);
++                    return super::click::ClickTool::new(self.state.clone()).invoke(args).await;
++                }
++            }
+ 
+             let _mutation_lease = match super::gate_background_window_action(
+                 pid,

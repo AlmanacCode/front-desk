@@ -14,6 +14,12 @@ enum WindowList {
         listed(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID))
     }
 
+    /// The receiving window's process, without scanning other windows.
+    static func owner(of number: CGWindowID) -> Int32? {
+        let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], number) as? [NSDictionary]
+        return rows?.first?[kCGWindowOwnerPID] as? Int32
+    }
+
     /// Whether the window exists, on screen or not.
     static func exists(_ number: Int) -> Bool {
         exists(number, ownedBy: nil) == true

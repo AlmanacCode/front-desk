@@ -10,8 +10,8 @@ import Wire
 /// (covered, in Stage Manager's strip, minimised, hidden or on another desktop), showing that window
 /// live. A hidden app's window shows its last picture, or the word Hidden.
 /// At most three stack in a corner of the display in use, the agent that acted last in front.
-/// Each has Stop; a click brings its window in front. A tile goes when its window comes into
-/// sight, and after a short check when its agent finishes. Needs Screen Recording; without it
+/// Each has Stop; a click brings its window in front. Once shown, the tile stays until release
+/// and shows a short check when its agent finishes. Needs Screen Recording; without it
 /// there is no live view, and `computer doctor` says so.
 ///
 /// Fed only by `Sessions`' events; it never asks an app anything except, on the user's click, to
@@ -26,8 +26,9 @@ final class LiveView: NSObject {
     /// The order the tiles stand in, front first. Follows `recency`, except while the user drags.
     private var stack: [SessionKey] = []
     private var corner: Corner
-    /// The usable area of the display the stack is on; chosen when the first tile appears.
+    /// The usable area of the display the stack is on.
     private var area: CGRect?
+    private var placedByUser = false
     private var drag: Drag?
     private var timer: Timer?
     private var link: CADisplayLink?
@@ -39,17 +40,15 @@ final class LiveView: NSObject {
         var phase: Phase = .working
         var hiddenByUser = false
         var sight = WindowSight.inSight
-        var lastWorked: ContinuousClock.Instant
         var sightSince: ContinuousClock.Instant
-        /// Whether the window has been out of the user's sight for `Timing.liveViewDwell`.
-        var hidden = false
+        /// Once the window has been out of sight long enough, keep its tile for the app hold.
+        var previewStarted = false
         /// Where the window is while it is away, once its app has said.
         var place = AwayPlace.otherDesktop
     }
 
     private enum Phase: Equatable {
         case working
-        case quiet
         case done(since: ContinuousClock.Instant)
         case stopped(since: ContinuousClock.Instant)
     }
@@ -81,24 +80,18 @@ final class LiveView: NSObject {
         switch event {
         case .workingIn(let working):
             if var followed = agents[working.session] {
-                if followed.phase != .working && followed.phase != .quiet,
-                    let tile = tiles.removeValue(forKey: working.session)
-                {
-                    tile.leave(reduceMotion: Self.reduceMotion)
-                }
+                if followed.phase != .working { retireTile(working.session) }
                 if followed.working.window != working.window {
                     followed.sight = .inSight
                     followed.sightSince = now
-                    followed.hidden = false
                     followed.place = .otherDesktop
                 }
-                followed.lastWorked = now
                 followed.working = working
                 followed.phase = .working
                 agents[working.session] = followed
                 tiles[working.session]?.update(working, ownSize: WindowList.ownSize(working.window.number))
             } else {
-                agents[working.session] = Followed(working: working, lastWorked: now, sightSince: now)
+                agents[working.session] = Followed(working: working, sightSince: now)
             }
             recency.removeAll { $0 == working.session }
             recency.insert(working.session, at: 0)
@@ -111,7 +104,6 @@ final class LiveView: NSObject {
             for (key, followed) in agents where !holding.contains(key) {
                 switch followed.phase {
                 case .working: finish(key, at: now)
-                case .quiet: forget(key)
                 case .done, .stopped: break
                 }
             }
@@ -165,11 +157,9 @@ final class LiveView: NSObject {
         let now = ContinuousClock.now
         for (key, followed) in agents {
             switch followed.phase {
-            case .working where now - followed.lastWorked >= Timing.liveViewQuiet:
-                agents[key]?.phase = .quiet
             case .done(let since) where now - since >= Timing.liveViewDone: forget(key)
             case .stopped(let since) where now - since >= Timing.liveViewStopped: forget(key)
-            case .working, .quiet, .done, .stopped: break
+            case .working, .done, .stopped: break
             }
         }
         if agents.values.contains(where: { $0.phase == .working && !$0.hiddenByUser }) {
@@ -177,9 +167,12 @@ final class LiveView: NSObject {
             if canSee {
                 let onScreen = WindowList.onScreen()
                 let displays = WindowList.displays()
+                let pointer = CGEvent(source: nil)?.location
+                let inUse = pointer.flatMap { point in displays.first { $0.contains(point) } }
+                let visible = inUse.map { [$0] } ?? displays
                 let own = Self.ownProcesses()
                 for (key, followed) in agents where followed.phase == .working && !followed.hiddenByUser {
-                    judge(key, followed, at: now, onScreen: onScreen, displays: displays, own: own)
+                    judge(key, followed, at: now, onScreen: onScreen, displays: visible, own: own)
                 }
             }
         }
@@ -202,14 +195,14 @@ final class LiveView: NSObject {
             window.number, ownSize: ownSize, onScreen: onScreen, exists: exists, displays: displays, ignoring: own)
         guard sight != .gone else {
             // The window closed under the agent; its next action will name another.
-            tiles.removeValue(forKey: key)?.leave(reduceMotion: Self.reduceMotion)
+            retireTile(key)
             forget(key)
             return
         }
         if sight.hidden != followed.sight.hidden { followed.sightSince = now }
         if sight == .away && followed.sight != .away { learnWhereAway(key, window: window) }
         followed.sight = sight
-        if now - followed.sightSince >= Timing.liveViewDwell { followed.hidden = sight.hidden }
+        if sight.hidden && now - followed.sightSince >= Timing.liveViewDwell { followed.previewStarted = true }
         agents[key] = followed
         if let tile = tiles[key] {
             let previousSize = tile.cardSize
@@ -246,8 +239,7 @@ final class LiveView: NSObject {
     private func shows(_ key: SessionKey) -> Bool {
         guard canSee, let followed = agents[key] else { return false }
         switch followed.phase {
-        case .working: return followed.hidden && !followed.hiddenByUser
-        case .quiet: return false
+        case .working: return followed.previewStarted && !followed.hiddenByUser
         case .done, .stopped: return tiles[key] != nil
         }
     }
@@ -256,13 +248,24 @@ final class LiveView: NSObject {
         didSet { if oldValue != screenAccess { reconcile() } }
     }
 
+    private func retireTile(_ key: SessionKey) {
+        guard let tile = tiles.removeValue(forKey: key) else { return }
+        tile.leave(reduceMotion: Self.reduceMotion)
+        if Log.timingEnabled { Log.timing.info("Presence tile retired") }
+    }
+
     private func reconcile() {
         let wanted = screenAccess ? Array(recency.filter { shows($0) }.prefix(StackLayout.visibleTiles)) : []
-        for (key, tile) in tiles where !wanted.contains(key) {
-            tiles[key] = nil
-            tile.leave(reduceMotion: Self.reduceMotion)
+        for key in tiles.keys where !wanted.contains(key) {
+            retireTile(key)
         }
-        if tiles.isEmpty, drag == nil { area = wanted.isEmpty ? nil : Self.activeArea() }
+        let previousArea = area
+        if drag == nil {
+            if tiles.isEmpty || !NSScreen.screens.contains(where: { $0.visibleFrame == area }) {
+                placedByUser = false
+            }
+            if !placedByUser { area = wanted.isEmpty ? nil : Self.activeArea() }
+        }
         let previous = stack
         // While the user holds the stack, a new action does not shuffle it under their pointer.
         stack =
@@ -277,19 +280,20 @@ final class LiveView: NSObject {
                 stop: { [weak self] in self?.stopPressed(key) }, hide: { [weak self] in self?.hidePressed(key) })
             tiles[key] = tile
             tile.arrive(reduceMotion: Self.reduceMotion)
+            if Log.timingEnabled { Log.timing.info("Presence tile started") }
         }
         for (index, key) in stack.enumerated() {
             guard let tile = tiles[key], let followed = agents[key] else { continue }
             let captures =
-                followed.phase == .working && followed.sight.hidden
-                && !(followed.sight == .away && followed.place == .dock) && tile.panel.isVisible
+                followed.phase == .working && !(followed.sight == .away && followed.place == .dock)
+                && tile.panel.isVisible
             tile.capture(front: captures ? index == 0 : nil)
         }
         if stack != previous {
             // The front tile is ordered last, so it lies on top.
             for key in stack.reversed() { tiles[key]?.panel.orderFrontRegardless() }
-            animate()
         }
+        if stack != previous || area != previousArea { animate() }
     }
 
     private func restOrigin(_ index: Int, size: CGSize) -> CGPoint {
@@ -297,10 +301,12 @@ final class LiveView: NSObject {
         return StackLayout.frame(index: index, size: size, corner: corner, in: area).origin
     }
 
-    /// The usable part of the display the user is working on: the one with the menu bar's
-    /// keyboard focus, above the Dock and below the menu bar.
+    /// The pointer identifies the display in use even when this app has no key window.
     private static func activeArea() -> CGRect {
-        (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1_440, height: 900)
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) }
+        return (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+            ?? CGRect(x: 0, y: 0, width: 1_440, height: 900)
     }
 
     private static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -355,9 +361,11 @@ final class LiveView: NSObject {
         {
             self.corner = corner
             self.area = area
+            placedByUser = true
             UserDefaults.standard.set(corner.rawValue, forKey: Self.cornerKey)
         }
         reconcile()
+        animate()
     }
 
     /// A click on the front tile brings its window in front: that is the user taking over, so the

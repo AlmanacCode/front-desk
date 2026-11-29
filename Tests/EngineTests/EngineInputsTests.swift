@@ -95,7 +95,7 @@ struct EngineInputsTests {
 
     @Test func aPostedTypeWithoutReadbackAndAnOpaqueClickFailureAreUncertain() {
         let posted = JSONValue.object(["structuredContent": .object(["effect": .string("unverifiable")])])
-        #expect(EngineRefusals.failure(in: posted, tool: "type_text") == .deliveryUnconfirmed)
+        #expect(EngineRefusals.failure(in: posted, tool: "type_text") == .effectUnverified)
         #expect(EngineRefusals.failure(in: posted, tool: "invoke_menu") == nil)
         let failure = JSONValue.object([
             "isError": .bool(true), "structuredContent": .object(["code": .string("tool_invocation_failed")]),
@@ -105,9 +105,9 @@ struct EngineInputsTests {
 
     @Test func pointClickNeedsReceiverEvidenceToSucceed() {
         let posted = JSONValue.object(["structuredContent": .object(["effect": .string("unverifiable")])])
-        #expect(EngineRefusals.failure(in: posted, tool: "click", pointClick: true) == .deliveryUnconfirmed)
-        #expect(EngineRefusals.failure(in: posted, tool: "click") == nil)
-        #expect(EngineRefusals.failure(in: .object([:]), tool: "click", pointClick: true) == .deliveryUnconfirmed)
+        #expect(EngineRefusals.failure(in: posted, tool: "click", pointClick: true) == .effectUnverified)
+        #expect(EngineRefusals.failure(in: posted, tool: "click") == .effectUnverified)
+        #expect(EngineRefusals.failure(in: .object([:]), tool: "click", pointClick: true) == .effectUnverified)
         let confirmed = JSONValue.object(["structuredContent": .object(["effect": .string("confirmed")])])
         #expect(EngineRefusals.failure(in: confirmed, tool: "click", pointClick: true) == nil)
     }

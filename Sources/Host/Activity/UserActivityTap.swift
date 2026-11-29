@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import AppKit
 import ApplicationServices
 import Carbon
 import Core
@@ -19,7 +20,8 @@ import os
 ///
 /// macOS silently strips the key events from a tap created before the Accessibility switch is on,
 /// so the tap is created only once it is, created again whenever the switch changes, and tested:
-/// it posts one marked key press (F20) to this process alone and waits for it to arrive.
+/// outside secure input it posts one marked key press (F20) to this process alone. While
+/// macOS shields keys, the tap still attributes mouse input and the HID clock times key presses.
 final class UserActivityTap: Sendable {
     /// Written by the tap's callback and read by the host. Holds no key codes and no app text.
     private struct Shared: Sendable {
@@ -28,6 +30,8 @@ final class UserActivityTap: Sendable {
         var lastInput: [Int32: UserInput] = [:]
         /// The user's last input in any app.
         var lastAnywhere: UserInput?
+        /// Kept after key events become visible again, so an older observation still goes stale.
+        var lastUnattributed: UserInput?
         /// When the tap last saw input that was not the user's, by event type: Front Desk's own
         /// and other agents'. It tells such input apart in the window server's counters.
         var lastNotUser: [CGEventType.RawValue: ContinuousClock.Instant] = [:]
@@ -37,12 +41,15 @@ final class UserActivityTap: Sendable {
 
     private enum SelfTest: Sendable, Equatable {
         case notStarted
+        case starting
+        case deferred
         case waiting(since: ContinuousClock.Instant)
         case passed
-        /// No test press arrived. Under secure input that is expected, so the test runs again once
-        /// secure input ends.
-        case failed(underSecureInput: Bool)
+        case failed
     }
+
+    /// Window number of the receiving NSEvent at the annotated session tap.
+    private static let receivingWindow = CGEventField(rawValue: 51)
 
     /// Stamped in `kCGEventSourceUserData` on the test press, so the callback knows its own.
     static let selfTestMarker: Int64 = 0x4355_5345_4C46_5445
@@ -57,37 +64,65 @@ final class UserActivityTap: Sendable {
         self.onUserInput = onUserInput
     }
 
-    /// The user's last input in the app with this pid.
+    /// Mouse input and visible keys belong to their receiving app. Hidden hardware activity
+    /// belongs to the foreground, so typing in the person's app cannot block work behind it.
     func lastInput(inApp pid: Int32) -> UserInput? {
-        shared.withLock { $0.lastInput[pid] }
+        LastInputAnywhere.forApp(
+            pid, frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            received: shared.withLock { $0.lastInput[pid] },
+            unattributed: { lastUnattributed(secureInput: IsSecureEventInputEnabled()) })
     }
 
-    /// The user's last input in any app, by both witnesses (`LastInputAnywhere`).
+    /// The user's last input in any app, by both witnesses.
     func lastInputAnywhere() -> UserInput? {
+        let hidden = lastUnattributed(secureInput: IsSecureEventInputEnabled())
         let (tap, notUser) = shared.withLock { ($0.lastAnywhere, $0.lastNotUser) }
-        return LastInputAnywhere.latest(tap: tap, counters: LastInputAnywhere.counters(), notUser: notUser, now: .now)
+        let latest = LastInputAnywhere.latest(
+            tap: tap, counters: LastInputAnywhere.counters(), notUser: notUser, now: .now)
+        return [latest, hidden].compactMap { $0 }.max { $0.at < $1.at }
+    }
+
+    private func lastUnattributed(secureInput: Bool) -> UserInput? {
+        let (port, test) = shared.withLock { ($0.port, $0.selfTest) }
+        let mouseWatched = port.map { CGEvent.tapIsEnabled(tap: $0.port) } == true
+        var types = secureInput || test != .passed ? LastInputAnywhere.keyTypes : []
+        if !mouseWatched { types += LastInputAnywhere.mouseTypes }
+        let counters = LastInputAnywhere.hardwareCounters(for: types)
+        let hidden = LastInputAnywhere.latestHardware(counters, now: .now)
+        return shared.withLock {
+            if let hidden, $0.lastUnattributed.map({ $0.at < hidden.at }) ?? true {
+                $0.lastUnattributed = hidden
+            }
+            return $0.lastUnattributed
+        }
     }
 
     /// What `computer doctor` reports. `trusted` is the Accessibility switch, read by the caller.
-    func state(trusted: Bool) -> UserActivityState {
+    func state(trusted: Bool, secureInput: Bool) -> UserActivityState {
         guard trusted else { return .needsSwitch }
         return shared.withLock { shared in
-            switch shared.selfTest {
-            case .passed: .ready
-            case .notStarted, .waiting: .checking
-            case .failed(let underSecureInput): underSecureInput ? .checking : .noKeyPresses
+            let listening = shared.port.map { CGEvent.tapIsEnabled(tap: $0.port) } == true
+            if secureInput && listening { return .ready }
+            return switch shared.selfTest {
+            case .passed: listening ? .ready : .checking
+            case .notStarted, .starting, .deferred, .waiting: .checking
+            case .failed: .noKeyPresses
             }
         }
     }
 
-    /// Brings the tap in line with the Accessibility switch: starts it once the switch is on, ends
-    /// it when the switch goes off, and finishes the self-test. Called every sweep.
-    func refresh(trusted: Bool, secureInput: Bool, at now: ContinuousClock.Instant) {
-        switch nextStep(trusted: trusted, secureInput: secureInput, at: now) {
+    /// Follows the Accessibility switch and remembers hidden activity even between calls.
+    func refresh(trusted: Bool, at now: ContinuousClock.Instant) {
+        let secure = IsSecureEventInputEnabled()
+        if trusted { _ = lastUnattributed(secureInput: secure) }
+        switch nextStep(trusted: trusted, secureInput: secure, at: now) {
         case .none: break
         case .start: start()
         case .end: end()
-        case .retest: postSelfTest(at: now)
+        case .restart:
+            // A tap installed while keys were shielded may have had its mask reduced.
+            end()
+            refresh(trusted: trusted, at: now)
         }
     }
 
@@ -95,28 +130,29 @@ final class UserActivityTap: Sendable {
         case none
         case start
         case end
-        case retest
+        case restart
     }
 
     private func nextStep(trusted: Bool, secureInput: Bool, at now: ContinuousClock.Instant) -> Step {
         shared.withLock { shared in
-            if case .waiting(let since) = shared.selfTest, now - since > Timing.activitySelfTest {
-                shared.selfTest = .failed(underSecureInput: secureInput)
-                Log.activity.error("The activity tap received no key press from its self-test")
-            }
             guard trusted else {
                 if shared.port != nil { return .end }
-                // So the tap is created afresh when the switch comes back on.
                 shared.selfTest = .notStarted
                 return .none
             }
-            // A tap that failed stays down until the switch changes: retrying every sweep would
-            // fail the same way.
             if shared.port == nil && shared.selfTest == .notStarted {
-                shared.selfTest = .waiting(since: now)
+                shared.selfTest = .starting
                 return .start
             }
-            return shared.selfTest == .failed(underSecureInput: true) && !secureInput ? .retest : .none
+            if case .waiting(let since) = shared.selfTest {
+                if secureInput {
+                    shared.selfTest = .deferred
+                } else if now - since > Timing.activitySelfTest {
+                    shared.selfTest = .failed
+                    Log.activity.error("The activity tap received no key press from its self-test")
+                }
+            }
+            return shared.selfTest == .deferred && !secureInput ? .restart : .none
         }
     }
 
@@ -149,12 +185,12 @@ final class UserActivityTap: Sendable {
                 eventsOfInterest: mask, callback: tapCallback, userInfo: Unmanaged.passUnretained(self).toOpaque())
         else {
             Log.activity.error("macOS refused to create the activity tap")
-            shared.withLock { $0.selfTest = .failed(underSecureInput: false) }
+            shared.withLock { $0.selfTest = .failed }
             return
         }
         let handle = TapPort(port: port)
         let installed = shared.withLock { shared in
-            guard shared.port == nil else { return false }
+            guard shared.port == nil, shared.selfTest == .starting else { return false }
             shared.port = handle
             return true
         }
@@ -164,25 +200,26 @@ final class UserActivityTap: Sendable {
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
         CGEvent.tapEnable(tap: port, enable: true)
         Log.activity.info("Started the activity tap")
-        if Self.keyPressesReach(tapsOf: hostPID) {
-            postSelfTest(at: .now)
-        } else {
-            Log.activity.error("macOS removed key presses from the activity tap")
-            shared.withLock { $0.selfTest = .failed(underSecureInput: false) }
-        }
+        testIfPossible()
         CFRunLoopRun()
         Log.activity.info("Ended the activity tap")
     }
 
-    /// Posts the marked test press to this process only, never to the user's apps. The host has no
-    /// key window, and the host's own event monitor drops the press when it arrives.
-    private func postSelfTest(at now: ContinuousClock.Instant) {
-        guard let press = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_F20), keyDown: true) else {
-            shared.withLock { $0.selfTest = .failed(underSecureInput: false) }
+    /// Posts the marked test press to this process only, after macOS has stopped shielding keys.
+    private func testIfPossible() {
+        if IsSecureEventInputEnabled() {
+            shared.withLock { $0.selfTest = .deferred }
             return
         }
+        guard Self.keyPressesReach(tapsOf: hostPID),
+            let press = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_F20), keyDown: true)
+        else {
+            Log.activity.error("The activity tap cannot test key delivery")
+            shared.withLock { $0.selfTest = .failed }
+            return
+        }
+        shared.withLock { $0.selfTest = .waiting(since: .now) }
         press.setIntegerValueField(.eventSourceUserData, value: Self.selfTestMarker)
-        shared.withLock { $0.selfTest = .waiting(since: now) }
         press.postToPid(hostPID)
     }
 
@@ -206,20 +243,30 @@ final class UserActivityTap: Sendable {
             return
         }
         let now = ContinuousClock.Instant.now
+        let reported = Int32(truncatingIfNeeded: event.getIntegerValueField(.eventTargetUnixProcessID))
+        let target = Self.target(of: event, type: type, reported: reported)
         guard
             EventOrigin.isUser(
-                source: source, marker: marker, hostPID: hostPID, parentOf: Self.parent, nameOf: name(of:))
+                source: source, marker: marker, hostPID: hostPID, target: target,
+                parentOf: Self.parent, nameOf: name(of:))
         else {
             shared.withLock { $0.lastNotUser[type.rawValue] = now }
             return
         }
-        let target = Int32(truncatingIfNeeded: event.getIntegerValueField(.eventTargetUnixProcessID))
         let input = UserInput(at: now, typing: type == .keyDown)
         shared.withLock { shared in
             shared.lastInput[target] = input
             shared.lastAnywhere = input
         }
         onUserInput(input.typing, target)
+    }
+
+    private static func target(of event: CGEvent, type: CGEventType, reported: Int32) -> Int32 {
+        guard type != .keyDown, let field = receivingWindow,
+            let window = UInt32(exactly: event.getIntegerValueField(field)), window != 0,
+            let owner = WindowList.owner(of: window)
+        else { return reported }
+        return owner
     }
 
     /// Whether macOS kept key presses in the mask of a tap owned by `pid`: it strips them, without

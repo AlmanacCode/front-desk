@@ -154,6 +154,11 @@ extension EngineInput {
         }
     }
 
+    var writesTextOrKeys: Bool {
+        if case .setValue = self { return true }
+        return reachesKeyboardFocus
+    }
+
     /// Whether the input relies on keyboard focus, including when it names a field to focus.
     public var reachesKeyboardFocus: Bool {
         switch self {

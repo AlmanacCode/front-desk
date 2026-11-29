@@ -20,13 +20,18 @@ enum AppReader {
                 let window: AXUIElement = read.attribute(focused, kAXWindowAttribute),
                 read.id(window) == target.number
             else { return .none }
+            let roleAndFrame = read.roleAndFrame(focused)
+            let textRoles = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
+            let value: String? =
+                roleAndFrame.map { textRoles.contains($0.role) } == true
+                ? read.attribute(focused, kAXValueAttribute) : nil
             let selectedText: String? = read.attribute(focused, kAXSelectedTextAttribute)
             let selected: [AXUIElement] =
                 read.attribute(focused, kAXSelectedRowsAttribute)
                 ?? read.attribute(focused, kAXSelectedChildrenAttribute) ?? []
             return FocusReading(
-                focused: read.roleAndFrame(focused), selectedText: selectedText,
-                selected: selected.prefix(Self.selectedLimit).compactMap(read.roleAndFrame))
+                focused: roleAndFrame, selectedText: selectedText,
+                selected: selected.prefix(Self.selectedLimit).compactMap(read.roleAndFrame), value: value)
         }
     }
 

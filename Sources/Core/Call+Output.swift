@@ -14,7 +14,9 @@ extension Call {
         var printedState = false
         if showsState(run, failed: failed), run.state.current != nil {
             do {
-                parts.append(try await stateText(&run, exactWindow: failed?.type == .outcomeUnknown))
+                let observation = failed == nil ? run.finalObservation : nil
+                parts.append(
+                    try await stateText(&run, exactWindow: failed?.type == .outcomeUnknown, observation: observation))
                 printedState = true
             } catch {
                 Log.sessions.error(
@@ -70,11 +72,19 @@ extension Call {
     /// so each one counts as the agent's last output of it: a refusal that promised the state
     /// always prints one, and the next command runs.
     func stateText(
-        _ run: inout Progress, commit: Bool = true, exactWindow: Bool = false
+        _ run: inout Progress, commit: Bool = true, exactWindow: Bool = false,
+        observation: (at: ContinuousClock.Instant, focus: FocusReading)? = nil
     ) async throws -> String {
-        guard run.state.current != nil else { return "" }
-        let readStarted = clock.now()
-        let (focus, revision) = try await look(&run, exactWindow: exactWindow)
+        guard let current = run.state.current else { return "" }
+        let readStarted = observation?.at ?? clock.now()
+        let focus: SessionState.Focus
+        let revision: Revision?
+        if observation != nil {
+            focus = current
+            revision = current.window.flatMap { run.state.revisions[$0] }
+        } else {
+            (focus, revision) = try await look(&run, exactWindow: exactWindow)
+        }
         // The agent now sees the app as it was when the read began; the user's input after that is
         // still news to it.
         if commit {
@@ -106,7 +116,12 @@ extension Call {
         body = cut(body, revision)
         run.trace.add("render", since: started, now: clock.now())
         started = clock.now()
-        let selection = exactWindow ? FocusReading.none : await mac.focus(window)
+        let selection: FocusReading
+        if let observation {
+            selection = observation.focus
+        } else {
+            selection = exactWindow ? .none : await mac.focus(window)
+        }
         if let trailer = StateText.trailer(revision, focus: selection) {
             body.append(trailer)
         }
@@ -127,7 +142,7 @@ extension Call {
     /// opened a window or a sheet, or closed its window: the output shows where it went. Without
     /// an action, the window used last may have closed since (the user closed it): the app's front
     /// window stands for it, and with none open there is nothing to read.
-    private func look(
+    func look(
         _ run: inout Progress, exactWindow: Bool
     ) async throws -> (SessionState.Focus, Revision?) {
         guard var focus = run.state.current else { throw CallError.appNotChosen }

@@ -21,6 +21,18 @@ struct AppNameTests {
             named: name, deadline: Deadline(fromNow: .seconds(5)), vet: { _ in })
     }
 
+    @Test func exactRunningAppCanBeResolvedWithoutInstalledDiscovery() async throws {
+        let engine = ScriptedEngine()
+        let app = App(pid: 99, name: "Fixture", bundleID: "test.fixture")
+        var mac = MacAccess.calm()
+        mac.runningApps = { [app] }
+        let chosen = try await AppFinder(engine: engine, mac: mac).app(
+            named: "Fixture", deadline: Deadline(fromNow: .seconds(1))
+        ) { _ in }
+        #expect(chosen == app)
+        #expect(await engine.launched.isEmpty)
+    }
+
     @Test func anInvisibleMarkLeavesTheName() {
         #expect(whatsApp.name == "WhatsApp")
         #expect(DisplayName.visible("\u{2068}Founders\u{2069} ") == "Founders")

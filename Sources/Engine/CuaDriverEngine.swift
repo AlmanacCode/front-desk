@@ -107,7 +107,9 @@ public actor CuaDriverEngine: Engine {
         }
         // A posted point click cannot confirm that the receiver handled mouse-down.
         let pointClick = name == "click" && arguments["x"] != nil && arguments["y"] != nil
-        if let failure = EngineRefusals.failure(in: result, tool: name, pointClick: pointClick) {
+        if let failure = EngineRefusals.failure(
+            in: result, tool: name, pointClick: pointClick, explicitAction: arguments["action"] != nil)
+        {
             let structured = result["structuredContent"]
             // The tool's own words say why; they stay in this Mac's log, for whoever debugs it.
             let reason = result["content"]?.arrayValue?.first?["text"]?.stringValue.map { String($0.prefix(300)) }

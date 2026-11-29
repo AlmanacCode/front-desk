@@ -19,6 +19,8 @@ public enum EngineError: Error, Sendable, Equatable {
     case cancelled
     /// The child cannot confirm how much of the command reached the app.
     case deliveryUnconfirmed
+    /// The input was dispatched, but its effect needs an independent observation.
+    case effectUnverified
     /// The child answered and did nothing, for this reason.
     case refused(Refusal)
 
@@ -90,7 +92,7 @@ public enum EngineError: Error, Sendable, Equatable {
                 detail: "Front Desk stopped responding during the command, so it may or may not "
                     + "have run. Check the app before you repeat it.",
                 effect: .unknown)
-        case .deliveryUnconfirmed:
+        case .deliveryUnconfirmed, .effectUnverified:
             Problem(
                 .outcomeUnknown,
                 detail: "Front Desk could not confirm what happened. Check the app before you repeat the command.",

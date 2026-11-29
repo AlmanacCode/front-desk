@@ -12,7 +12,7 @@ public enum SessionError: Error, Sendable, Equatable {
     /// was not read.
     case stoppedAfterRunning
     /// The user kept using the app for the whole wait.
-    case userActing(app: String, typing: Bool)
+    case userActing(app: String, typing: Bool, appKnown: Bool = true)
     /// The app may differ from the agent's last output: the user used it since (`byUser`), or the
     /// session's apps were released since.
     case appChanged(app: String, byUser: Bool)
@@ -35,11 +35,11 @@ public enum SessionError: Error, Sendable, Equatable {
                 .userStopped,
                 detail: "The user stopped you just after your command ran. Stop, tell them what you finished, "
                     + "and say you can continue when they ask.", effect: .applied)
-        case .userActing(let app, let typing):
+        case .userActing(let app, let typing, let appKnown):
             Problem(
                 .userActing,
-                detail: "The user is \(typing ? "typing in" : "using") \(app), so your command did not run. "
-                    + "Run it again, and don't end your turn.")
+                detail: "The user is \(Self.activity(in: app, typing: typing, appKnown: appKnown)), "
+                    + "so your command did not run. Run it again, and don't end your turn.")
         case .appChanged(let app, let byUser):
             Problem(
                 .appChanged,
@@ -65,21 +65,29 @@ public enum SessionError: Error, Sendable, Equatable {
                     : "The Mac is locked, so nothing ran. Ask the user to unlock it, then try again.")
         }
     }
+
+    private static func activity(in app: String, typing: Bool, appKnown: Bool) -> String {
+        if appKnown { return typing ? "typing in \(app)" : "using \(app)" }
+        return typing ? "typing" : "using the Mac"
+    }
 }
 
 /// Why typing cannot be sent.
 public enum InputError: Error, Sendable, Equatable {
-    /// Secure keyboard entry is on: macOS keeps synthetic key presses out, and the host cannot see
-    /// the user's typing either. `holder` is the app that turned it on, when macOS names it.
+    /// Secure keyboard entry is on. macOS hides the user's key events. Front Desk leaves
+    /// text entry to the user, including writes through Accessibility.
     case blocked(holder: String?, line: Int?)
 
     public var problem: Problem {
         switch self {
         case .blocked(let holder, let line):
-            Problem(
+            let owner = holder.map { " (macOS reports \($0))" } ?? String()
+            let command = line.map { "Line \($0)" } ?? "Your command"
+            return Problem(
                 .inputBlocked,
-                detail: "Typing is blocked because \(holder ?? "another app") has secure input on, so "
-                    + (line.map { "line \($0)" } ?? "your command") + " did not run. Ask the user to type this part.")
+                detail: "Secure input is on\(owner). \(command) sent no keys or text. "
+                    + "Reading, clicks, and non-text element actions are available. Ask the user to enter the text or keys."
+            )
         }
     }
 }

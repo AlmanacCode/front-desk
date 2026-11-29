@@ -94,6 +94,8 @@ public struct Call: Sendable {
         var repeatInstructions = false
         var screenshotWithState = false
         var acted = false
+        /// A final observed action already read the settled window the reply would read again.
+        var finalObservation: (at: ContinuousClock.Instant, focus: FocusReading)?
         var screenshot: ScreenshotFile?
         var exports: [ScreenshotFile] = []
         /// How long this call has waited for the user so far; the shell's cap covers the whole call.
@@ -142,15 +144,20 @@ public struct Call: Sendable {
     /// One command, and what Recently says it did. Reads record what to print; actions reach the app.
     func perform(_ command: Command, line: Int?, _ run: inout Progress) async throws -> RecentStep? {
         let finder = AppFinder(engine: engine, mac: mac)
+        run.finalObservation = nil
         switch command {
         case .app(let name):
+            let finding = clock.now()
             // Checked before the app is opened: an app agents are kept out of is not even launched.
             let app = try await finder.app(named: name, deadline: deadline) { [sessions, session, agent, clock] found in
                 try await sessions.check(found, for: session)
                 guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
             }
+            run.trace.add("app-lookup", since: finding, now: clock.now())
             try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
+            let picking = clock.now()
             let window = try await finder.frontWindow(of: app, deadline: deadline)
+            run.trace.add("window-selection", since: picking, now: clock.now())
             run.state.apps[app.pid] = app
             run.state.current = SessionState.Focus(app: app, window: window)
             run.printState = true

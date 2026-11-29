@@ -17,14 +17,16 @@ enum EventOrigin {
     /// - Parameters:
     ///   - source: the posting process from `kCGEventSourceUnixProcessID`; 0 for the keyboard,
     ///     mouse and trackpad.
+    ///   - target: the receiving process. App-generated events sent to itself are synthetic.
     ///   - parentOf: the parent of a process, so the host's own children (the engine) are known.
     ///   - nameOf: a process's executable name, to know another agent's input service.
     static func isUser(
-        source: Int32, marker: Int64, hostPID: Int32, parentOf: (Int32) -> Int32?, nameOf: (Int32) -> String?
+        source: Int32, marker: Int64, hostPID: Int32, target: Int32 = 0, parentOf: (Int32) -> Int32?,
+        nameOf: (Int32) -> String?
     ) -> Bool {
         if ownMarkers.contains(marker) { return false }
         if source == 0 { return true }
-        guard source != hostPID, parentOf(source) != hostPID else { return false }
+        guard source != target, source != hostPID, parentOf(source) != hostPID else { return false }
         return nameOf(source).map { !agentInputServices.contains($0) } ?? true
     }
 }

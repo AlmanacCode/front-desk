@@ -3,8 +3,8 @@
 
 import CoreGraphics
 
-/// Whether the user can see a window an agent works in. The live view shows a tile only for a
-/// window the user can't see.
+/// Whether the user can see a window an agent works in. A window the user can't
+/// see can start a live view tile.
 enum WindowSight: Equatable {
     /// Most of it is on a display with nothing over it.
     case inSight

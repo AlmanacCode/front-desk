@@ -143,19 +143,22 @@ struct Doctor: Sendable {
         let noticing = "Noticing when the user takes over"
         switch safety.activity {
         case .ready:
-            lines.append("✓ \(noticing): ready")
+            let signals = safety.secureInput ? " (mouse events and keyboard activity timing)" : ""
+            lines.append("✓ \(noticing): ready\(signals)")
         case .checking:
             lines.append("✗ \(noticing): still checking. Run `computer doctor` again in a few seconds.")
         case .needsSwitch:
             lines.append("✗ \(noticing): needs “\(Permission.accessibility.benefit)” on.")
         case .noKeyPresses:
             lines.append(
-                "✗ \(noticing): macOS sends Front Desk no key presses, so agents would not notice the user "
-                    + "typing. Quit and reopen Front Desk.")
+                "✗ \(noticing): could not verify key events. Front Desk is using activity timing instead. "
+                    + "Quit and reopen Front Desk.")
         }
         if safety.secureInput {
-            let holder = safety.secureInputHolder ?? "Another app"
-            lines.append("! Typing: blocked while \(holder) has secure input on. Clicking and reading still work.")
+            let owner = safety.secureInputHolder.map { " (macOS reports \($0))" } ?? String()
+            lines.append(
+                "! Secure input is on\(owner). Keys and text entry are paused. "
+                    + "Reading, clicks, and non-text element actions can still run.")
         } else {
             lines.append("✓ Typing: not blocked")
         }
@@ -193,7 +196,8 @@ struct Doctor: Sendable {
         case .on(let name): (secure, holder) = (true, name)
         }
         return SafetyStatus(
-            stopShortcut: shortcut, activity: tap.state(trusted: AXIsProcessTrusted()), secureInput: secure,
+            stopShortcut: shortcut, activity: tap.state(trusted: AXIsProcessTrusted(), secureInput: secure),
+            secureInput: secure,
             secureInputHolder: holder, screen: mac.screen, keyboard: keyboard)
     }
 

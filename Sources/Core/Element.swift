@@ -185,14 +185,20 @@ public struct WindowRead: Sendable, Equatable {
 public struct FocusReading: Sendable, Equatable {
     /// Role and frame of the focused element, matched to a line by both.
     public let focused: (role: String, frame: Rect)?
+    /// Value of a focused text field, read for input confirmation.
+    public let value: String?
     /// Text the user selected in the focused element, if any.
     public let selectedText: String?
     /// Selected rows or children of the focused element.
     public let selected: [(role: String, frame: Rect)]
 
-    public init(focused: (role: String, frame: Rect)?, selectedText: String?, selected: [(role: String, frame: Rect)]) {
+    public init(
+        focused: (role: String, frame: Rect)?, selectedText: String?, selected: [(role: String, frame: Rect)],
+        value: String? = nil
+    ) {
         self.focused = focused
         self.selectedText = selectedText
+        self.value = value
         self.selected = selected
     }
 
@@ -200,7 +206,8 @@ public struct FocusReading: Sendable, Equatable {
 
     public static func == (lhs: FocusReading, rhs: FocusReading) -> Bool {
         lhs.focused?.role == rhs.focused?.role && lhs.focused?.frame == rhs.focused?.frame
-            && lhs.selectedText == rhs.selectedText && lhs.selected.map(\.role) == rhs.selected.map(\.role)
+            && lhs.value == rhs.value && lhs.selectedText == rhs.selectedText
+            && lhs.selected.map(\.role) == rhs.selected.map(\.role)
             && lhs.selected.map(\.frame) == rhs.selected.map(\.frame)
     }
 }

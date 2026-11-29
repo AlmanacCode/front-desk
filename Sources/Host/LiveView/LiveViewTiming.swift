@@ -5,16 +5,13 @@ import Core
 
 /// The live view's durations, beside the rest of the host's in `Timing`.
 extension Timing {
-    /// 8 s of quiet retires a tile while the session still holds the app.
-    static let liveViewQuiet: Duration = .seconds(8)
-
     /// 0.25 s: how often the live view looks at which agent windows the user can see. One look is a
     /// window list from the window server (about a millisecond); a quarter second lets a tile follow
     /// the user covering a window without feeling late.
     static let liveViewLook: Duration = .milliseconds(250)
 
-    /// 0.5 s: a window must stay hidden, or in sight, this long before its tile comes or goes. An
-    /// app brought forward for one input, or a window dragged across another, never flashes a tile.
+    /// 0.5 s: a window must stay out of sight this long before its tile appears. A window
+    /// dragged across another never flashes a tile.
     static let liveViewDwell: Duration = .milliseconds(500)
 
     /// 0.1 s between pictures of the front tile: 10 a second, enough to follow typing and clicks

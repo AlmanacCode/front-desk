@@ -26,6 +26,90 @@ struct CallTests {
 
     private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
 
+    @Test func aClickWithoutDeliveryEvidenceNeedsAVisibleChange() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let click = line("click 2", .click(target: .element(id: ElementID(2)), options: Click()))
+
+        await engine.failing(at: 0, with: .effectUnverified)
+        let unchanged = await call([click], engine: engine, sessions: sessions).run()
+        #expect(unchanged.problem?.type == .outcomeUnknown)
+        #expect(unchanged.ran.isEmpty)
+        #expect(unchanged.output.contains("No changes in window"))
+        #expect(await engine.inputs.count == 1)
+
+        await engine.changingTitleOnNextInput(to: "Another document")
+        await engine.failing(at: 1, with: .effectUnverified)
+        let changed = await call([click], engine: engine, sessions: sessions).run()
+        #expect(changed.problem == nil)
+        #expect(changed.output.contains("Another document"))
+        #expect(await engine.inputs.count == 2)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func selectionAloneDoesNotConfirmClickingAWebRow(advertisesPress: Bool, clickLabel: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        func sidebar(selected: Bool) -> Element {
+            let label = Element(
+                role: "AXStaticText", identity: ElementIdentity("link-label"), locator: ElementLocator("link-label"),
+                value: "Second page")
+            let row = Element(
+                role: "AXRow", identity: ElementIdentity("link-row"), locator: ElementLocator("link-row"),
+                roleDescription: "row", selected: selected, actions: advertisesPress ? ["AXPress"] : [],
+                children: [label])
+            return Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [row])
+        }
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(onInput: 0, sidebar(selected: false))
+        let open = line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))
+        let initial = await call([open], engine: engine, sessions: sessions).run()
+        #expect(initial.output.contains("6 element Value: Second page"))
+
+        await engine.showingSheet(onInput: 1, sidebar(selected: true))
+        let id = clickLabel ? 6 : 5
+        let click = line("click \(id)", .click(target: .element(id: ElementID(id)), options: Click()))
+        let reply = await call([click], engine: engine, sessions: sessions).run()
+        #expect(reply.problem?.type == .outcomeUnknown)
+        #expect(reply.output.contains("row (selected)"))
+        #expect(await engine.inputs.count == 2)
+    }
+
+    @Test func aWebRowCanNavigateAfterTheFirstObservation() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let row = Element(
+            role: "AXRow", identity: ElementIdentity("row"), locator: ElementLocator("row"),
+            roleDescription: "row", title: "Second page")
+        let web = Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [row])
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(onInput: 0, web)
+        _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
+            .run()
+        await engine.changingTitleOnNextInput(to: "Second page", afterFirstRead: true)
+
+        let click = line("click 5", .click(target: .element(id: ElementID(5)), options: Click()))
+        let reply = await call([click], engine: engine, sessions: sessions).run()
+
+        #expect(reply.problem == nil)
+        #expect(reply.output.contains("Second page"))
+        #expect(await engine.inputs.count == 2)
+    }
+
+    @Test func typingWithAnUnverifiedReceiptSucceedsWhenTheFocusedValueChanges() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        await engine.failing(at: 0, with: .effectUnverified)
+        let reply = await call(
+            [line("app Notes", .app(name: "Notes")), line("type tea", .type(text: "tea"))],
+            engine: engine, sessions: sessions
+        ).run()
+        #expect(reply.problem == nil)
+        #expect(reply.output.contains("Value: Milktea"))
+        #expect(await engine.inputs == [.type("tea")])
+    }
+
     @Test func appPrintsInstructionsOnceThenTheFullTree() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
