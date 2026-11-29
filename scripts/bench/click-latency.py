@@ -34,7 +34,22 @@ def benchmark(server, app, directory):
         return "\n".join(part.get("text", "") for part in reply["content"])
 
     request("initialize", dict(protocolVersion="2025-06-18"))
-    js(f'const app=computer.app({json.dumps(app)},{{emit:false}}); app.window("Alpha")')
+    js(f'const app=computer.app({json.dumps(app)},{{emit:false}})')
+    # A large AppKit fixture can publish its ready file before macOS lists its windows.
+    ready_by = time.monotonic() + 5
+    while True:
+        try:
+            js('app.window("Alpha")')
+            break
+        except RuntimeError as error:
+            reply = error.args[0]
+            missing = isinstance(reply, dict) and any(
+                part.get("text", "").startswith("[window_not_found]")
+                for part in reply.get("content", [])
+            )
+            if not missing or time.monotonic() >= ready_by:
+                raise
+            time.sleep(0.1)
     js('const id=app.find("Stamp Alpha")[0].id')
     x, y = map(float, (directory / "button-center").read_text().split())
     js("const shot=app.screenshot({emit:false});"
