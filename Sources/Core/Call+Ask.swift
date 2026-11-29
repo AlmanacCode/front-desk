@@ -270,7 +270,7 @@ extension Call {
     /// The focused element of the current window as the agent last saw it.
     private func focusedField(_ run: Progress) -> ElementID? {
         guard let window = run.state.current?.window, let revision = run.state.revisions[window] else { return nil }
-        return revision.lines.first { revision.element($0.id)?.element.focused == true }?.id
+        return revision.firstElement { $0.element.focused }?.id
     }
 
     static func isPasswordField(_ element: Element) -> Bool {

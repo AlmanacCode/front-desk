@@ -32,7 +32,11 @@ actor ScriptedEngine: Engine {
     func showingSheet(onInput index: Int, _ element: Element) { pendingSheet = (index, element) }
     /// A password field in the window, as a sign-in page shows one; false takes it away again.
     var password = false
-    func showingPassword(_ shown: Bool) { password = shown }
+    private var passwordFocused = false
+    func showingPassword(_ shown: Bool, focused: Bool = false) {
+        password = shown
+        passwordFocused = shown && focused
+    }
     /// Every input that reached the app.
     var inputs: [EngineInput] = []
     /// The window server's titles; nil leaves the window's own.
@@ -155,7 +159,7 @@ actor ScriptedEngine: Engine {
         if mainClosed, window.number == self.window.number { throw .refused(closedWindowRefusal) }
         let body = Element(
             role: "AXTextArea", identity: ElementIdentity("body"), locator: ElementLocator("body"),
-            roleDescription: "text entry area", value: value, settable: true, focused: true)
+            roleDescription: "text entry area", value: value, settable: true, focused: !passwordFocused)
         let done = Element(
             role: "AXButton", identity: ElementIdentity("done"), locator: ElementLocator("done"),
             roleDescription: "button", title: "Done")
@@ -170,7 +174,8 @@ actor ScriptedEngine: Engine {
                         Element(
                             role: "AXTextField", identity: ElementIdentity("password"),
                             locator: ElementLocator("password"), subrole: "AXSecureTextField",
-                            roleDescription: "secure text field", description: "Password", settable: true)
+                            roleDescription: "secure text field", description: "Password", settable: true,
+                            focused: passwordFocused)
                     ] : []))
         // Another window of the app reads as a plain window of its own.
         guard window.number == self.window.number else {

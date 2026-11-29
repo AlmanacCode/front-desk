@@ -164,6 +164,20 @@ struct AskLoopTests {
         #expect(ask.untilGone?.id == id)
     }
 
+    @Test(arguments: [Command.type(text: "sample"), .paste(text: "sample")])
+    func implicitTextInputFindsTheFocusedPasswordField(_ command: Command) async throws {
+        let engine = ScriptedEngine()
+        await engine.showingPassword(true, focused: true)
+        let sessions = sessions()
+        let opened = await run("app Notes", .app(name: "Notes"), engine: engine, sessions: sessions)
+        let field = try #require(Self.fieldID(opened.output))
+        let reply = await run("write sample", command, engine: engine, sessions: sessions)
+        #expect(reply.problem?.context["reason"] == .string("sign-in"))
+        let ask = try #require(await sessions.ask(askID(reply) ?? ""))
+        #expect(ask.untilGone?.id == field)
+        #expect(await engine.inputs.isEmpty)
+    }
+
     @Test func aSignInIsDoneOnceThePasswordFieldIsGoneAndNobodyReadsItMeanwhile() async throws {
         let engine = ScriptedEngine()
         await engine.showingPassword(true)
