@@ -11,8 +11,13 @@ elif [[ ${1:-} == --rows && $# -ge 2 && $2 =~ ^(0|[1-9][0-9]{0,3})$ ]]; then
   FRONT_DESK_BENCH_ROWS=$2
   shift 2
 fi
+export FRONT_DESK_BENCH_LAYOUT=flat
+if [[ ${1:-} == --layout && ${2:-} =~ ^(flat|grouped|sibling)$ ]]; then
+  FRONT_DESK_BENCH_LAYOUT=$2
+  shift 2
+fi
 if [[ $# != 2 || $1 != --live || ! -x $2 ]]; then
-  echo "usage: scripts/bench/click-latency [--large | --rows 0..9999] --live /path/to/computer" >&2
+  echo "usage: scripts/bench/click-latency [--large | --rows 0..9999] [--layout flat|grouped|sibling] --live /path/to/computer" >&2
   exit 64
 fi
 bin=$2

@@ -62,7 +62,8 @@ def benchmark(server, app, directory):
         timings = [sample for sample in measured if sample["target"] == target]
         medians[target] = {key: statistics.median(sample[key] for sample in timings)
                            for key in ("effect_ms", "confirmation_ms", "total_ms")}
-    return dict(rows=int(os.environ["FRONT_DESK_BENCH_ROWS"]), became_foreground=False,
+    return dict(rows=int(os.environ["FRONT_DESK_BENCH_ROWS"]), layout=os.environ["FRONT_DESK_BENCH_LAYOUT"],
+                became_foreground=False,
                 medians=medians, warmup=samples[:4], samples=measured)
 
 

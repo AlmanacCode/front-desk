@@ -222,10 +222,12 @@ final class Fixture: NSObject, NSApplicationDelegate {
         }
         add("Alpha")
         if mode == "click-benchmark" {
-            if let rows = Int(ProcessInfo.processInfo.environment["FRONT_DESK_BENCH_ROWS"] ?? ""), rows > 0 {
-                addLargeTree(rows: rows)
-            }
             add("Beta")
+            let environment = ProcessInfo.processInfo.environment
+            if let rows = Int(environment["FRONT_DESK_BENCH_ROWS"] ?? ""), rows > 0 {
+                let layout = environment["FRONT_DESK_BENCH_LAYOUT"]
+                addLargeTree(rows: rows, in: layout == "sibling" ? "Beta" : "Alpha", grouped: layout == "grouped")
+            }
             if let pad = pads["Alpha"] {
                 let frame = pad.window.frame
                 let button = pad.window.convertToScreen(pad.button.convert(pad.button.bounds, to: nil))
@@ -317,9 +319,14 @@ final class Fixture: NSObject, NSApplicationDelegate {
         parent.addSubview(NSButton(title: "Deep sentinel", target: nil, action: nil))
     }
 
-    func addLargeTree(rows: Int = 1_400) {
-        guard let pad = pads["Alpha"] else { return }
+    func addLargeTree(rows: Int = 1_400, in name: String = "Alpha", grouped: Bool = false) {
+        guard let pad = pads[name] else { return }
         let list = NSView(frame: NSRect(x: 0, y: 90, width: 560, height: 280))
+        if grouped {
+            list.setAccessibilityElement(true)
+            list.setAccessibilityRole(.group)
+            list.setAccessibilityLabel("Bulk controls")
+        }
         for index in 1...rows {
             let row = NSButton(title: "Bulk fixture row \(index)", target: nil, action: nil)
             row.frame = NSRect(x: 20, y: 20 + index % 20 * 10, width: 300, height: 18)

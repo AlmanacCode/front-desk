@@ -43,7 +43,9 @@ scripts/bench/click-latency --live "$(command -v computer)" > /tmp/front-desk-cl
 
 Add `--large` before `--live` to exercise a window with 1,400 additional controls
 and an initially empty text field. Use `--rows N` for a specific number of additional
-controls. The benchmark fails if the fixture reports becoming active at any point.
+controls. After the row option, use `--layout grouped` to place the controls inside a
+named accessibility group, or `--layout sibling` to put them in Beta. The default
+places the controls directly in Alpha’s accessibility tree. The benchmark fails if the fixture reports becoming active at any point.
 
 The benchmark creates two disposable background windows and clicks a button in
 Alpha through one MCP connection. It alternates element IDs and screenshot
