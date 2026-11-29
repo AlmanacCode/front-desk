@@ -172,11 +172,13 @@ extension CuaDriverEngine {
                 ]),
                 "cursor_badge": .object(["show_session_label": .bool(true)]),
             ], deadline)
+        if Log.timingEnabled { Log.timing.info("Presence cursor started") }
     }
 
     public func endCursor(nameTag: String) async {
         do {
             _ = try await callTool("end_session", ["session": .string(nameTag)], Deadline(fromNow: Timing.engineCall))
+            if Log.timingEnabled { Log.timing.info("Presence cursor retired") }
         } catch {
             Log.engine.error("Could not end an agent cursor: \(String(describing: error), privacy: .public)")
         }

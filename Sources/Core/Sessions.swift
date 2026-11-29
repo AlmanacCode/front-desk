@@ -262,6 +262,7 @@ public actor Sessions {
         stops.clearExpired(at: now)
         for (key, record) in records where !record.apps.isEmpty && !record.busy {
             if now - record.lastCall >= Timing.idleRelease {
+                if Log.timingEnabled { Log.timing.info("Presence idle release") }
                 release(key)
             } else {
                 let exited = Set(record.users.values.joined().filter { !alive($0) })

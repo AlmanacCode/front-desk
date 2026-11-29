@@ -80,11 +80,7 @@ final class LiveView: NSObject {
         switch event {
         case .workingIn(let working):
             if var followed = agents[working.session] {
-                if followed.phase != .working,
-                    let tile = tiles.removeValue(forKey: working.session)
-                {
-                    tile.leave(reduceMotion: Self.reduceMotion)
-                }
+                if followed.phase != .working { retireTile(working.session) }
                 if followed.working.window != working.window {
                     followed.sight = .inSight
                     followed.sightSince = now
@@ -199,7 +195,7 @@ final class LiveView: NSObject {
             window.number, ownSize: ownSize, onScreen: onScreen, exists: exists, displays: displays, ignoring: own)
         guard sight != .gone else {
             // The window closed under the agent; its next action will name another.
-            tiles.removeValue(forKey: key)?.leave(reduceMotion: Self.reduceMotion)
+            retireTile(key)
             forget(key)
             return
         }
@@ -252,11 +248,16 @@ final class LiveView: NSObject {
         didSet { if oldValue != screenAccess { reconcile() } }
     }
 
+    private func retireTile(_ key: SessionKey) {
+        guard let tile = tiles.removeValue(forKey: key) else { return }
+        tile.leave(reduceMotion: Self.reduceMotion)
+        if Log.timingEnabled { Log.timing.info("Presence tile retired") }
+    }
+
     private func reconcile() {
         let wanted = screenAccess ? Array(recency.filter { shows($0) }.prefix(StackLayout.visibleTiles)) : []
-        for (key, tile) in tiles where !wanted.contains(key) {
-            tiles[key] = nil
-            tile.leave(reduceMotion: Self.reduceMotion)
+        for key in tiles.keys where !wanted.contains(key) {
+            retireTile(key)
         }
         let previousArea = area
         if drag == nil {
@@ -278,8 +279,8 @@ final class LiveView: NSObject {
                 at: restOrigin(index, size: size), pointer: pointer(for: key),
                 stop: { [weak self] in self?.stopPressed(key) }, hide: { [weak self] in self?.hidePressed(key) })
             tiles[key] = tile
-            if Log.timingEnabled { Log.timing.info("Live view opened a tile") }
             tile.arrive(reduceMotion: Self.reduceMotion)
+            if Log.timingEnabled { Log.timing.info("Presence tile started") }
         }
         for (index, key) in stack.enumerated() {
             guard let tile = tiles[key], let followed = agents[key] else { continue }

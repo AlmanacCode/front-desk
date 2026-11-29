@@ -66,6 +66,10 @@ the items of a menu you are about to open.
   page), run `computer screenshot` and open the file it names with your image tool (Read in Claude
   Code, view_image in Codex, read_file in Gemini CLI).
 - In a large window, `computer find <words>` prints only the elements whose line has all the words.
+- For menus inside a web page, such as a spreadsheet menu bar or toolbar, click the control by
+  its element ID, then click the item by its new ID. Use `menu` for the app's macOS menu bar.
+- If a row's accessibility help explicitly says to double-click or double-tap to open it, use
+  `click <id> --double`. Verify that the item opened before doing anything inside it.
 - Use `computer` for app interfaces, not AppleScript, `osascript`, System Events or synthetic
   events: those skip the user's Stop and the checks that keep you out of their way. Prefer a CLI,
   an API or a file edit when one can do the job.

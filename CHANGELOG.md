@@ -6,6 +6,13 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+## [0.1.1]
+
+- Improved first-run setup. Front Desk works in limited mode without Screen Recording.
+- Background clicks open Slack channel rows and supported Chromium page menus.
+- Front Desk recognizes when you take over an app while Secure Input is active.
+- The agent cursor and mini-player stay with the agent while it works, including between actions.
+
 ## [0.1.0] - Unreleased
 
 The first release.
@@ -34,5 +41,6 @@ The first release.
 - Settings, and Remove Front Desk…, which takes away everything the app wrote.
 - Signed automatic updates, installed only while no agent is working.
 
-[Unreleased]: https://github.com/AlmanacCode/front-desk/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/AlmanacCode/front-desk/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/AlmanacCode/front-desk/releases/tag/v0.1.1
 [0.1.0]: https://github.com/AlmanacCode/front-desk/releases/tag/v0.1.0
