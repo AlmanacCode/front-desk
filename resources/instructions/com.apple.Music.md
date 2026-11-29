@@ -1,0 +1,2 @@
+- For a track lookup, check the artist and album alongside the title. Use the search results for identification and the playback controls for what is currently playing.
+- After a playback action, verify the track and the Play or Pause control in the returned state.

@@ -1,0 +1,2 @@
+- Choose the pane for the job first. A Timer counts down from a duration. An Alarm goes off at a clock time.
+- Check the displayed label and duration or time before starting or enabling it. Read the running or enabled state afterward.

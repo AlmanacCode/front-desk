@@ -1,0 +1,2 @@
+- Verify the spreadsheet, sheet, table and cell before editing. The same cell address can occur in several tables.
+- In the formula editor, the commit control applies the formula. Read the target cell afterward to confirm the result.

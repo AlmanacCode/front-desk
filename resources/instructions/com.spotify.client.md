@@ -1,0 +1,2 @@
+- Match a track by title and artist in Search or Your Library. Read the player controls to check what's playing, since search results stay visible when the track changes.
+- Before changing playback, check which device is selected in the player when a connected device is shown.

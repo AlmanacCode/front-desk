@@ -1,0 +1,2 @@
+- For navigation, find the page in the sidebar or search and confirm the heading after opening it. Check the workspace and the parent pages when several results share a title.
+- In a page, verify the intended block and its focus before entering text. Read the page again after the edit to check the content and where it landed.
