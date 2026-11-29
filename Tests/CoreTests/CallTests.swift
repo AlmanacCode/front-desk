@@ -253,7 +253,7 @@ struct CallTests {
         #expect(await engine.windowReads == listings)
         #expect(opened.problem == nil)
         #expect(opened.output.contains(itemTitle))
-        #expect(await engine.inputs.last == .key(KeyChord(modifiers: [.control, .option], key: .character("f"))))
+        #expect(await engine.inputs.last == .clickElement(ElementLocator("file"), Click()))
         #expect(await engine.destinations.last == .window(engine.window))
         // Dismissing File alone is not evidence that the Download submenu opened.
         if itemTitle == "Import i" {
@@ -272,11 +272,11 @@ struct CallTests {
         if ready && itemTitle == "Import i" {
             #expect(clicked.problem == nil)
             #expect(clicked.output.contains("Import file"))
-            #expect(await engine.inputs.last == .key(KeyChord(key: .character("i"))))
+            #expect(await engine.inputs.last == .clickElement(ElementLocator("download"), Click()))
             #expect(await engine.inputs.count == 3)
         } else if ready {
             #expect(clicked.problem?.type == .outcomeUnknown)
-            #expect(await engine.inputs.last == .key(KeyChord(key: .character("d"))))
+            #expect(await engine.inputs.last == .clickElement(ElementLocator("download"), Click()))
             #expect(await engine.inputs.count == 3)
         } else {
             #expect(clicked.problem?.type == .appChanged)
@@ -347,7 +347,7 @@ struct CallTests {
         #expect(await engine.inputs.isEmpty)
     }
 
-    @Test func onlySheetsDocumentOriginsCanSelectAMenuShortcut() {
+    @Test func onlySheetsDocumentOriginsUseMenuConfirmation() {
         #expect(SheetsMenu.isSpreadsheet("https://docs.google.com/spreadsheets/u/0/d/example/edit"))
         for address in [
             nil, "file:///spreadsheets/d/example", "https://docs.google.com.evil.example/spreadsheets/d/x",

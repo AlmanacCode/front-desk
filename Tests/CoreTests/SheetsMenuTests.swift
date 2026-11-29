@@ -16,7 +16,7 @@ struct SheetsMenuTests {
         return Revision(read, previous: nil, ids: &ids)
     }
 
-    @Test func menuShortcutsApplyOnlyToAnEnabledItemInTheOnlyTopLevelPage() {
+    @Test func menuConfirmationAppliesOnlyToAnEnabledItemInTheOnlyTopLevelPage() {
         func menu(_ enabled: Bool) -> Element {
             Element(
                 role: "AXWebArea",
@@ -28,20 +28,20 @@ struct SheetsMenuTests {
                         ])
                 ])
         }
-        func key(_ roots: [Element], _ page: Int = 0, app: App? = nil, click: Click = Click()) -> KeyChord? {
+        func route(_ roots: [Element], _ page: Int = 0, app: App? = nil, click: Click = Click()) -> SheetsMenu? {
             let state = revision(roots)
             return SheetsMenu.route(
                 for: state.element(ElementID(page + 2))?.element, page: ElementID(page), inPopup: false, in: state,
-                app: app ?? chrome, click: click)?.chord
+                app: app ?? chrome, click: click)
         }
-        #expect(key([menu(true)]) == KeyChord(modifiers: [.control, .option], key: .character("f")))
-        #expect(key([menu(false)]) == nil)
-        #expect(key([menu(true)], app: App(pid: 8, name: "Chrome", bundleID: "example.app")) == nil)
-        #expect(key([menu(true)], click: Click(button: .right)) == nil)
-        #expect(key([menu(true)], click: Click(count: 2)) == nil)
-        #expect(key([menu(true)], click: Click(modifiers: [.shift])) == nil)
-        #expect(key([menu(true), menu(true)]) == nil)
-        #expect(key([Element(role: "AXWebArea", children: [menu(true)])], 1) == nil)
+        #expect(route([menu(true)]) == .open(page: ElementID(0)))
+        #expect(route([menu(false)]) == nil)
+        #expect(route([menu(true)], app: App(pid: 8, name: "Chrome", bundleID: "example.app")) == nil)
+        #expect(route([menu(true)], click: Click(button: .right)) == nil)
+        #expect(route([menu(true)], click: Click(count: 2)) == nil)
+        #expect(route([menu(true)], click: Click(modifiers: [.shift])) == nil)
+        #expect(route([menu(true), menu(true)]) == nil)
+        #expect(route([Element(role: "AXWebArea", children: [menu(true)])], 1) == nil)
     }
 
     @Test func openingAMenuRequiresANewPopupChoiceOnTheOriginalPage() {
@@ -51,7 +51,7 @@ struct SheetsMenuTests {
             let contents = nested ? [Element(role: "AXWebArea", children: choices)] : choices
             return revision([Element(role: "AXWebArea", children: contents)], number: number)
         }
-        let route = SheetsMenu.open("f", page: ElementID(0))
+        let route = SheetsMenu.open(page: ElementID(0))
         let previous = page("Undo")
         #expect(route.showsResult(page("Import i"), since: previous) == true)
         #expect(route.showsResult(page(nil), since: previous) == false)

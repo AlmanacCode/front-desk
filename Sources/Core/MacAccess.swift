@@ -28,7 +28,7 @@ public struct MacAccess: Sendable {
 
     /// An inaccessible window and a web page without a URL both require conservative input routing.
     public var browserSurface: @Sendable (_ window: Window) async -> BrowserSurface = { _ in .unavailable }
-    /// Immediately before a menu mnemonic, prove the browser still has the requested File item and menu focus.
+    /// Immediately before pressing a File menu item, verify that it is enabled in the targeted window.
     public var fileMenuIsReady: @Sendable (_ window: Window, _ titles: [String]) async -> Bool = { _, _ in false }
     /// Starts observing interface changes. The wait follows the app’s update cadence up to
     /// `Timing.settleCap` or the call deadline.

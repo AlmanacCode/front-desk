@@ -4,10 +4,10 @@
 import Foundation
 import Wire
 
-/// Chrome delivers pointer events to the Sheets menu bar in the background, but the bar
-/// can blur and close immediately. Sheets exposes shortcuts for opening its top-level menus.
-enum SheetsMenu {
-    case open(Character, page: ElementID)
+/// The background click targets a menu item in its own window. Sheets can dismiss a popup
+/// immediately, so a click needs evidence that the requested menu or dialog stayed open.
+enum SheetsMenu: Equatable {
+    case open(page: ElementID)
     case fileImport
     case fileDownload(page: ElementID)
 
@@ -26,8 +26,8 @@ enum SheetsMenu {
             default: return nil
             }
         } else {
-            guard let key = keys[title] else { return nil }
-            route = .open(key, page: page)
+            guard menuTitles.contains(title) else { return nil }
+            route = .open(page: page)
         }
         return onlyPage(page, in: revision.roots) ? route : nil
     }
@@ -37,14 +37,6 @@ enum SheetsMenu {
         switch self {
         case .open, .fileDownload: true
         case .fileImport: false
-        }
-    }
-
-    var chord: KeyChord {
-        switch self {
-        case .open(let key, _): return KeyChord(modifiers: [.control, .option], key: .character(key))
-        case .fileImport: return KeyChord(key: .character("i"))
-        case .fileDownload: return KeyChord(key: .character("d"))
         }
     }
 
@@ -59,7 +51,7 @@ enum SheetsMenu {
     func showsResult(_ after: Revision?, since before: Revision) -> Bool {
         guard before.complete, let after else { return false }
         switch self {
-        case .open(_, let page), .fileDownload(let page):
+        case .open(let page), .fileDownload(let page):
             guard after.window == before.window, after.lineage == before.lineage,
                 let newPage = after.element(page), newPage.element.role == "AXWebArea",
                 let oldPage = before.element(page), oldPage.element.role == "AXWebArea"
@@ -113,9 +105,7 @@ enum SheetsMenu {
         return path.count >= 6 && path[2] == "u" && Int(path[3]) != nil && path[4] == "d" && !path[5].isEmpty
     }
 
-    private static let keys: [String: Character] = [
-        "File": "f", "Edit": "e", "View": "v", "Insert": "i", "Format": "o", "Data": "d", "Tools": "t", "Form": "m",
-    ]
+    private static let menuTitles: Set<String> = ["File", "Edit", "View", "Insert", "Format", "Data", "Tools", "Form"]
 
     private static func onlyPage(_ page: ElementID, in roots: [Revision.Rendered]) -> Bool {
         var found = false

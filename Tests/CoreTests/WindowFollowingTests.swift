@@ -353,7 +353,7 @@ struct WindowFollowingTests {
             #expect(result.output.contains("in window \"Notes\""))
         }
         #expect(await engine.inputs.count == 3)
-        #expect(await engine.inputs.last == .key(KeyChord(key: .character("i"))))
+        #expect(await engine.inputs.last == .clickElement(ElementLocator("import"), Click()))
     }
 
     @Test(arguments: [71, 72, 74])

@@ -507,16 +507,12 @@ extension Call {
     /// keyboard stay theirs (D28), so an input only the front takes is refused before anything is
     /// sent, and the agent asks the person or finds another way.
     private func send(
-        _ requested: EngineInput, _ focus: SessionState.Focus, nameTag: String, _ run: Progress,
+        _ input: EngineInput, _ focus: SessionState.Focus, nameTag: String, _ run: Progress,
         sheetsMenu: SheetsMenu?
     ) async throws {
         try await checkTarget(focus)
-        let input: EngineInput
-        if let sheetsMenu {
-            if await mac.isHidden(focus.app.pid) { throw CallError.appHidden(app: focus.app.name, line: nil) }
-            input = .key(sheetsMenu.chord)
-        } else {
-            input = requested
+        if sheetsMenu != nil, await mac.isHidden(focus.app.pid) {
+            throw CallError.appHidden(app: focus.app.name, line: nil)
         }
         if await keysNeedFront(input, focus, run) { throw EngineError.refused(.needsForeground) }
         if let sheetsMenu, let window = focus.window {

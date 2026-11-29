@@ -90,8 +90,8 @@ enum AppReader {
         return (nil, complete && index == pending.count)
     }
 
-    /// A printable mnemonic belongs to the open File menu only. Check its exact window, the
-    /// live enabled item, and Chrome's focus after the menu search. A cell must never receive it.
+    /// A background window can own an open menu while another window has keyboard focus.
+    /// Check that the targeted window still contains exactly one enabled choice with this title.
     static func fileMenuIsReady(_ target: Window, titles: [String]) async -> Bool {
         await onQueue {
             let read = Read()
@@ -123,22 +123,7 @@ enum AppReader {
                 (read.attribute($0, kAXRoleAttribute) as String?) == kAXMenuItemRole
                     && (read.attribute($0, kAXEnabledAttribute) as Bool?) == true
             }
-            let focused: AXUIElement? = read.attribute(app, kAXFocusedUIElementAttribute)
-            let owner: AXUIElement? = focused.flatMap { read.attribute($0, kAXWindowAttribute) }
-            let exact = owner.flatMap(read.id) == target.number
-            let role: String? = focused.flatMap { read.attribute($0, kAXRoleAttribute) }
-            let bar: AXUIElement? =
-                role == kAXMenuBarRole ? focused : focused.flatMap { read.attribute($0, kAXParentAttribute) }
-            func isFile(_ item: AXUIElement) -> Bool {
-                (read.attribute(item, kAXRoleAttribute) as String?) == kAXMenuItemRole
-                    && (read.attribute(item, kAXTitleAttribute) as String?) == "File"
-            }
-            let direct = focused.map(isFile) == true
-            let selected: [AXUIElement] = bar.flatMap { read.attribute($0, kAXSelectedChildrenAttribute) } ?? []
-            let active = selected.count == 1 && selected.first.map(isFile) == true
-            let isBar = bar.flatMap { read.attribute($0, kAXRoleAttribute) as String? } == kAXMenuBarRole
-            return read.hasTime && menus.count == 1 && enabled && exact && isBar
-                && (direct || (role == kAXMenuBarRole && active))
+            return read.hasTime && menus.count == 1 && matches.count == 1 && enabled
         }
     }
 
