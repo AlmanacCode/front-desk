@@ -107,7 +107,7 @@ index 5b25244..aedc0a4 100644
          let mut core = RenderStateCore::new(CursorConfig::default());
          core.badge_mode_override = Some(BadgeMode::Minimal);
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
-index 22a9597..6327b84 100644
+index 22a9597..2573fae 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
 @@ -275,7 +275,10 @@ fn paint_cursor(
@@ -237,6 +237,15 @@ index 22a9597..6327b84 100644
          use crate::cursor::display_layout::DisplayGeometry;
  
          let layout = DisplayLayout {
+@@ -1553,7 +1537,7 @@ mod tests {
+         let cover = window(803, 0.0);
+         let mut scene = Scene {
+             windows: vec![cover, a.clone(), b.clone()],
+-            targets: HashMap::from([(801, Some(a.bounds)), (802, Some(b.bounds))]),
++            targets: HashMap::from([(801, Some(a.bounds.clone())), (802, Some(b.bounds))]),
+         };
+         let mut map = empty_map();
+         for (key, id, x) in [("a", 801, 0.0), ("b", 802, -400.0)] {
 @@ -1563,7 +1547,9 @@ mod tests {
              state.core.pos =
                  cursor_overlay::anchor_for_pointer(x + 120.0, 120.0, state.core.heading);

@@ -90,6 +90,8 @@ marks also identify their sessions on the cursor and live view.
 The marks are trademarks of their owners. They are used only to identify the agent that is
 working, and their use implies no endorsement.
 
+## OpenAI
+
 The OpenAI Blossom in `resources/agent-marks/openai-blossom.svg` is from the [OpenAI design
 guidelines](https://openai.com/brand/). It belongs to OpenAI and identifies Codex sessions.
 
