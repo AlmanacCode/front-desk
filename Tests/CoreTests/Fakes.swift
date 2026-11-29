@@ -107,7 +107,11 @@ actor ScriptedEngine: Engine {
     /// Where each input went, in order.
     var destinations: [Destination] = []
 
-    func closingMain() { mainClosed = true }
+    private var closedWindowRefusal: EngineError.Refusal = .windowGone
+    func closingMain(refusal: EngineError.Refusal = .windowGone) {
+        mainClosed = true
+        closedWindowRefusal = refusal
+    }
 
     /// Whether Notes's window is listed off screen, with no place in the stacking order, as a
     /// hidden app's windows are.
@@ -148,7 +152,7 @@ actor ScriptedEngine: Engine {
         lastReadBudget = deadline.remaining
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
         if quit { throw .refused(.appGone) }
-        if mainClosed, window.number == self.window.number { throw .refused(.windowGone) }
+        if mainClosed, window.number == self.window.number { throw .refused(closedWindowRefusal) }
         let body = Element(
             role: "AXTextArea", identity: ElementIdentity("body"), locator: ElementLocator("body"),
             roleDescription: "text entry area", value: value, settable: true, focused: true)

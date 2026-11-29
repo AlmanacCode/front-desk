@@ -114,13 +114,14 @@ struct NoWindowTests {
         #expect(await engine.inputs.isEmpty)
     }
 
-    @Test func aWindowThatClosedWithoutAnActionIsFollowedToTheAppsFrontWindow() async {
+    @Test(arguments: [EngineError.Refusal.windowGone, .notReachable, .needsForeground])
+    func aWindowThatClosedWithoutAnActionIsFollowedToTheAppsFrontWindow(refusal: EngineError.Refusal) async {
         let engine = ScriptedEngine()
         let sessions = sessions()
         let user = FakeUser(clock: clock)
         await engine.listingAlso([WindowListing(window: untitled, zIndex: 0, onScreen: true)])
         _ = await run("app Notes", .app(name: "Notes"), engine, sessions, user)
-        await engine.closingMain()
+        await engine.closingMain(refusal: refusal)
         let state = await run("state", .state(full: false, screenshot: false), engine, sessions, user)
         #expect(state.problem == nil)
         #expect(state.output.contains("Window \"Untitled\" in Notes."))

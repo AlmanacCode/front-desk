@@ -62,6 +62,23 @@ struct WindowFollowingTests {
         #expect(scopes.withLock { $0 } == [click ? [71] : []])
     }
 
+    @Test(arguments: [true, nil] as [Bool?])
+    func anUnreachableWindowIsKeptUntilItsClosureIsConfirmed(exists: Bool?) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = focusElsewhere()
+        await started(engine, sessions, mac)
+        mac.windowExists = { _ in exists }
+        await engine.closingMain(refusal: .notReachable)
+        let reply = await call(
+            [line("state", .state(full: false, screenshot: false))], engine: engine,
+            sessions: sessions, mac: mac
+        ).run()
+        #expect(reply.problem != nil)
+        #expect(!reply.output.contains("Untitled 3"))
+        #expect(await engine.inputs.isEmpty)
+    }
+
     @Test func focusIsQueriedOnlyWhenItCanChooseBetweenWindows() async throws {
         let engine = ScriptedEngine()
         var mac = MacAccess.calm()

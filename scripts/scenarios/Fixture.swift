@@ -352,6 +352,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
             }
         case "tab": add("Beta"); if let beta = pads["Beta"] { pad.window.addTabbedWindow(beta.window, ordered: .above) }
         case "quit-after-stamp": pad.quitAfterStamp = true
+        case "close-after-stamp": pad.recordPress = { [weak pad] _ in pad?.window.close() }
         case "sheet": pad.sheet()
         case "popover": pad.showPopover()
         case "read-web-form":

@@ -252,7 +252,15 @@ public struct Call: Sendable {
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
         let readStarted = clock.now()
         let readDeadline = min(engineDeadline, limit ?? deadline)
-        let read = try await engine.read(window, nameTag: tag, deadline: readDeadline)
+        let read: WindowRead
+        do {
+            read = try await engine.read(window, nameTag: tag, deadline: readDeadline)
+        } catch .refused(let reason) where reason == .notReachable || reason == .needsForeground {
+            // Accessibility can lose the window before it identifies the closure. Only the
+            // window server's independent answer distinguishes that from an inaccessible window.
+            if mac.windowExists(window) == false { throw EngineError.refused(.windowGone) }
+            throw EngineError.refused(reason)
+        }
         run.trace.add("read", since: readStarted, now: clock.now())
         let revision = Revision(read, previous: run.state.revisions[window], ids: &run.state.ids, cut: cutValue)
         run.state.store(revision)

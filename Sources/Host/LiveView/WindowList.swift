@@ -50,10 +50,18 @@ enum WindowList {
     }
 
     static func exists(_ number: Int, ownedBy pid: Int32?) -> Bool? {
-        guard let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) else {
-            return nil
-        }
-        return listed(rows).contains { $0.number == number && (pid == nil || $0.pid == pid) }
+        let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number)) as? [NSDictionary]
+        return exists(number, ownedBy: pid, in: rows)
+    }
+
+    static func exists(_ number: Int, ownedBy pid: Int32?, in rows: [NSDictionary]?) -> Bool? {
+        guard let rows else { return nil }
+        guard !rows.isEmpty else { return false }
+        // This query requests only the exact window. Inconsistent or missing identity data
+        // cannot establish closure. Its frame and title are irrelevant to ownership.
+        guard rows.count == 1, let row = rows.first, row[kCGWindowNumber] as? Int == number else { return nil }
+        guard let pid else { return true }
+        return (row[kCGWindowOwnerPID] as? Int32).map { $0 == pid }
     }
 
     /// Every display's bounds, in the window list's coordinates.
