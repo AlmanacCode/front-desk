@@ -21,7 +21,8 @@ struct Doctor {
         case .failure(let problem): return output.fail(problem)
         }
         switch connection.call(
-            .doctor(DoctorRequest(deadline: deadline, commandOnPath: Self.commandOnPath)), expecting: DoctorReport.self)
+            .doctor(DoctorRequest(deadline: deadline, commandOnPath: Self.commandOnPath)), expecting: DoctorReport.self,
+            deadline: deadline)
         {
         case .failure(let problem):
             return output.fail(problem)

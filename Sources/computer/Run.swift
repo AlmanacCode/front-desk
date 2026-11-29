@@ -18,7 +18,7 @@ struct Run {
         var connectedAt: ContinuousClock.Instant?
         var repliedAt: ContinuousClock.Instant?
         defer {
-            if ProcessInfo.processInfo.environment["FRONT_DESK_TIMING"] == "1" {
+            if CLITrace.enabled {
                 let finished = ContinuousClock.now
                 let connected = connectedAt ?? finished
                 let replied = repliedAt ?? finished
@@ -36,7 +36,7 @@ struct Run {
         }
         connectedAt = .now
         let request = RunRequest(session: session, shell: shell, deadline: deadline, lines: lines)
-        let result = connection.call(.run(request), expecting: RunReply.self)
+        let result = connection.call(.run(request), expecting: RunReply.self, deadline: deadline)
         repliedAt = .now
         switch result {
         case .failure(let problem): return output.fail(problem)

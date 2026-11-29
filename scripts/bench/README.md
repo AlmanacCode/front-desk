@@ -24,3 +24,26 @@ tasks include saving a plain-text file through TextEdit, so the harness can
 check exact contents outside the timer. Success requires independent verification
 and at least one recorded call through the assigned arm. A built-in tool absent
 from the T3 CLI's event stream cannot yield a passing built-in run.
+
+
+## Warm transport on Calculator
+
+Start Front Desk Dev with Accessibility enabled. Open a disposable Calculator
+instance with one window showing zero, while another app stays in front. Close
+any other Calculator instances or skip the run. Each trial presses Calculator
+buttons. Run under an activation monitor when qualifying background behavior.
+
+```sh
+cli='/Applications/Front Desk Dev.app/Contents/Helpers/computer'
+python3 scripts/bench/transport.py "$cli" --mode cli --repetitions 20
+python3 scripts/bench/transport.py "$cli" --mode batch --repetitions 20
+python3 scripts/bench/transport.py "$cli" --mode js --repetitions 20
+python3 scripts/bench/transport.py "$cli" --mode mcp --repetitions 20
+```
+
+The benchmark warms the app binding before sampling. It emits JSONL samples
+and median/p90 in milliseconds. The batch arm reports two clicks as one
+sample, then clears the fixture outside the sample. The direct MCP arm keeps
+one stdio process open and measures the RPC without an agent. To see the host's
+read, input and settle phases, launch Dev with `--for-agent -FrontDeskTiming YES`
+and collect `log stream --level info --predicate 'category == "timing"'`.

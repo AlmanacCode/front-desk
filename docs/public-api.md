@@ -37,11 +37,17 @@ Codex. The switch is off by default. Setup adds the marked `front_desk` server t
 `~/.codex/config.toml`. Turning the switch off or removing Front Desk takes out
 that section. Codex's built-in computer-use tool can coexist with it.
 
-`computer mcp` serves `js` and `js_reset` over stdio. It uses the same JavaScript
-runner as `computer js`. Variables and app bindings persist in the conversation
-(or in the stdio connection when the client exports no conversation ID).
-`js_reset` clears the variables. `js` accepts `code`, an optional `title`, and an
-optional `timeout_ms` (30 seconds by default, at most 55 seconds).
+`computer mcp` serves `js` and `js_reset` over stdio. Clients that manage their
+own servers can launch the installed `computer` with the single argument
+`mcp`. It uses the same JavaScript runner as `computer js`. The server process
+keeps its verified host connection open between cells. Each cell gets its own
+deadline, and the host checks Stop and input safety on every call. A lost reply
+can follow a real action, so inspect the app before repeating the action.
+
+Variables and app bindings persist in the conversation (or in the stdio
+connection when the client exports no conversation ID). `js_reset` clears the
+variables. `js` accepts `code`, an optional `title`, and an optional `timeout_ms`
+(30 seconds by default, at most 55 seconds).
 
 Code mode exposes compatibility aliases such as `getAXState` and `getScreenshot`.
 Start with `const app = await cua.getApp("Calculator")`. Use IDs from its tree,

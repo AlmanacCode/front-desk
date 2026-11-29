@@ -17,7 +17,8 @@ struct SocketTests {
         defer { host.remove() }
         let report = try await host.asClient { host in
             try host.connect().call(
-                .doctor(DoctorRequest(deadline: SocketTests.deadline)), expecting: DoctorReport.self
+                .doctor(DoctorRequest(deadline: SocketTests.deadline)), expecting: DoctorReport.self,
+                deadline: SocketTests.deadline
             )
             .get()
         }
@@ -30,12 +31,12 @@ struct SocketTests {
         defer { host.remove() }
         let outcome = try await host.asClient { host in
             let address = try #require(UnixSocketAddress(host.paths.socket))
-            guard case .connected(let connection) = HostConnection.open(address, deadline: SocketTests.deadline) else {
+            guard case .connected(let connection) = HostConnection.open(address) else {
                 throw Harness.Unreachable()
             }
             let hello = Hello(
                 protocol: ProtocolVersion.current + 1, client: Software(name: "computer", version: "9.0.0"))
-            return connection.call(.hello(hello), expecting: HelloReply.self)
+            return connection.call(.hello(hello), expecting: HelloReply.self, deadline: SocketTests.deadline)
         }
         guard case .failure(let problem) = outcome else {
             Issue.record("a newer protocol was accepted")
@@ -58,23 +59,31 @@ struct SocketTests {
         let host = try Harness()
         defer { host.remove() }
         let reply = try await host.asClient { host in
-            try host.connect().call(.end(EndRequest(session: SessionKey("debug:a"))), expecting: EndReply.self).get()
+            try host.connect().call(
+                .end(EndRequest(session: SessionKey("debug:a"))), expecting: EndReply.self,
+                deadline: SocketTests.deadline
+            ).get()
         }
         #expect(reply.released.isEmpty)
         #expect(reply.output == "You were not using any app, so nothing changed.")
     }
 
     /// Stop binds to the calling process too: here the test process itself is the agent, so a new
-    /// session key, or none at all, is refused just the same.
+    /// session key, or none at all, is refused just the same, including over a reused connection.
     @Test func afterStopEveryKeyFromTheSameProcessIsRefused() async throws {
         let host = try Harness()
         defer { host.remove() }
         let outcomes = try await host.asClient { host in
-            _ = try host.connect().call(.end(EndRequest(session: SessionKey("debug:a"))), expecting: EndReply.self)
-                .get()
+            let connection = try host.connect()
+            _ = try connection.call(
+                .end(EndRequest(session: SessionKey("debug:a"))), expecting: EndReply.self,
+                deadline: SocketTests.deadline
+            )
+            .get()
             #expect(host.stops.stopAll(at: .now).count == 1)
-            return try [SessionKey("debug:a"), SessionKey("debug:fresh"), nil].map { session in
-                try host.connect().call(.end(EndRequest(session: session)), expecting: EndReply.self)
+            return [SessionKey("debug:a"), SessionKey("debug:fresh"), nil].map { session in
+                connection.call(
+                    .end(EndRequest(session: session)), expecting: EndReply.self, deadline: SocketTests.deadline)
             }
         }
         for outcome in outcomes {
@@ -132,11 +141,11 @@ struct SocketTests {
         /// A connection that has said `hello`.
         func connect() throws -> HostConnection {
             let address = try #require(UnixSocketAddress(paths.socket))
-            guard case .connected(let connection) = HostConnection.open(address, deadline: SocketTests.deadline) else {
+            guard case .connected(let connection) = HostConnection.open(address) else {
                 throw Unreachable()
             }
             let hello = Hello(client: Software(name: "computer", version: ProductVersion.current))
-            _ = try connection.call(.hello(hello), expecting: HelloReply.self).get()
+            _ = try connection.call(.hello(hello), expecting: HelloReply.self, deadline: SocketTests.deadline).get()
             return connection
         }
 
@@ -185,13 +194,15 @@ struct ScriptSocketTests {
                     .evaluate(
                         EvaluateRequest(
                             session: session, shell: .claudeCode, deadline: SocketTests.deadline, code: code)),
-                    expecting: RunReply.self
+                    expecting: RunReply.self, deadline: SocketTests.deadline
                 ).get()
             }
             let first = try evaluate("let n = 20; n + 1")
             let second = try evaluate("let n = n * 2; n")
-            let forgot = try host.connect().call(.forget(ForgetRequest(session: session)), expecting: ForgetReply.self)
-                .get()
+            let forgot = try host.connect().call(
+                .forget(ForgetRequest(session: session)), expecting: ForgetReply.self, deadline: SocketTests.deadline
+            )
+            .get()
             return (first, second, forgot)
         }
         #expect(value.value == .number(21))

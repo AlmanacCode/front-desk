@@ -75,19 +75,16 @@ the items of a menu you are about to open.
   an API or a file edit when one can do the job.
 - Don't add `sleep`. Commands wait for the app to settle, and for the user to pause.
 
-If you know Codex's computer use: `getApp` → `app`, `listApps` → `apps`, `getAXState` → `state`
-(actions already print it), `getScreenshot` → `screenshot`, `setValue` → `set`, `typeText` →
-`type`, `pressKey` → `key`, `selectText` → `select`, `performSecondaryAction` → `action`,
-`rewriteDocumentation` → `state --full`. Several calls in one cell → one batch, or the same code in
-`computer js` (below). If you also have Codex's own computer use, use one of the two for the whole
-task.
+If the Front Desk MCP `js` tool is available and permitted, use it for code mode. If you use the
+shell, prefer a `computer` heredoc for known steps or `computer js` when the next step depends on
+what the app shows. Stay with one computer-use tool for the task so the element IDs and state
+stay consistent.
 
 ## Code mode: `computer js`
 
 When code can decide the next steps from what the app shows (search a list longer than the
 window, fill fields found by their labels, branch on a sheet that may appear), run JavaScript
-instead of single commands. It saves a round trip for each step the code decides. When you must
-look before the next step anyway, plain commands are just as fast.
+instead of single commands. It saves a round trip for each step the code decides. Use one plain shell command when you need to inspect the result before deciding what to do next.
 
     computer js <<'JS'
     const mail = computer.app("Mail")              // prints the window, returns the app
