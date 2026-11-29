@@ -279,17 +279,27 @@ struct CallTests {
         #expect(await engine.inputs.count == 2)
     }
 
-    @Test func typingWithAnUnverifiedReceiptSucceedsWhenTheFocusedValueChanges() async {
+    @Test(arguments: [true, false])
+    func typingWithAnUnverifiedReceiptSucceedsWhenTheFocusedValueChanges(focusReadable: Bool) async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         await engine.failing(at: 0, with: .effectUnverified)
+        var mac = MacAccess.calm()
+        if focusReadable {
+            mac.focus = { _ in
+                FocusReading(
+                    focused: ("AXTextArea", Rect(x: 0, y: 0, width: 300, height: 100)),
+                    selectedText: nil, selected: [], value: await engine.value)
+            }
+        }
         let reply = await call(
             [line("app Notes", .app(name: "Notes")), line("type tea", .type(text: "tea"))],
-            engine: engine, sessions: sessions
+            engine: engine, sessions: sessions, mac: mac
         ).run()
         #expect(reply.problem == nil)
         #expect(reply.output.contains("Value: Milktea"))
         #expect(await engine.inputs == [.type("tea")])
+        #expect(await engine.treeReads == (focusReadable ? 1 : 2))
     }
 
     @Test func appPrintsInstructionsOnceThenTheFullTree() async {

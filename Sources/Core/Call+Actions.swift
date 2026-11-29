@@ -237,15 +237,27 @@ extension Call {
     ) async throws {
         let window = try focus.openWindow()
         try await clearToAct(focus, &run, for: nil)
-        let before: Revision
+        // A fresh focused value can confirm untargeted typing. An earlier window output
+        // still needs a tree to account for app changes before this call's first input.
+        let focusedText: FocusReading?
+        if case .text = effect, target == nil {
+            try await checkTarget(focus)
+            focusedText = await readFocus(window, &run)
+        } else {
+            focusedText = nil
+        }
+        let needsChangeWitness = run.agentSaw[window] != nil && run.windowsBefore[focus.app.pid] == nil
+        let before: Revision?
         if let fresh = run.freshRead, fresh.window == window {
             before = fresh
+        } else if !needsChangeWitness, focusedText?.value != nil, focusedText?.focused != nil {
+            before = nil
         } else {
             before = try await read(window, app: focus.app, &run)
         }
         run.freshRead = nil
-        noteChangesByTheApp(before, focus, &run)
-        let node = target.flatMap { before.element($0.id) }
+        if let before { noteChangesByTheApp(before, focus, &run) }
+        let node = target.flatMap { before?.element($0.id) }
         if let target, node == nil {
             throw CallError.elementGone(id: target.id, app: focus.app.name, line: target.line)
         }
@@ -253,19 +265,27 @@ extension Call {
         let evidence: ClickEvidence
         switch action {
         case .clickElement(_, let click):
-            evidence = target.map { Self.clickEvidence($0.id, button: click.button, in: before) } ?? .receipt
+            evidence =
+                if let target, let before {
+                    Self.clickEvidence(target.id, button: click.button, in: before)
+                } else {
+                    .receipt
+                }
         case .clickPoint:
             // A screenshot point has no AX target in Core. Look for a change
             // if the window contains web content.
-            evidence = before.webAreas.isEmpty ? .receipt : .change
+            evidence = before?.webAreas.isEmpty == false ? .change : .receipt
         default:
             evidence = .receipt
         }
         let readsNavigation = evidence == .navigation
-        let focusedBefore = await mac.focus(window)
+        let focusedBefore =
+            if readsNavigation { FocusReading.none } else if let focusedText { focusedText } else {
+                await readFocus(window, &run)
+            }
         let sentAt = clock.now()
         // The transport replied and the keyboard check passed: the input is spent. Never resend it.
-        let delivery = try await deliver(action, focus, &run)
+        let delivery = try await deliver(action, focus, &run, yielded: true)
         if evidence == .receipt, delivery == .sent { return }
 
         run.acted = true
@@ -282,8 +302,10 @@ extension Call {
                 throw CallError.unreadAfterInput(app: focus.app.name)
             }
             last = after
-            let focusedAfter = if let after { await mac.focus(after.window) } else { FocusReading.none }
+            let focusedAfter = if let after { await readFocus(after.window, &run) } else { FocusReading.none }
             run.finalObservation = (observingAt, focusedAfter)
+            // Without a tree from before, a focused value says nothing about another window.
+            if before == nil, after?.window != window { break }
             if lastUserInput(focus).map({ $0.at >= sentAt }) == true {
                 run.notes.append(
                     "The person used \(ElementText.clean(focus.app.name)) right after this input, so some changes "
@@ -304,9 +326,9 @@ extension Call {
     /// What the agent hears when the window shows no sign of the input's effect. A click on a web
     /// row that only selected it says so: the row is selected, but nothing opened.
     private static func unseenEffect(
-        _ step: String, evidence: ClickEvidence, target: ElementID?, before: Revision, after: Revision?
+        _ step: String, evidence: ClickEvidence, target: ElementID?, before: Revision?, after: Revision?
     ) -> String {
-        if evidence == .navigation, let after {
+        if evidence == .navigation, let before, let after {
             // The row, or the row the clicked label sits in.
             let parents = Dictionary(uniqueKeysWithValues: after.lines.map { ($0.id, $0.parent) })
             var selected = false
@@ -325,6 +347,13 @@ extension Call {
             }
         }
         return noVisibleChange(after: step)
+    }
+
+    private func readFocus(_ window: Window, _ run: inout Progress) async -> FocusReading {
+        let started = clock.now()
+        let focus = await mac.focus(window)
+        run.trace.add("focus", since: started, now: clock.now())
+        return focus
     }
 
     /// Web content can ignore a delivered click. For a navigation target,
@@ -347,12 +376,12 @@ extension Call {
     }
 
     private static func confirms(
-        _ effect: ExpectedEffect, evidence: ClickEvidence, before: Revision, after: Revision?,
+        _ effect: ExpectedEffect, evidence: ClickEvidence, before: Revision?, after: Revision?,
         focusedBefore: FocusReading, focusedAfter: FocusReading
     ) -> Bool {
         switch effect {
         case .text(let text):
-            let oldField = Self.focusedField(before.roots)
+            let oldField = before.flatMap { Self.focusedField($0.roots) }
             let newField = after.flatMap { Self.focusedField($0.roots) }
             guard let old = focusedBefore.value ?? oldField?.value,
                 let new = focusedAfter.value ?? newField?.value,
@@ -361,6 +390,7 @@ extension Call {
             else { return false }
             return old != new && !text.isEmpty && new.contains(text)
         case .click:
+            guard let before else { return false }
             guard let after else { return true }
             if before.window != after.window || before.window.title != after.window.title { return true }
             let urlsChanged = before.addresses != after.addresses
@@ -532,6 +562,10 @@ extension Call {
         try macState.checkScreen()
         if input.writesTextOrKeys { try macState.checkTyping() }
         try await waitWhileModifiersHeld(focus)
+        // `observing` cleared the person's activity before its reads; a pause since then still holds.
+        if await sessions.isPaused(session, at: clock.now()) {
+            throw SessionError.userActing(app: focus.app.name, typing: true)
+        }
         try checkForNewUserInput(focus, run)
         do {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
