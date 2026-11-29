@@ -41,6 +41,9 @@ Run the following on a Mac with Front Desk installed and its permissions enabled
 scripts/bench/click-latency --live "$(command -v computer)" > /tmp/front-desk-clicks.json
 ```
 
+Add `--large` before `--live` to exercise a window with 1,400 additional controls
+and an initially empty text field.
+
 The benchmark creates two disposable background windows and clicks a button in
 Alpha through one MCP connection. It alternates element IDs and screenshot
 coordinates in balanced groups of four. The JSON includes four warm-up clicks,

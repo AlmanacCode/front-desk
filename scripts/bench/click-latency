@@ -3,8 +3,13 @@
 # Copyright (c) 2026 Front Desk contributors
 
 set -euo pipefail
+export FRONT_DESK_BENCH_LARGE=0
+if [[ ${1:-} == --large ]]; then
+  FRONT_DESK_BENCH_LARGE=1
+  shift
+fi
 if [[ $# != 2 || $1 != --live || ! -x $2 ]]; then
-  echo "usage: scripts/bench/click-latency --live /path/to/computer" >&2
+  echo "usage: scripts/bench/click-latency [--large] --live /path/to/computer" >&2
   exit 64
 fi
 bin=$2

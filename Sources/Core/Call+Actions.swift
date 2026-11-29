@@ -370,7 +370,11 @@ extension Call {
             guard let after else { return true }
             if before.window != after.window || before.window.title != after.window.title { return true }
             // A shorter or longer partial walk can change the tree even when the page did nothing.
-            guard before.complete, after.complete else { return false }
+            guard before.complete, after.complete else {
+                return evidence == .receipt
+                    && StateText.focusedValueChanged(
+                        from: focusedBefore, in: before, to: focusedAfter, in: after)
+            }
             func urlsChanged() -> Bool { Self.webURLs(before.roots) != Self.webURLs(after.roots) }
             if evidence == .navigation { return urlsChanged() }
             if case .menuBarItem(let opener, _) = evidence {

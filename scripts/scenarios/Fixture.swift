@@ -215,6 +215,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         }
         add("Alpha")
         if mode == "click-benchmark" {
+            if ProcessInfo.processInfo.environment["FRONT_DESK_BENCH_LARGE"] == "1" { addLargeTree() }
             add("Beta")
             if let pad = pads["Alpha"] {
                 let frame = pad.window.frame

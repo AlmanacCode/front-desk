@@ -340,3 +340,31 @@ extension RevisionTests {
         #expect(recipient.confirms("tea", in: right, focus: focus))
     }
 }
+
+extension RevisionTests {
+    @Test(arguments: [
+        "confirmed", "new field", "different reading", "unreadable", "unchanged", "empty field", "missing value",
+    ])
+    func aPartialTreeCanCorroborateAValueChangeInOneFocusedField(_ scenario: String) {
+        let frame = Rect(x: 10, y: 20, width: 120, height: 24)
+        func revision(_ value: String?, key: String, previous: Revision?, ids: inout ElementIDs) -> Revision {
+            let field = Element(
+                role: "AXTextField", identity: ElementIdentity(key), value: value, focused: true, frame: frame)
+            let slice = WindowRead(window: window, appName: "Fixture", roots: [field], lineage: "one", complete: false)
+            return Revision(slice, previous: previous, ids: &ids)
+        }
+        func reading(_ value: String?) -> FocusReading {
+            FocusReading(focused: ("AXTextField", frame), selectedText: nil, selected: [], value: value)
+        }
+        var ids = ElementIDs()
+        let omitsValue = scenario == "empty field" || scenario == "missing value"
+        let before = revision(omitsValue ? nil : "old", key: "field", previous: nil, ids: &ids)
+        let value = scenario == "unchanged" ? "old" : "new"
+        let after = revision(value, key: scenario == "new field" ? "replacement" : "field", previous: before, ids: &ids)
+        let observed = scenario == "different reading" ? "another value" : value
+        let confirmed = StateText.focusedValueChanged(
+            from: reading(scenario == "unreadable" ? nil : (scenario == "empty field" ? "" : "old")),
+            in: before, to: reading(observed), in: after)
+        #expect(confirmed == (scenario == "confirmed" || scenario == "empty field"))
+    }
+}

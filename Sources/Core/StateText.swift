@@ -116,6 +116,27 @@ public enum StateText {
         focusedNode(in: revision, focus: focus)?.id
     }
 
+    /// Missing siblings in a partial walk cannot establish a change. A field's own value
+    /// can, when the independent focus reading identifies and corroborates it in both trees.
+    static func focusedValueChanged(
+        from old: FocusReading, in before: Revision, to new: FocusReading, in after: Revision
+    ) -> Bool {
+        guard before.lineage == after.lineage,
+            let oldValue = old.value, let newValue = new.value, oldValue != newValue,
+            let lhs = focusedNode(in: before, focus: old), let rhs = focusedNode(in: after, focus: new),
+            lhs.id == rhs.id, lhs.element.role == rhs.element.role,
+            let oldFocus = old.focused, let newFocus = new.focused,
+            lhs.element.role == oldFocus.role, lhs.element.frame == oldFocus.frame,
+            rhs.element.role == newFocus.role, rhs.element.frame == newFocus.frame
+        else { return false }
+        // The tree omits empty strings. Only the independent AX read can establish
+        // that an omitted value was actually empty.
+        func agrees(_ treeValue: String?, with measured: String) -> Bool {
+            treeValue == measured || (treeValue == nil && measured.isEmpty)
+        }
+        return agrees(lhs.element.value, with: oldValue) && agrees(rhs.element.value, with: newValue)
+    }
+
     /// Compare identified controls. A background app may start reporting its focus or move a
     /// control's frame without handling the input.
     static func focusChanged(
