@@ -18,9 +18,6 @@ public protocol Engine: Sendable {
     /// An app's windows, including minimised and off-screen ones.
     func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing]
 
-    /// Opens an app in the background and returns it running.
-    func launch(_ app: App, deadline: Deadline) async throws(EngineError) -> App
-
     /// The window's elements.
     func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead
 

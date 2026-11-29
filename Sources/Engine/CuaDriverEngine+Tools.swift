@@ -45,21 +45,6 @@ extension CuaDriverEngine {
         }
     }
 
-    public func launch(_ app: App, deadline: Deadline) async throws(EngineError) -> App {
-        var arguments: [String: JSONValue] = [:]
-        if let bundleID = app.bundleID {
-            arguments["bundle_id"] = .string(bundleID)
-        } else {
-            arguments["name"] = .string(app.path ?? app.name)
-        }
-        let result = try await callTool("launch_app", arguments, deadline)
-        let structured = result["structuredContent"]
-        guard let pid = structured?["pid"]?.numberValue, pid > 0 else { throw .refused(.appNotFound) }
-        return App(
-            pid: Int32(pid), name: structured?["name"]?.stringValue ?? app.name,
-            bundleID: structured?["bundle_id"]?.stringValue ?? app.bundleID, path: app.path)
-    }
-
     public func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
         let result = try await callTool(
             "get_window_state",

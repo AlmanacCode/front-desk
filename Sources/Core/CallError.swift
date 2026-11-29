@@ -32,6 +32,9 @@ public enum CallError: Error, Sendable, Equatable {
     case menuNotFound(app: String, path: [String])
     /// The input works only with its app in front, which Front Desk never does (D28).
     case needsFront(app: String, line: Int?)
+    /// The app is not running and brings itself to the front when it opens, so Front Desk did not
+    /// open it: opening it would take the person's front.
+    case opensInFront(app: String)
     /// Pixel input to a window whose screenshot points do not reach it where it is drawn.
     case pointsMiss(app: String, why: PointsMiss)
     /// The app is hidden (⌘H, or opened hidden) or the window minimised, and the input would have
@@ -142,6 +145,11 @@ public enum CallError: Error, Sendable, Equatable {
                 detail: "This needs \(app) in front, so \(Self.what(line)) did not run: Front Desk never brings an "
                     + "app forward. Use element IDs (click, set, select, action) or `menu` instead, or ask the user "
                     + "to bring \(app) forward or to do this step.")
+        case .opensInFront(let app):
+            Problem(
+                .needsFront,
+                detail: "\(app) brings itself to the front when it opens, so Front Desk did not open it: Front Desk "
+                    + "never brings an app forward. Ask the user to open \(app), then run `computer app \(app)` again.")
         case .pointsMiss(let app, let why):
             Problem(
                 .needsFront,

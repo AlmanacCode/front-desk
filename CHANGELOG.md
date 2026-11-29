@@ -6,6 +6,10 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+- Opening an app for an agent no longer takes your front app away, even for a moment. Front Desk
+  opens apps behind yours itself, and does not open an app that brings itself to the front when it
+  opens (apps built on Chromium, such as Slack and Chrome, or an app it saw do so): the agent asks
+  you to open it.
 - An app that quits or crashes now answers `app_quit` with how to open it again. Before, its
   state said it had no window open and suggested File > New.
 - A dialog that blocks its app (an alert, an Open panel) is now the app's state, even when it

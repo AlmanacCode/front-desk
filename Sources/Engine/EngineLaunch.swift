@@ -142,9 +142,10 @@ public struct EngineLaunch: Sendable, Equatable {
         "allow:\n  tools:\n" + Self.allowedTools.map { "    - \($0)\n" }.joined()
     }
 
-    /// Every tool the adapter calls, and no other.
+    /// Every tool the adapter calls, and no other. Not `launch_app`: the host opens apps itself, so
+    /// nothing reaches the engine's launch and its put-the-previous-app-back guards.
     public static let allowedTools = [
-        "check_permissions", "health_report", "list_apps", "list_windows", "launch_app", "get_window_state",
+        "check_permissions", "health_report", "list_apps", "list_windows", "get_window_state",
         "click", "double_click", "right_click", "drag", "scroll", "set_value", "type_text", "press_key", "hotkey",
         "invoke_menu", "select_text", "start_session", "end_session", "bring_to_front",
     ]

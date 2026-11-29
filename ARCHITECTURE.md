@@ -47,7 +47,7 @@ build it in CI from the commit pinned in `vendor/cua-driver/pin.env`, with the p
 | 0012 exact values | A value is reported exactly: a trailing line break stays, an empty field's placeholder is not its value |
 | 0013 covered by sheet | An element an attached sheet covers is refused as covered, not as gone |
 | 0014 host only | The engine starts only as the app's own child: run any other way, macOS would lend it the app's switches |
-| 0018 background menus and launches | A menu runs in the background for any of the app's windows (focus record, no raise) and for items macOS validates only in an active app (AppKit activation posted to that app alone); a launched app that activates itself later is put back behind the person's app for 20 s |
+| 0018 background menus and launches | A menu runs in the background for any of the app's windows (focus record, no raise) and for items macOS validates only in an active app (AppKit activation posted to that app alone); its launch guard is no longer reached: the host opens apps itself |
 
 People and agents never see the engine's name: it is renamed in the bundle, and `scripts/check`
 keeps it out of UI text, CLI output, Problems and the skill. This page, the README and the notices
@@ -81,7 +81,7 @@ answers. Other apps can continue. The adapter maps records and refusals to Core 
 listen-only tap that notices the user, secure input, lock state, the display kept on while
 agents work), `Stop/` (⌃⌘⎋), `Reading/` and
 `Control/` (the Mac side of reading and acting, the screen hold, kept-out choices in the
-keychain), `Script/` (one runner per code-mode session, with its limits), `Setup/`,
+keychain, opening apps behind the person's app), `Script/` (one runner per code-mode session, with its limits), `Setup/`,
 `AgentConnections/` (skills and the `computer` link, every write recorded), `Menu/` (`HostModel`,
 the one projection of session events the UI reads), `LiveView/`, `Settings/` (incl. Remove),
 `Permissions/`, `Report/`.
@@ -118,6 +118,11 @@ exchanges: the wire contract. `Tests/EngineTests/Replies` holds recorded engine 
   `Core` or `Wire`.
 - **One identity.** Host, CLI, engine, runner and practice app ship in one signed `.app`, one cask
   and one update. The bundle ID and Team ID never change, so switches survive updates.
+- **Front Desk never brings an app forward.** Input goes to apps where they are, and anything only
+  the front app takes ends with `needs_front`. Only the host opens apps (`Control/AppOpening`):
+  activation off and never hidden, which macOS keeps behind the person's app unless the app
+  insists. An app that insists (it is built on Chromium, or the host saw it come forward after
+  opening it) is not opened; the person opens it. The engine may not launch apps at all.
 - **The engine serves only the host.** It runs as the host's child over stdio, patch 0009 makes
   its socket refuse every other process, and patch 0014 makes the binary refuse to start unless the
   app started it (macOS charges a copy in `Contents/MacOS` that runs on its own to the app, switches

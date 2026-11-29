@@ -32,6 +32,10 @@ public struct HostPaths: Sendable, Equatable {
     /// The next element ID of each recent conversation, so IDs never repeat across a restart.
     public var elementIDs: URL { supportDirectory.appending(path: "element-ids.json") }
 
+    /// The apps Front Desk saw come to the front by themselves after it opened them, so it never
+    /// opens them again.
+    public var opensInFront: URL { supportDirectory.appending(path: "opens-in-front.json") }
+
     /// The process ID and path of the current reading-and-input child, so a leftover one can be
     /// ended at the next launch.
     public var enginePIDFile: URL { supportDirectory.appending(path: "engine.pid") }
