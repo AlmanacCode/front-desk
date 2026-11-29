@@ -86,7 +86,7 @@ A single `computer` command prints what changed. When several steps are known, s
 | `computer set <id> <text>` | Write a value into a settable element directly. | `computer set 14 'Weekly notes'` |
 | `computer type <text>` | Send keystrokes to the focused element. | `computer type 'Hello'` |
 | `computer paste <text>` | Insert long or multi-line text. In the background it never touches your clipboard. | `computer paste 'Line 1\nLine 2'` |
-| `computer key <keys>` | Press a key or shortcut (`Return`, `super+s`, `ctrl+shift+Tab`). | `computer key super+s` |
+| `computer key <keys>` | Press a key or shortcut (`Return`, `super+s`, `ctrl+shift+Tab`). When an agent copies (`super+c`), your clipboard stays yours: the agent's paste (`super+v`) puts in its own copy. | `computer key super+s` |
 | `computer scroll <id\|x,y> <dir> [pages]` | Scroll an element ID or coordinates (`up`, `down`, `left`, `right`). | `computer scroll 8 down 2` |
 | `computer select <id> <text>` | Select matching text inside a text element. | `computer select 14 'Thursday'` |
 | `computer menu <item> > <item>` | Choose an item from the app menu bar. | `computer menu 'File > New'` |

@@ -31,6 +31,11 @@ public enum Limits {
     /// is cut here and saved whole to a file instead.
     public static let outputCharacters = 20_000
 
+    /// 64 MB: the most of the person's clipboard kept in memory around an input that copies, so it
+    /// can be put back exactly. A larger clipboard (a big image) is not read at all, and the copy
+    /// is reported as changing it.
+    public static let clipboardKept = 64 << 20
+
     /// One value longer than this is cut, and saved whole to a file.
     public static let valueCharacters = 1_000
 

@@ -14,7 +14,25 @@ import Wire
 enum MacStatus {
     static func current() -> MacState {
         let session = CGSessionCopyCurrentDictionary() as NSDictionary?
-        return MacState(screen: screen(session), secureInput: secureInput(session))
+        return MacState(
+            screen: screen(session), secureInput: secureInput(session), modifiersHeld: modifiersHeld() || buttonHeld())
+    }
+
+    /// A modifier counts as held when the keyboard's state says so and one of its keys is down: a
+    /// flag left in the state by a key that is up is no key of the person's. Fn is left out: apps
+    /// hardly read it, and dictation tools are held on it for as long as the person speaks.
+    private static func modifiersHeld() -> Bool {
+        let flags: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
+        guard !CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: flags) else { return false }
+        // Left and right Shift, Control, Option and Command.
+        let keys: [CGKeyCode] = [56, 60, 59, 62, 58, 61, 55, 54]
+        return keys.contains { CGEventSource.keyState(.combinedSessionState, key: $0) }
+    }
+
+    /// Front Desk's own clicks go to one app and never into this state, so a button down here is
+    /// the person's.
+    private static func buttonHeld() -> Bool {
+        [CGMouseButton.left, .right, .center].contains { CGEventSource.buttonState(.combinedSessionState, button: $0) }
     }
 
     /// The keys are the ones macOS publishes in the session dictionary. `kCGSSessionOnConsoleKey`

@@ -61,6 +61,7 @@ enum HostMac {
             windowExists: { WindowList.exists($0.number, ownedBy: $0.pid) },
             onScreenWindows: { pid in
                 Set(WindowList.onScreen().lazy.filter { $0.pid == pid && $0.layer == 0 }.map(\.number))
-            })
+            },
+            clipboard: GeneralPasteboard.clipboard)
     }
 }

@@ -50,7 +50,8 @@ gap() { echo "GAP  $1: $2"; gaps=$((gaps + 1)); }
 # The stand-ins: one binary, two app bundles (the person's app, and a sandboxed app with a Save
 # sheet, whose panel another process draws), and the helper commands.
 helpers="$work/helpers"
-xcrun swiftc -O -o "$helpers" scripts/acceptance/Helpers.swift || exit 70
+cp scripts/acceptance/Helpers.swift "$work/main.swift"
+xcrun swiftc -O -o "$helpers" "$work/main.swift" scripts/acceptance/InputEcho.swift || exit 70
 bundle() { # name id sandboxed
   local app="$work/$1.app"
   mkdir -p "$app/Contents/MacOS"
@@ -290,10 +291,14 @@ if person_in_front D; then
     pass "D background paste without the clipboard" || fail D "exit $status; Note Pad holds \"$("$helpers" text "$note_pid")\""
 fi
 
-# E. Stop (⌃⌘⎋), last: it stops every agent on the Mac, and lasts until the calling agent has made
-#    no call for 15 s; agents that share this caller keep restarting that wait, so no case may
-#    follow it. The next command is user_stopped, nothing comes forward, keyboard yours.
-if person_in_front E; then
+# E. Stop (⌃⌘⎋), last: it stops every agent on the Mac, every Front Desk install's, and lasts until
+#    the calling agent has made no call for 15 s; agents that share this caller keep restarting that
+#    wait, so no case may follow it. The next command is user_stopped, nothing comes forward,
+#    keyboard yours. Only with FD_ACCEPTANCE_STOP=1: on a Mac other agents share, it stops theirs
+#    too. The script then waits 16 s, without calling, for the stop to clear.
+if [[ ${FD_ACCEPTANCE_STOP:-} != 1 ]]; then
+  echo "SKIP E Stop (set FD_ACCEPTANCE_STOP=1 where no other agent shares this Mac)"
+elif person_in_front E; then
   case_start
   if "$helpers" hid-chord; then
     sleep 0.5
@@ -304,6 +309,9 @@ if person_in_front E; then
   fi
   front_unchanged E
   invariant E
+  # A Stop clears for each agent once it has been quiet for 15 s; a call from here would restart this
+  # caller's wait, so the script waits without calling.
+  sleep 16
 fi
 
 echo "Front during the run (activations and topmost-window changes):"

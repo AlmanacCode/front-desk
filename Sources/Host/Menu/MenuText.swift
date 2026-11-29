@@ -82,6 +82,7 @@ enum MenuText {
         case .keyboardReturned: return "Gave your keyboard back"
         case .personDid(let reason):
             return reason == .signIn ? "You signed in to \(app)" : "You did a step in \(app)"
+        case .clipboardChanged: return "Changed your clipboard"
         }
     }
 

@@ -5,7 +5,8 @@ public import Wire
 
 /// What the host itself reads and does on the Mac during a call, beside the engine: the focus and
 /// selection of an app, the wait for its interface to settle after an action, the person's
-/// keyboard, and opening apps. Never the clipboard: nothing an agent does borrows it.
+/// keyboard and clipboard, and opening apps. Front Desk never borrows the clipboard; it only puts the
+/// person's back when an app the agent used wrote it.
 /// The host fills it with its own Accessibility and AppKit code; tests fill it with fixed answers.
 public struct MacAccess: Sendable {
     /// The app's focused element and the user's selection, read at the moment of an output.
@@ -21,6 +22,8 @@ public struct MacAccess: Sendable {
     public var watchSettle: @Sendable (_ pid: Int32) async throws(EngineError) -> SettleWait
     /// Where the person's keyboard is, and giving it back.
     public var keyboard: Keyboard
+    /// The person's clipboard, kept and put back around an input that copies.
+    public var clipboard: Clipboard
     /// Whether the screen can be used and typing reaches apps.
     public var screenProblem: @Sendable () async -> Problem?
     public var macState: @Sendable () -> MacState
@@ -80,12 +83,14 @@ public struct MacAccess: Sendable {
         modalWindow: @escaping @Sendable (Int32) async -> Int? = { _ in nil },
         windowExists: @escaping @Sendable (Window) -> Bool? = { _ in false },
         onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] },
-        screenProblem: @escaping @Sendable () async -> Problem? = { nil }
+        screenProblem: @escaping @Sendable () async -> Problem? = { nil },
+        clipboard: Clipboard = .untouched
     ) {
         self.focus = focus
         self.focusedWindow = focusedWindow
         self.watchSettle = watchSettle
         self.keyboard = keyboard
+        self.clipboard = clipboard
         self.macState = macState
         self.screenProblem = screenProblem
         self.lastUserInput = lastUserInput
