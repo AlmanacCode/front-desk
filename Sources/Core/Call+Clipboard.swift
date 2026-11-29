@@ -69,7 +69,7 @@ extension Call {
                 return true
             }
             if mac.clipboard.restore(kept) {
-                run.state.copied = AgentCopy(text: copied, clipboardCount: mac.clipboard.count())
+                run.state.copied = AgentCopy(text: copied, personsClipboard: kept.digest)
                 run.notes.append(Self.copiedNote(copied))
                 Log.sessions.info(
                     "Put the user's clipboard back after \(focus.app.name, privacy: .public) copied for an agent")
@@ -97,7 +97,9 @@ extension Call {
     }
 
     private func agentCopy(_ run: Progress) -> String? {
-        guard let copied = run.state.copied, copied.clipboardCount == mac.clipboard.count() else { return nil }
+        guard let copied = run.state.copied, mac.clipboard.keep()?.digest == copied.personsClipboard else {
+            return nil
+        }
         return copied.text
     }
 

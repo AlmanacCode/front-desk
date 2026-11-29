@@ -30,6 +30,10 @@ final class FakeClipboard: Sendable {
         }
     }
 
+    /// The count moves with the content unchanged: another process's late reading of it, or a
+    /// rewrite of the same items.
+    func bump() { state.withLock { $0.count += 1 } }
+
     var text: String? {
         state.withLock { $0.items.first?["public.utf8-plain-text"].map { String(decoding: $0, as: UTF8.self) } }
     }
@@ -115,6 +119,20 @@ final class FakeClipboard: Sendable {
         #expect(menu.problem == nil)
         #expect(await engine.inputs.last == .insert("agent text"))
         #expect(clipboard.text == "secret of the person's")
+    }
+
+    /// The agent's copy stands while the clipboard still holds the person's own content, even when
+    /// its change count moved without the content changing.
+    @Test func theAgentsCopyStandsWhileThePersonsClipboardIsUnchanged() async {
+        let clipboard = FakeClipboard(text: "the person's own copy")
+        let (engine, sessions, mac) = await setUp(clipboard)
+        await engine.during { clipboard.write("agent text") }
+        _ = await call([line("key cmd+c", .key(chords: [Self.copy]))], engine: engine, sessions: sessions, mac: mac)
+            .run()
+        clipboard.bump()
+        _ = await call([line("key cmd+v", .key(chords: [Self.paste]))], engine: engine, sessions: sessions, mac: mac)
+            .run()
+        #expect(await engine.inputs.last == .insert("agent text"))
     }
 
     /// Once the person copies something new, the agent's paste is theirs again: an agent asked to

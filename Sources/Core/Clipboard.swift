@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import CryptoKit
 public import Foundation
 
 /// The person's clipboard, as a call reaches it. Front Desk never writes it for an agent, but an
@@ -40,18 +41,34 @@ public struct ClipboardContents: Sendable, Equatable {
     public init(items: [[String: Data]]) {
         self.items = items
     }
+
+    /// Names the contents without keeping them: equal for equal contents, whatever order the types
+    /// came in.
+    public var digest: String {
+        var hash = SHA256()
+        for item in items {
+            for (type, data) in item.sorted(by: { $0.key < $1.key }) {
+                hash.update(data: Data(type.utf8))
+                hash.update(data: Data([0]))
+                hash.update(data: data)
+            }
+            hash.update(data: Data([1]))
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 /// Text an app copied for an agent, kept apart from the person's clipboard.
 public struct AgentCopy: Sendable, Equatable {
     public let text: String
-    /// The clipboard's count once the person's was put back: the copy stands in for the clipboard
-    /// only until the clipboard changes again (the person copies something new, and an agent asked
-    /// to paste it must paste theirs).
-    public let clipboardCount: Int
+    /// The digest of the person's clipboard as it was put back: the copy stands in for the
+    /// clipboard only while it still holds exactly that (once the person copies something new, an
+    /// agent asked to paste it must paste theirs). Content, not the change count, which another
+    /// process can read late.
+    public let personsClipboard: String
 
-    public init(text: String, clipboardCount: Int) {
+    public init(text: String, personsClipboard: String) {
         self.text = text
-        self.clipboardCount = clipboardCount
+        self.personsClipboard = personsClipboard
     }
 }
