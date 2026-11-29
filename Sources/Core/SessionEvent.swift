@@ -103,13 +103,15 @@ public enum RecentStep: Sendable, Equatable {
     case keyboardReturned
     /// The person did what the agent asked them for: signed in, or did the step.
     case personDid(AskReason)
+    /// An input changed the person's clipboard and Front Desk could not put theirs back.
+    case clipboardChanged
 
     /// Whether the step changed something in the app, as opposed to reading or a note.
     public var isAction: Bool {
         switch self {
         case .clicked, .typed, .pasted, .pressed, .set, .scrolled, .dragged, .selected, .chose, .menu: true
         case .read, .screenshot, .waited, .keptOut, .stoppedByUser, .cutOff, .mayNotHaveRun,
-            .keyboardReturned, .personDid:
+            .keyboardReturned, .personDid, .clipboardChanged:
             false
         }
     }

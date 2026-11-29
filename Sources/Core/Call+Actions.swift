@@ -60,7 +60,11 @@ extension Call {
             } else {
                 let focus = try await current(&run, for: .keyboard)
                 for chord in chords {
-                    try await deliver(.key(chord), focus, &run)
+                    if let copy = pastesCopy(chord, run) {
+                        try await paste(copy, focus, &run)
+                    } else {
+                        try await deliver(.key(chord), focus, &run)
+                    }
                 }
             }
             return .pressed(chords.map(\.description).joined(separator: " "))
@@ -96,6 +100,10 @@ extension Call {
             return .chose(action: name, label: Self.label(node.element))
         case .menu(let path):
             let focus = try await current(&run, for: .menu)
+            if let copy = pastesCopy(menu: path, run) {
+                try await paste(copy, focus, &run)
+                return .menu(path)
+            }
             do {
                 try await deliver(.menu(path), focus, &run)
             } catch EngineError.refused(.menuUnavailable) {
@@ -381,32 +389,49 @@ extension Call {
         let settle = try await mac.watchSettle(focus.pid)
         run.trace.add("settle-watch", since: started, now: clock.now())
         var unverified = false
-        try await keepingKeyboard(focus, &run) { run in
-            do {
-                let sending = clock.now()
-                defer { run.trace.add("input", since: sending, now: clock.now()) }
-                try await send(input, focus, nameTag: tag, run)
-            } catch EngineError.effectUnverified {
-                unverified = true
-            } catch EngineError.refused(.notSettable) where settable != nil {
-                let id = settable ?? ElementID(0)
-                throw CallError.elementNotSettable(
-                    id: id, text: run.state.element(id)?.element.text ?? "this element")
-            } catch EngineError.refused(.elementGone) {
-                let id = focus.window.flatMap { Self.elementID(of: input, in: run.state, window: $0) }
-                throw CallError.elementGone(id: id ?? ElementID(0), app: focus.app.name, line: nil)
-            } catch EngineError.refused(.elementCovered) {
-                let id = focus.window.flatMap { Self.elementID(of: input, in: run.state, window: $0) }
-                throw CallError.elementCovered(
-                    id: id ?? ElementID(0), app: focus.app.name,
-                    sheet: Self.sheetName(in: focus.window.flatMap { run.state.revisions[$0] }),
-                    line: nil)
+        let clipboard = clipboardBefore(input, focus, run)
+        var clipboardChecked = false
+        do {
+            try await keepingKeyboard(focus, &run) { run in
+                try await send(input, focus, &run, tag: tag, settable: settable, unverified: &unverified)
+                clipboardChecked = await clipboardAfter(clipboard, focus, waiting: true, &run)
+                let settling = clock.now()
+                await settle.wait(deadline)
+                run.trace.add("settle", since: settling, now: clock.now())
             }
-            let settling = clock.now()
-            await settle.wait(deadline)
-            run.trace.add("settle", since: settling, now: clock.now())
+        } catch {
+            if !clipboardChecked { _ = await clipboardAfter(clipboard, focus, waiting: false, &run) }
+            throw error
         }
+        if !clipboardChecked { _ = await clipboardAfter(clipboard, focus, waiting: false, &run) }
         if unverified { throw EngineError.effectUnverified }
+    }
+
+    /// Sends the input and names what the engine refused in the agent's terms.
+    private func send(
+        _ input: EngineInput, _ focus: SessionState.Focus, _ run: inout Progress, tag: String,
+        settable: ElementID?, unverified: inout Bool
+    ) async throws {
+        do {
+            let sending = clock.now()
+            defer { run.trace.add("input", since: sending, now: clock.now()) }
+            try await send(input, focus, nameTag: tag, run)
+        } catch EngineError.effectUnverified {
+            unverified = true
+        } catch EngineError.refused(.notSettable) where settable != nil {
+            let id = settable ?? ElementID(0)
+            throw CallError.elementNotSettable(
+                id: id, text: run.state.element(id)?.element.text ?? "this element")
+        } catch EngineError.refused(.elementGone) {
+            let id = focus.window.flatMap { Self.elementID(of: input, in: run.state, window: $0) }
+            throw CallError.elementGone(id: id ?? ElementID(0), app: focus.app.name, line: nil)
+        } catch EngineError.refused(.elementCovered) {
+            let id = focus.window.flatMap { Self.elementID(of: input, in: run.state, window: $0) }
+            throw CallError.elementCovered(
+                id: id ?? ElementID(0), app: focus.app.name,
+                sheet: Self.sheetName(in: focus.window.flatMap { run.state.revisions[$0] }),
+                line: nil)
+        }
     }
 
     /// The input in the background. Never in front: the person's front app, its windows and their
@@ -473,7 +498,7 @@ extension Call {
     }
 
     /// The element an input aimed at, for an `element_gone` detail.
-    private static func elementID(of input: EngineInput, in state: SessionState, window: Window) -> ElementID? {
+    static func elementID(of input: EngineInput, in state: SessionState, window: Window) -> ElementID? {
         let locator: ElementLocator? =
             switch input {
             case .press(let locator, _), .clickElement(let locator, _), .setValue(let locator, _),

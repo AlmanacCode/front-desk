@@ -45,6 +45,9 @@ public struct SessionState: Sendable {
     /// Processes whose window took the person's keyboard during one of this session's inputs.
     /// Keys and text for them go only through the foreground route from then on.
     public var keyboardTakers: Set<Int32> = []
+    /// What an app last copied for this agent. The person's clipboard was put back, so the agent's
+    /// paste puts this in instead.
+    public var copied: AgentCopy?
     /// The session's previous command, when its answer never reached the agent: the next output
     /// starts by saying it may have run.
     public var cutOff: String?
