@@ -36,7 +36,8 @@ struct ControlTests {
         _ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions, user: FakeUser? = nil,
         shell: AgentShell = .claudeCode, connected: @escaping @Sendable () -> Bool = { true }
     ) async -> RunReply {
-        let mac = (user ?? FakeUser(clock: clock)).mac
+        var mac = (user ?? FakeUser(clock: clock)).mac
+        mac.launch = { await engine.open($0) }
         return await Call(
             session: session, agent: agent,
             request: RunRequest(

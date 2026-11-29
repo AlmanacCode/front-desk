@@ -40,8 +40,6 @@ actor FormEngine: Engine {
         [WindowListing(window: window, zIndex: 1, onScreen: true)]
     }
 
-    func launch(_ app: App, deadline: Deadline) async throws(EngineError) -> App { contacts }
-
     func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
         reads += 1
         let children: [Element]

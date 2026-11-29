@@ -37,6 +37,15 @@ public enum Timing {
     /// 5 min: failures older than this no longer count against `Limits.engineFailuresPerWindow`.
     public static let engineRestartWindow: Duration = .seconds(300)
 
+    /// 20 s: how long after opening an app the host watches whether it brings itself to the front.
+    /// Most apps that do it ask as their first window appears (under 2 s); a chat app finishing its
+    /// first sync was seen doing it about 10 s after a background open.
+    public static let launchWatch: Duration = .seconds(20)
+
+    /// 1 s: a click, or a modifier key let go (⌘-Tab switches as ⌘ is released), this close before
+    /// an app came to the front means the person may have brought it there.
+    public static let personSwitch: Duration = .seconds(1)
+
     /// 60 s: with no call from a session for this long, its apps are released. Agents have no
     /// turn-end signal we can read without editing their settings, so this stands in for one.
     public static let idleRelease: Duration = .seconds(60)

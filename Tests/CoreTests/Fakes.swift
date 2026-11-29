@@ -137,7 +137,8 @@ actor ScriptedEngine: Engine {
         deferTitleOnInput = afterFirstRead
     }
 
-    func launch(_ app: App, deadline: Deadline) async throws(EngineError) -> App {
+    /// Stands in for the host opening an app (`MacAccess.launch`): records it and returns Notes running.
+    func open(_ app: App) -> App {
         launched.append(app)
         return notes
     }

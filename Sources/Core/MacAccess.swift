@@ -4,8 +4,8 @@
 public import Wire
 
 /// What the host itself reads and does on the Mac during a call, beside the engine: the focus and
-/// selection of an app, the wait for its interface to settle after an action, and the person's
-/// keyboard. Never the clipboard: nothing an agent does borrows it.
+/// selection of an app, the wait for its interface to settle after an action, the person's
+/// keyboard, and opening apps. Never the clipboard: nothing an agent does borrows it.
 /// The host fills it with its own Accessibility and AppKit code; tests fill it with fixed answers.
 public struct MacAccess: Sendable {
     /// The app's focused element and the user's selection, read at the moment of an output.
@@ -55,6 +55,15 @@ public struct MacAccess: Sendable {
     /// Ordinary apps already running, without searching installed bundles.
     public var runningApps: @Sendable () async -> [App]
 
+    /// Opens an installed app behind the person's app and returns it running. Only the host opens
+    /// apps, and only this way: activation off, not hidden (an app opened hidden shows itself and
+    /// takes the front when it activates), so an app that does not bring itself forward never does.
+    public var launch: @Sendable (_ app: App) async throws(EngineError) -> App
+    /// Whether the app brings itself to the front when it opens, whatever opened it: it is built
+    /// so (an app built on Chromium shows a new window that way), or Front Desk saw it do so. Such an
+    /// app is never opened by Front Desk; the person opens it.
+    public var opensInFront: @Sendable (_ app: App) async -> Bool
+
     /// The current identity of a window owner or app process, supplied by the host.
     public var runningApp: @Sendable (_ pid: Int32) async -> App?
     /// Whether the app is hidden (⌘H, or opened hidden). Its windows are still there to read
@@ -75,6 +84,10 @@ public struct MacAccess: Sendable {
         lastUserInputAnywhere: @escaping @Sendable () -> UserInput?,
         windows: @escaping @Sendable (Int32) async -> AccessibilityWindows,
         runningApps: @escaping @Sendable () async -> [App] = { [] },
+        launch: @escaping @Sendable (App) async throws(EngineError) -> App = { _ throws(EngineError) in
+            throw .refused(.appNotFound)
+        },
+        opensInFront: @escaping @Sendable (App) async -> Bool = { _ in false },
         runningApp: @escaping @Sendable (Int32) async -> App? = { _ in nil },
         isHidden: @escaping @Sendable (Int32) async -> Bool = { _ in false },
         pointsMiss: @escaping @Sendable (Window) async -> PointsMiss? = { _ in nil },
@@ -93,6 +106,8 @@ public struct MacAccess: Sendable {
         self.lastUserInputAnywhere = lastUserInputAnywhere
         self.windows = windows
         self.runningApps = runningApps
+        self.launch = launch
+        self.opensInFront = opensInFront
         self.runningApp = runningApp
         self.isHidden = isHidden
         self.pointsMiss = pointsMiss
