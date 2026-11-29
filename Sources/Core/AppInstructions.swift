@@ -14,7 +14,7 @@ public struct AppInstructions: Sendable {
         self.texts = texts
     }
 
-    /// Every `<bundle id>.md` in `folder`. A missing folder means no instructions.
+    /// Every `<bundle id>.md` in `folder`, plus `browser.md` for browser-wide advice.
     public init(folder: URL) {
         var texts: [String: String] = [:]
         let names: [String]
@@ -37,8 +37,17 @@ public struct AppInstructions: Sendable {
 
     /// The block printed before an app's output, or nil when we have none for the app.
     public func block(for bundleID: String) -> String? {
-        texts[bundleID].map { "<\(Self.tag)>\n\($0)\n</\(Self.tag)>" }
+        let browser = Self.browsers.contains(bundleID) ? texts["browser"] : nil
+        let available = [texts[bundleID], browser].compactMap { $0 }
+        guard !available.isEmpty else { return nil }
+        return "<\(Self.tag)>\n\(available.joined(separator: "\n"))\n</\(Self.tag)>"
     }
+
+    private static let browsers: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "org.mozilla.firefox",
+        "com.microsoft.edgemac", "com.brave.Browser", "com.operasoftware.Opera", "com.vivaldi.Vivaldi",
+        "company.thebrowser.Browser",
+    ]
 
     public static let tag = "front_desk_guide"
 

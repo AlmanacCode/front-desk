@@ -1,0 +1,2 @@
+- Use the sidebar to pick the workspace and channel. After clicking the channel, check the conversation heading. A highlighted sidebar row can appear while the previous conversation is still open.
+- Verify the conversation and the composer before typing a draft. Treat Return in the composer as a possible send.

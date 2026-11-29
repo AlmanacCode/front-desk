@@ -1,0 +1,2 @@
+- Use a dedicated tab for new browsing when possible. Verify the profile and selected tab if several browser windows are open.
+- Read the address and page heading again after navigation. Check whether the requested task calls for filling a form or also submitting it.

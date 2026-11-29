@@ -143,4 +143,11 @@ struct InstructionTagTests {
                 == "<front_desk_guide>\nTextEdit\n- Use paste.\n</front_desk_guide>")
         #expect(instructions.block(for: "com.apple.mail") == nil)
     }
+
+    @Test func browsersGetSharedAdviceBesideAnyAppGuide() {
+        let instructions = AppInstructions(texts: ["com.google.Chrome": "Chrome", "browser": "- Verify the tab."])
+        #expect(instructions.block(for: "com.google.Chrome")?.contains("Chrome\n- Verify the tab.") == true)
+        #expect(instructions.block(for: "com.apple.Safari")?.contains("- Verify the tab.") == true)
+        #expect(instructions.block(for: "com.apple.mail") == nil)
+    }
 }
