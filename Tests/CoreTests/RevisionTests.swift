@@ -273,6 +273,27 @@ struct StateTextTests {
         )
     }
 
+    @Test func duplicateSelectionsChooseTheFirstMatchingControlInTreeOrder() throws {
+        let firstFrame = Rect(x: 0, y: 0, width: 10, height: 10)
+        let lastFrame = Rect(x: 0, y: 20, width: 10, height: 10)
+        var first = button("first")
+        var duplicate = button("duplicate")
+        var last = button("last")
+        first.frame = firstFrame
+        duplicate.frame = firstFrame
+        last.frame = lastFrame
+        var ids = ElementIDs()
+        let revision = Revision(read([group("list", [first, duplicate]), last]), previous: nil, ids: &ids)
+        let focus = FocusReading(
+            focused: nil, selectedText: nil,
+            selected: [
+                ("AXButton", lastFrame), ("AXButton", firstFrame), ("AXButton", firstFrame), ("AXRow", lastFrame),
+            ])
+        #expect(
+            StateText.trailer(revision, focus: focus)
+                == "Selected elements:\n1 button first\n3 button last\n\n" + StateText.selectionNote)
+    }
+
     @Test func findPrintsMatchesWithTheirParentsAndChildren() {
         var counter = ElementIDs()
         let tree = [

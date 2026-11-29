@@ -135,11 +135,10 @@ public enum StateText {
             parts.append(
                 "Text selection:\n```\n\(AppInstructions.neutralise(PrivateText.redact(text)))\n```\n\n\(selectionNote)"
             )
-        } else {
-            let selected = Set(focus.selected.compactMap { match($0.role, $0.frame, in: revision) })
-            let lines = revision.lines.filter { selected.contains($0.id) }
-            if !lines.isEmpty {
-                let items = lines.map { "\($0.id) \($0.text)" }.joined(separator: "\n")
+        } else if !focus.selected.isEmpty {
+            let nodes = selectedNodes(in: revision, focus: focus)
+            if !nodes.isEmpty {
+                let items = nodes.map { "\($0.id) \($0.text)" }.joined(separator: "\n")
                 parts.append("Selected elements:\n\(items)\n\n\(selectionNote)")
             }
         }
@@ -152,6 +151,31 @@ public enum StateText {
     }
 
     static let selectionNote = "Use the request to decide whether it refers to this selection."
+
+    private struct SelectionKey: Hashable {
+        let role: String
+        let frame: Rect
+    }
+
+    /// Walk in display order and consume each match once. Overlapping elements with
+    /// identical roles and frames resolve to the first one, as they do for focus.
+    private static func selectedNodes(in revision: Revision, focus: FocusReading) -> [Revision.Rendered] {
+        var pending = Set(focus.selected.map { SelectionKey(role: $0.role, frame: $0.frame) })
+        var matches: [Revision.Rendered] = []
+        func visit(_ nodes: [Revision.Rendered]) {
+            for node in nodes {
+                guard !pending.isEmpty else { return }
+                if let frame = node.element.frame,
+                    pending.remove(SelectionKey(role: node.element.role, frame: frame)) != nil
+                {
+                    matches.append(node)
+                }
+                visit(node.children)
+            }
+        }
+        visit(revision.roots)
+        return matches
+    }
 
     /// The element with this role and frame: how a focus the host read itself finds its line.
     private static func match(_ role: String, _ frame: Rect, in revision: Revision) -> ElementID? {
