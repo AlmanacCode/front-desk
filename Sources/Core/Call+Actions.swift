@@ -149,6 +149,12 @@ extension Call {
         case text(String)
     }
 
+    private enum ClickEvidence {
+        case receipt
+        case change
+        case navigation
+    }
+
     /// Accessibility accepting an action can mean only that it was delivered. Check around
     /// dispatch, with a fresh baseline so updates during the agent's thinking gap cannot count.
     private func observing(
@@ -163,17 +169,23 @@ extension Call {
             throw CallError.elementGone(id: target.id, app: focus.app.name, line: target.line)
         }
         let action = try input(node)
-        let readsNavigation: Bool
-        if case .clickElement = action, let target {
-            readsNavigation = Self.browserNavigation(target.id, in: before)
-        } else {
-            readsNavigation = false
+        let evidence: ClickEvidence
+        switch action {
+        case .clickElement(_, let click):
+            evidence = target.map { Self.clickEvidence($0.id, button: click.button, in: before) } ?? .receipt
+        case .clickPoint:
+            // A screenshot point has no AX target in Core. Require a change
+            // if the window contains web content.
+            evidence = Self.webAreas(before.roots).isEmpty ? .receipt : .change
+        default:
+            evidence = .receipt
         }
+        let readsNavigation = evidence == .navigation
         let focusedBefore = await mac.focus(window)
         let sentAt = clock.now()
         do {
             try await deliver(action, focus, &run)
-            if !readsNavigation { return }
+            if evidence == .receipt { return }
         } catch EngineError.effectUnverified {
             // The transport replied and the keyboard check passed. Never resend this input.
         }
@@ -208,18 +220,23 @@ extension Call {
         throw EngineError.deliveryUnconfirmed
     }
 
-    /// A selected row in a web sidebar can change while the main view stays on the same page.
-    private static func browserNavigation(_ id: ElementID, in revision: Revision) -> Bool {
+    /// Web content can ignore a delivered click. For a navigation target,
+    /// selection can also change while the main view stays on the same page.
+    private static func clickEvidence(_ id: ElementID, button: Click.Button, in revision: Revision) -> ClickEvidence {
         let parents = Dictionary(uniqueKeysWithValues: revision.lines.map { ($0.id, $0.parent) })
         var target: ElementID? = id
         var inNavigation = false
+        var inMenu = button == .right
         while let current = target {
-            let role = revision.element(current)?.element.role
-            if ["AXRow", "AXLink", "AXTab"].contains(role ?? "unavailable") { inNavigation = true }
-            if role == "AXWebArea" { return inNavigation }
+            switch revision.element(current)?.element.role {
+            case "AXWebArea": return inNavigation && !inMenu ? .navigation : .change
+            case "AXRow", "AXLink", "AXTab": inNavigation = true
+            case "AXMenu", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton": inMenu = true
+            default: break
+            }
             target = parents[current] ?? nil
         }
-        return false
+        return .receipt
     }
 
     private static func confirms(
@@ -239,11 +256,12 @@ extension Call {
         case .click:
             guard let after else { return true }
             if before.window != after.window || before.window.title != after.window.title { return true }
+            let urlsChanged = Self.webAreas(before.roots).map(\.url) != Self.webAreas(after.roots).map(\.url)
             if navigation {
-                return Self.webURLs(before.roots) != Self.webURLs(after.roots)
+                return urlsChanged
             }
             // Compare what the agent sees, ignoring refreshed element IDs and tokens.
-            return focusedBefore != focusedAfter
+            return urlsChanged || focusedBefore != focusedAfter
                 || !before.lines.elementsEqual(after.lines, by: { $0.depth == $1.depth && $0.text == $1.text })
         }
     }
@@ -260,10 +278,9 @@ extension Call {
         return nil
     }
 
-    private static func webURLs(_ nodes: [Revision.Rendered]) -> [String] {
+    private static func webAreas(_ nodes: [Revision.Rendered]) -> [Element] {
         nodes.flatMap { node in
-            let url = node.element.role == "AXWebArea" ? node.element.url : nil
-            return (url.map { [$0] } ?? []) + webURLs(node.children)
+            (node.element.role == "AXWebArea" ? [node.element] : []) + webAreas(node.children)
         }
     }
 

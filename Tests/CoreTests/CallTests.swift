@@ -76,6 +76,41 @@ struct CallTests {
         #expect(await engine.inputs.count == 2)
     }
 
+    @Test(arguments: ["AXMenuItem", "AXPopUpButton", "AXButton"], [false, true])
+    func aWebClickNeedsAnObservedChangeEvenWithASuccessfulReceipt(role: String, byPoint: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let control = Element(
+            role: role, identity: ElementIdentity("toolbar"), locator: ElementLocator("toolbar"),
+            title: "Data")
+        let page = Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [control])
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(onInput: 0, page)
+        _ = await call(
+            [line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions
+        ).run()
+
+        let click =
+            byPoint
+            ? line("click 40,40", .click(target: .point(at: ScreenshotPoint(x: 40, y: 40)), options: Click()))
+            : line("click 5", .click(target: .element(id: ElementID(5)), options: Click()))
+        let unchanged = await call([click], engine: engine, sessions: sessions).run()
+        #expect(unchanged.problem?.type == .outcomeUnknown)
+        #expect(unchanged.ran.isEmpty)
+        #expect(unchanged.output.contains("No changes in window"))
+        #expect(unchanged.output.contains("did not show a change"))
+        #expect(await engine.inputs.count == 2)
+
+        let menu = Element(role: "AXMenu", identity: ElementIdentity("menu"), title: "Data actions")
+        await engine.showingSheet(
+            onInput: 2, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [control, menu]))
+        let changed = await call([click], engine: engine, sessions: sessions).run()
+        #expect(changed.problem == nil)
+        #expect(changed.ran == [click.text])
+        #expect(changed.output.contains("Data actions"))
+        #expect(await engine.inputs.count == 3)
+    }
+
     @Test func aWebRowCanNavigateAfterTheFirstObservation() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))

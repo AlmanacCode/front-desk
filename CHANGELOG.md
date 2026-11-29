@@ -9,9 +9,12 @@ Every change a user or an agent can notice, newest first. The format is
 ## [0.1.1]
 
 - Improved first-run setup. Front Desk works in limited mode without Screen Recording.
-- Background clicks open Slack channel rows and supported Chromium page menus.
+- Background clicks open Slack channels and supported web rows. Double-click rows that open only
+  on a double-click.
+- Front Desk now reports an unknown outcome when it cannot see a change after clicking web content.
 - Front Desk recognizes when you take over an app while Secure Input is active.
 - The agent cursor and mini-player stay with the agent while it works, including between actions.
+- Known gap: some Chrome menus drawn inside web pages need the browser in front.
 
 ## [0.1.0] - Unreleased
 
