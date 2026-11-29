@@ -340,7 +340,7 @@ extension MacAccess {
     /// A Mac with nothing focused, an unlocked screen and a user who does nothing.
     static func calm() -> MacAccess {
         MacAccess(
-            focus: { _ in .none }, focusedWindow: { _ in nil }, watchSettle: { _ in SettleWait { _ in } },
+            focus: { _ in .none }, focusedWindow: { _ in nil }, watchSettle: { _, _, _ in SettleWait { _ in } },
             keyboard: FakeKeyboard().keyboard,
             macState: { MacState(screen: .unlocked, secureInput: .off) }, lastUserInput: { _ in nil },
             lastUserInputAnywhere: { nil },

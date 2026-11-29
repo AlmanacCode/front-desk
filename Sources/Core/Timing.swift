@@ -138,10 +138,19 @@ public enum Timing {
     /// would get the agent's copy, so their clipboard goes back within one look of the write.
     public static let copyPoll: Duration = .milliseconds(10)
 
+    /// Cap the optional lookup of sibling window references before observing a click.
+    public static let settleScopeRead: Duration = .milliseconds(10)
+
     /// 0.25 s: after an action, an app counts as settled once its interface has sent no change
     /// notification for this long. Notifications arrive in bursts; one quiet gap means the
     /// interface stopped moving.
     public static let settleQuiet: Duration = .milliseconds(250)
+
+    /// Keep a post-delivery guard even when part of the quiet interval elapsed during dispatch.
+    public static let settleAfterDelivery: Duration = .milliseconds(150)
+
+    /// Allow two background timer turns for the first follow-up to a live status change.
+    public static let liveRegionQuiet: Duration = .seconds(2)
 
     /// 5 s: the longest an action waits for its app to settle. A spinner or a ticking clock never
     /// goes quiet; the state is read anyway.

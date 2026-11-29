@@ -139,7 +139,11 @@ enum AppReader {
     /// AX timeouts attach to a single reference, so apply the remaining budget to each object
     /// before messaging it, including objects returned by prior reads.
     struct Read {
-        private let deadline = ContinuousClock.now + Timing.accessibilityRead
+        private let deadline: ContinuousClock.Instant
+
+        init(budget: Duration = Timing.accessibilityRead) {
+            deadline = .now + budget
+        }
 
         var hasTime: Bool { ContinuousClock.now < deadline }
 
