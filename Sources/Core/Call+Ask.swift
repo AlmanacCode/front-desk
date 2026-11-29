@@ -251,7 +251,7 @@ extension Call {
                     }
                 }
                 let item = path.dropFirst().map { "“\(ElementText.clean($0))”" }.joined(separator: " > ")
-                return "choose \(item)" + (label.map { " in “\(ElementText.clean($0))”" } ?? "")
+                return "choose \(item)" + (label.map { " in “\(ElementText.clean($0))”" } ?? String())
             }
             return "choose " + path.joined(separator: " > ")
         case .set: return "fill in a field"
