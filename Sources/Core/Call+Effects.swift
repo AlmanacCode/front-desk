@@ -18,12 +18,11 @@ extension Call {
     ) -> String {
         if evidence == .navigation, let before, let after {
             // The row, or the row the clicked label sits in.
-            let parents = Dictionary(uniqueKeysWithValues: after.lines.map { ($0.id, $0.parent) })
             var selected = false
             var current = target
             while let id = current, !selected {
                 selected = after.element(id)?.element.selected == true && before.element(id)?.element.selected != true
-                current = parents[id] ?? nil
+                current = after.parents[id]
             }
             if selected {
                 return "Selected it after \(step), but the window did not open it: its address did not change. "
@@ -40,7 +39,6 @@ extension Call {
     /// Web content can ignore a delivered click. For a navigation target,
     /// selection can also change while the main view stays on the same page.
     static func clickEvidence(_ id: ElementID, button: Click.Button, in revision: Revision) -> ClickEvidence {
-        let parents = Dictionary(uniqueKeysWithValues: revision.lines.map { ($0.id, $0.parent) })
         var target: ElementID? = id
         var inNavigation = false
         var inMenu = button == .right
@@ -51,7 +49,7 @@ extension Call {
             case "AXMenu", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton": inMenu = true
             default: break
             }
-            target = parents[current] ?? nil
+            target = revision.parents[current]
         }
         return .receipt
     }

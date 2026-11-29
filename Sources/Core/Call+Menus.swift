@@ -19,9 +19,9 @@ extension Call {
     /// Clicks the opener, then each item of the path in the menu the previous click opened.
     func choose(from opener: ElementID, path: [String], line: Int?, _ run: inout Progress) async throws {
         let (focus, node) = try await target(opener, line: line, &run, for: .element(opener, writes: false))
-        let revision = focus.window.flatMap { run.state.revisions[$0] }
-        if node.element.role == "AXPopUpButton", let revision,
-            revision.hasWebAreaAncestor(of: opener)
+        let before = focus.window.flatMap { run.state.revisions[$0] }
+        if node.element.role == "AXPopUpButton", let before,
+            before.hasWebAreaAncestor(of: opener)
         {
             guard path.count == 1, let option = path.first else {
                 throw CallError.needsFront(app: focus.app.name, line: line)
@@ -35,7 +35,6 @@ extension Call {
             }
             return
         }
-        let before = revision?.ids ?? []
         try await observing(
             focus, &run, target: (opener, line), effect: .click, step: Self.clicking(node.element, id: opener),
             input: { .clickElement(try locator($0, opener), Click()) })
@@ -49,11 +48,13 @@ extension Call {
                 throw CallError.menuItemMissing(
                     app: focus.app.name, opener: opener, path: chosen, item: title, items: [])
             }
-            let items = Self.menuItems(in: revision, new: revision.ids.subtracting(before))
+            let items = Self.menuItems(in: revision, since: before)
             guard let item = Self.item(titled: title, in: items) else {
                 throw CallError.menuItemMissing(
-                    app: focus.app.name, opener: opener, path: chosen, item: title, items: items.map(\.title))
+                    app: focus.app.name, opener: opener, path: chosen, item: title,
+                    items: items.filter { $0.enabled }.map(\.title))
             }
+            guard item.enabled else { throw CallError.menuItemDisabled(app: focus.app.name, title: item.title) }
             // Pressed from the read that showed it, with no other read between: a page's pop-up can
             // close a moment after it opens, and its items' tokens are only good while it is open.
             let node = revision.element(item.id)
@@ -66,10 +67,8 @@ extension Call {
             do {
                 try await deliver(press, SessionState.Focus(app: focus.app, window: window), &run)
             } catch CallError.elementGone {
-                // The pop-up closed again as soon as the click that opened it ended: a page's
-                // `<select>` in a window behind the person's does. Only the front keeps it open,
-                // so the person is asked to choose; keys would reach the form (Return submits it).
-                throw CallError.needsFront(app: focus.app.name, line: line)
+                // A disappearing item only proves its locator expired. It can happen in any window.
+                throw CallError.menuItemGone(app: focus.app.name, title: item.title)
             }
             chosen.append(title)
             // A submenu, or the next level of a path, is read once the item has opened it.
@@ -80,19 +79,20 @@ extension Call {
     struct MenuItem: Equatable {
         let id: ElementID
         let title: String
+        let enabled: Bool
     }
 
     /// The menu items the window shows, those the opener's click added first: a page can keep
     /// other menus in its tree.
-    static func menuItems(in revision: Revision, new: Set<ElementID>) -> [MenuItem] {
+    static func menuItems(in revision: Revision, since before: Revision?) -> [MenuItem] {
         let all = revision.lines.compactMap { line -> MenuItem? in
             guard let element = revision.element(line.id)?.element, element.role == "AXMenuItem",
                 let title = [element.title, element.description, element.value].compactMap({ $0 })
                     .first(where: { !$0.isEmpty })
             else { return nil }
-            return MenuItem(id: line.id, title: title)
+            return MenuItem(id: line.id, title: title, enabled: element.enabled != false)
         }
-        let added = all.filter { new.contains($0.id) }
+        let added = all.filter { before?.element($0.id) == nil }
         return added.isEmpty ? all : added
     }
 

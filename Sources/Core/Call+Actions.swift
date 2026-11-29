@@ -282,7 +282,7 @@ extension Call {
         case .clickPoint:
             // A screenshot point has no AX target in Core. Look for a change
             // if the window contains web content.
-            evidence = before?.webAreas.isEmpty == false ? .change : .receipt
+            evidence = before?.hasWebArea == true ? .change : .receipt
         default:
             evidence = .receipt
         }
@@ -417,6 +417,7 @@ extension Call {
         let pid = focus.app.pid
         // A look's read shows the window before this input, never after it.
         run.freshRead = nil
+        run.finalObservation = nil
         if run.windowsBefore[pid] == nil {
             run.windowsBefore[pid] = try await AppFinder(engine: engine, mac: mac).windowNumbers(
                 of: pid, deadline: engineDeadline)

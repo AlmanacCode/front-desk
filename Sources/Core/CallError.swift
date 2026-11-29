@@ -34,6 +34,8 @@ public enum CallError: Error, Sendable, Equatable {
     case textNotFound(id: ElementID, text: String)
     case textAmbiguous(id: ElementID, text: String, count: Int)
     case menuNotFound(app: String, path: [String])
+    case menuItemDisabled(app: String, title: String)
+    case menuItemGone(app: String, title: String)
     /// `menu <id> > …`: the menu the element opened has no such item. `path` is what was chosen
     /// before it, `items` what the menu offered.
     case menuItemMissing(app: String, opener: ElementID, path: [String], item: String, items: [String])
@@ -184,6 +186,17 @@ public enum CallError: Error, Sendable, Equatable {
                 detail: "\(app) has no menu item “\(path.joined(separator: " > "))” that can be chosen now, so nothing "
                     + "ran. Menu titles must match exactly, including “…”; check them with `computer find`, or use "
                     + "the item's shortcut with `computer key`.")
+        case .menuItemGone(let app, let title):
+            Problem(
+                .menuNotFound,
+                detail:
+                    "“\(PrivateText.redact(title))” disappeared from the menu in \(app) before it could be chosen. Read the current window.",
+                effect: .applied)
+        case .menuItemDisabled(let app, let title):
+            Problem(
+                .menuNotFound,
+                detail: "\(app) shows “\(PrivateText.redact(title))” as disabled. The menu item was not chosen.",
+                effect: .applied)
         case .menuItemMissing(let app, let opener, let path, let item, let items):
             Problem(
                 .menuNotFound, detail: Self.missingItem(app: app, opener: opener, path: path, item: item, items: items),
