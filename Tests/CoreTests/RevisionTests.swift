@@ -215,6 +215,18 @@ struct StateTextTests {
         #expect(StateText.diff(full, since: .init(partial), seen: full.ids) == nil)
     }
 
+    @Test func successivePartialReadsShowNewlyObservedRowsWithoutClaimingTheyWereAdded() throws {
+        func partial(_ children: [Element]) -> WindowRead {
+            WindowRead(
+                window: window, appName: "Fixture", roots: [group("w", children)], lineage: "one", complete: false)
+        }
+        var ids = ElementIDs()
+        let first = Revision(partial([button("a")]), previous: nil, ids: &ids)
+        let next = Revision(partial([button("a", "Changed"), button("b")]), previous: first, ids: &ids)
+        let diff = try #require(StateText.diff(next, since: .init(first), seen: first.ids))
+        #expect(diff.lines == ["~\t1 button Changed", "\t2 button b"])
+    }
+
     @Test func aDiffAsLongAsTheTreeBecomesTheFullTree() {
         let (first, second) = revisions(
             [group("w", [button("a"), button("b")])], [group("w", [button("x"), button("y")])])

@@ -72,7 +72,8 @@ public enum StateText {
             let old = baseline.texts[line.id]
             if old != nil { matched += 1 }
             guard old != line.text else { continue }
-            let marker = old == nil ? "+" : "~"
+            // A row omitted by a partial baseline may have existed before this read.
+            let marker = old != nil ? "~" : (baseline.complete ? "+" : "")
             let indent = String(repeating: "\t", count: line.depth)
             lines.append("\(marker)\(indent)\(line.id) \(line.text)")
         }
