@@ -31,6 +31,10 @@ public enum Timing {
     /// background open, and a game a launcher started on an agent's click about 5 s after it.
     public static let launchWatch: Duration = .seconds(20)
 
+    /// 2 s: an app Front Desk brings forward because the person asked (a window raised for an ask)
+    /// comes forward within this; a raise waits on the app's accessibility answer, about 1 s at most.
+    public static let ownActivation: Duration = .seconds(2)
+
     /// 1 s: a click or a key press (⌘-Tab switches as ⌘ is released) this close before an app came
     /// to the front means the person may have brought it there.
     public static let personSwitch: Duration = .seconds(1)

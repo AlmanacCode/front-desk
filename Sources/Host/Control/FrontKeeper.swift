@@ -28,6 +28,8 @@ final class FrontKeeper {
     private var opened: [Int32: (until: ContinuousClock.Instant, cameForward: () -> Void)] = [:]
     /// Apps that started soon after an agent's input, until when they count as its doing.
     private var started: [Int32: ContinuousClock.Instant] = [:]
+    /// Apps Front Desk itself is bringing forward because the person asked, until when.
+    private var expected: [Int32: ContinuousClock.Instant] = [:]
     private var observers: [any NSObjectProtocol] = []
 
     init(keyboard: KeyboardKeeper) {
@@ -63,6 +65,12 @@ final class FrontKeeper {
         opened[pid] = (.now + Timing.launchWatch, cameForward)
     }
 
+    /// Front Desk is bringing `pid` forward because the person asked (an ask they said yes to, or
+    /// handing them back to their app afterwards): that activation is theirs.
+    func expect(_ pid: Int32) {
+        expected[pid] = .now + Timing.ownActivation
+    }
+
     private func didStart(_ app: NSRunningApplication) {
         guard let input = keyboard.lastAgentInput(), ContinuousClock.now - input < Timing.launchWatch else { return }
         started[app.processIdentifier] = .now + Timing.launchWatch
@@ -72,8 +80,10 @@ final class FrontKeeper {
         let now = ContinuousClock.now
         opened = opened.filter { $0.value.until > now }
         started = started.filter { $0.value > now }
+        expected = expected.filter { $0.value > now }
         let pid = app.processIdentifier
         let agents = opened[pid] != nil || started[pid] != nil || keyboard.agentUsed(pid)
+        let taker = expected.removeValue(forKey: pid) != nil ? .person : taker
         switch Self.response(agents: agents, taker: taker, ordinary: app.activationPolicy == .regular) {
         case .personsChoice:
             person = app
