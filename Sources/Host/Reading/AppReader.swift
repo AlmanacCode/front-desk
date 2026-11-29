@@ -76,6 +76,7 @@ enum AppReader {
             for window in windows where read.hasTime {
                 guard let own = read.id(window) else { continue }
                 found.windows.insert(own)
+                if let frame = read.roleAndFrame(window)?.frame { found.frames[own] = frame }
                 if let title: String = read.attribute(window, kAXTitleAttribute), !title.isEmpty {
                     found.titles[own] = title
                 }
