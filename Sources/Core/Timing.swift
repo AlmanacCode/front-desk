@@ -6,6 +6,18 @@ public import Wire
 /// Every duration the host waits for, in one place, each with its reason. Values marked
 /// "initial" are starting points that the hung-app and latency experiments will set.
 public enum Timing {
+    /// Two display frames for pointer travel. Input can land while the visible spring settles.
+    public static let cursorGlide: Duration = .milliseconds(32)
+
+    /// Short drags still cross several display frames so controls can track them. A full-window
+    /// drag keeps the existing half-second travel budget.
+    public static func dragTravel(from: ScreenshotPoint, to: ScreenshotPoint) -> Duration {
+        let dx = to.x - from.x
+        let dy = to.y - from.y
+        let pixels = (dx * dx + dy * dy).squareRoot()
+        return .milliseconds(min(500, max(120, (pixels / 2).rounded())))
+    }
+
     /// 10 s: a cold start of the reading-and-input child, its MCP handshake and first reply.
     /// It is a ~50 MB binary that loads AppKit and ScreenCaptureKit before it answers. Initial.
     public static let engineStart: Duration = .seconds(10)
@@ -110,6 +122,12 @@ public enum Timing {
     /// notification for this long. Notifications arrive in bursts; one quiet gap means the
     /// interface stopped moving.
     public static let settleQuiet: Duration = .milliseconds(250)
+
+    /// Keep a post-delivery guard even when part of the quiet interval elapsed during dispatch.
+    public static let settleAfterDelivery: Duration = .milliseconds(150)
+
+    /// Allow two background timer turns for the first follow-up to a live status change.
+    public static let liveRegionQuiet: Duration = .seconds(2)
 
     /// 5 s: the longest an action waits for its app to settle. A spinner or a ticking clock never
     /// goes quiet; the state is read anyway.

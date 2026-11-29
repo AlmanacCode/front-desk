@@ -11,6 +11,13 @@ struct Script {
     let deadline: Deadline
     let session: SessionKey?
 
+    // MCP handles requests serially and shares one connection for its stdio lifetime.
+    final class Channel {
+        var connection: HostConnection?
+    }
+
+    var channel: Channel? = nil
+
     func evaluate(_ code: String) async -> Int32 {
         switch await evaluateReply(code) {
         case .failure(let problem): return output.fail(problem)
@@ -42,6 +49,11 @@ struct Script {
 
     private func connect() async -> Result<HostConnection, Problem> {
         guard let app = AppInstall.enclosingThisExecutable() else { return .failure(HostClient.notInsideApp) }
-        return await HostClient(app: app, deadline: deadline, shell: shell).connect()
+        let result = await HostClient(app: app, deadline: deadline, shell: shell).connect(reusing: channel?.connection)
+        switch result {
+        case .success(let connection): channel?.connection = connection
+        case .failure: channel?.connection = nil
+        }
+        return result
     }
 }

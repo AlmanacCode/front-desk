@@ -14,6 +14,14 @@ struct LineBufferTests {
         #expect(try buffer.append(Data(":3}\n".utf8)).map { String(decoding: $0, as: UTF8.self) } == ["{\"c\":3}"])
     }
 
+    @Test func handlesSlicedChunksAndEmptyLinesAtTheLimit() throws {
+        var buffer = LineBuffer(maximumLineBytes: 4)
+        #expect(try buffer.append(Data("xxab".utf8).dropFirst(2)).isEmpty)
+        let lines = try buffer.append(Data("xxcd\n\ne".utf8).dropFirst(2))
+        #expect(lines == [Data("abcd".utf8), Data()])
+        #expect(try buffer.append(Data("\n".utf8)) == [Data("e".utf8)])
+    }
+
     @Test func keepsUnicodeLineSeparatorsInsideALine() throws {
         var buffer = LineBuffer()
         let line = "{\"text\":\"a\u{2028}b\u{85}c\r\"}\n"

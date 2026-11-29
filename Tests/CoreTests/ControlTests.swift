@@ -261,16 +261,22 @@ struct ControlTests {
         #expect(await engine.inputs == [.type("x")])
     }
 
-    @Test func aClickWithAKeyHeldIsRefusedBeforeAnythingIsSent() async {
+    @Test(arguments: [false, true])
+    func aClickWithAKeyHeldIsRefusedBeforePreparingDelivery(pixel: Bool) async {
         let engine = ScriptedEngine()
         let sessions = sessions()
         _ = await run(openNotes, engine: engine, sessions: sessions)
         let click = Click(modifiers: [.command])
+        let reads = await engine.treeReads
+        let listings = await engine.windowReads
+        let target: Target = pixel ? .point(at: ScreenshotPoint(x: 10, y: 10)) : .element(id: ElementID(2))
         let reply = await run(
-            [line("click 2 --with super", .click(target: .element(id: ElementID(2)), options: click))],
-            engine: engine, sessions: sessions)
+            [line("modified click", .click(target: target, options: click))], engine: engine, sessions: sessions)
         #expect(reply.problem?.type == .needsFront)
         #expect(await engine.inputs.isEmpty)
+        #expect(await engine.cursors.isEmpty)
+        #expect(await engine.windowReads == listings)
+        #expect(await engine.treeReads == reads + (pixel ? 0 : 1))
     }
 
     // MARK - apps agents are kept out of
@@ -337,9 +343,11 @@ struct ControlTests {
         let engine = ScriptedEngine()
         let sessions = sessions()
         _ = await run(openNotes, engine: engine, sessions: sessions)
+        let waiting = OSAllocatedUnfairLock(initialState: true)
+        await engine.stoppingDuringNextInput { waiting.withLock { $0 = false } }
         let reply = await run(
             [line("type a", .type(text: "a")), line("type b", .type(text: "b"))], engine: engine,
-            sessions: sessions, connected: { false })
+            sessions: sessions, connected: { waiting.withLock { $0 } })
         #expect(reply.ran == ["type a"])
         #expect(await engine.inputs == [.type("a")])
     }

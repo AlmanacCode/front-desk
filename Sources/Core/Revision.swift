@@ -10,6 +10,7 @@ public struct Revision: Sendable {
     public let window: Window
     public let appName: String
     public let lineage: String
+    public let complete: Bool
     public let roots: [Rendered]
     /// Every element in tree order, with its depth.
     public let lines: [Line]
@@ -43,6 +44,7 @@ public struct Revision: Sendable {
         window = read.window
         appName = read.appName
         lineage = read.lineage
+        complete = read.complete
         let elements = Self.simplified(read.roots)
         roots = Self.match(old: sameLineage ? previous?.roots ?? [] : [], new: elements, ids: &ids, cut: cut)
         var lines: [Line] = []
@@ -50,11 +52,34 @@ public struct Revision: Sendable {
         self.lines = lines
     }
 
+    /// A saved value's path (or a failed export) is presentation. Compare what the app
+    /// disclosed before treating a difference in the printed tree as evidence of input.
+    func hasSameContent(as other: Revision) -> Bool {
+        func equal(_ lhs: [Rendered], _ rhs: [Rendered]) -> Bool {
+            guard lhs.count == rhs.count else { return false }
+            for (left, right) in zip(lhs, rhs) {
+                if left.text != right.text || left.element.value != right.element.value {
+                    guard left.element.value != nil || right.element.value != nil,
+                        ElementText.line(left.element) == ElementText.line(right.element)
+                    else { return false }
+                }
+                if !equal(left.children, right.children) { return false }
+            }
+            return true
+        }
+        return equal(roots, other.roots)
+    }
+
     /// The rendered element with this ID.
     public func element(_ id: ElementID) -> Rendered? {
+        firstElement { $0.id == id }
+    }
+
+    /// Visit the tree in printed order, stopping at the first match.
+    func firstElement(where matches: (Rendered) -> Bool) -> Rendered? {
         func find(_ nodes: [Rendered]) -> Rendered? {
             for node in nodes {
-                if node.id == id { return node }
+                if matches(node) { return node }
                 if let found = find(node.children) { return found }
             }
             return nil
@@ -67,7 +92,9 @@ public struct Revision: Sendable {
     private static func match(
         old: [Rendered], new: [Element], ids: inout ElementIDs, cut: (String) -> String
     ) -> [Rendered] {
+        if old.isEmpty { return new.map { fresh($0, ids: &ids, cut: cut) } }
         var result: [Rendered] = []
+        result.reserveCapacity(new.count)
         var prefix = 0
         while prefix < min(old.count, new.count), let identity = new[prefix].identity,
             old[prefix].element.identity == identity
@@ -75,6 +102,7 @@ public struct Revision: Sendable {
             result.append(inherit(old[prefix], new[prefix], ids: &ids, cut: cut))
             prefix += 1
         }
+        if prefix == new.count { return result }
         // Later old duplicates overwrite earlier ones; a later new duplicate finds nothing left.
         var remaining: [ElementIdentity: (offset: Int, node: Rendered)] = [:]
         for offset in prefix..<old.count {

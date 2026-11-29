@@ -17,7 +17,15 @@ enum ProcessAncestry {
         var length = socklen_t(MemoryLayout<pid_t>.size)
         guard getsockopt(client.rawValue, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0 else { return nil }
         let chain = chain(from: pid)
-        let responsible = responsibleProcess(pid).flatMap { $0 == pid ? nil : read($0)?.ancestor }
+        let responsible = responsibleProcess(pid).flatMap { owner -> AgentIdentity.Ancestor? in
+            guard owner != pid else { return nil }
+            if let found = chain.first(where: { $0.process.pid == owner }) {
+                return isAlive(found.process) ? found : nil
+            }
+            // Only a detached chain needs its responsible app's name. Other chains record its
+            // kernel identity so Stop can recognize a later detached command.
+            return read(owner, verifySignature: AgentIdentity.isCut(chain))?.ancestor
+        }
         return Caller(chain: chain, responsible: responsible)
     }
 
@@ -43,23 +51,29 @@ enum ProcessAncestry {
         UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid"
     ).map { unsafeBitCast($0, to: Responsible.self) }
 
-    /// `pid` and its parents, nearest first, up to but not including launchd. 32 bounds a walk that
-    /// cannot loop in practice, since parent links only point to older processes.
-    static func chain(from pid: pid_t) -> [AgentIdentity.Ancestor] {
+    /// Walk to the nearest verified agent, or to launchd when only apps and wrappers were found.
+    static func chain(
+        from pid: pid_t,
+        readProcess: (pid_t) -> (ancestor: AgentIdentity.Ancestor, parent: pid_t)? = { read($0) }
+    ) -> [AgentIdentity.Ancestor] {
         var chain: [AgentIdentity.Ancestor] = []
         var next = pid
-        while next > 1, chain.count < 32, let found = read(next) {
+        while next > 1, chain.count < 32, let found = readProcess(next) {
             chain.append(found.ancestor)
+            // The nearest signed agent takes precedence over every more distant parent.
+            if found.ancestor.known?.kind == .agent { break }
             next = found.parent
         }
         return chain
     }
 
-    private static func read(_ pid: pid_t) -> (ancestor: AgentIdentity.Ancestor, parent: pid_t)? {
+    private static func read(
+        _ pid: pid_t, verifySignature: Bool = true
+    ) -> (ancestor: AgentIdentity.Ancestor, parent: pid_t)? {
         guard let before = bsdInfo(pid) else { return nil }
         let process = ProcessIdentity(
             pid: pid, startMicroseconds: Int64(before.pbi_start_tvsec) * 1_000_000 + Int64(before.pbi_start_tvusec))
-        let known = verifiedProgram(pid)
+        let known = verifySignature ? verifiedProgram(pid) : nil
         // The pid could have been reused while the signature was read; a different start time
         // means the signature belongs to another process, so this one is not known.
         guard let after = bsdInfo(pid), after.pbi_start_tvsec == before.pbi_start_tvsec,

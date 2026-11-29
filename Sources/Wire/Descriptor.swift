@@ -42,11 +42,12 @@ public struct Descriptor: Sendable, Equatable {
 
     /// Writes all of `data`, across partial writes. Returns false when the other end is gone
     /// (`EPIPE`; the host ignores SIGPIPE, so a dead peer cannot kill it).
-    public func writeAll(_ data: Data) -> Bool {
+    public func writeAll(_ data: Data, beforeWrite: () -> Bool = { true }) -> Bool {
         data.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return true }
             var offset = 0
             while offset < bytes.count {
+                guard beforeWrite() else { return false }
                 let written = write(rawValue, base + offset, bytes.count - offset)
                 if written > 0 {
                     offset += written

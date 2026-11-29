@@ -144,6 +144,24 @@ struct KeyboardKeeperTests {
         #expect(!RemotePanel.isRemote(role: nil, windowAbsent: true, topLevelAbsent: true, owner: nil, of: 7))
     }
 
+    @Test func aKnownOwnerOrWindowAvoidsUnneededAccessibilityQueries() {
+        var reads = 0
+        func attribute<T>(_ value: T) -> T {
+            reads += 1
+            return value
+        }
+        let otherOwner = RemotePanel.isRemote(
+            role: attribute("AXTextField"), windowAbsent: attribute(false), topLevelAbsent: attribute(false),
+            owner: 51, of: 7)
+        #expect(otherOwner)
+        #expect(reads == 0)
+        let ownWindow = RemotePanel.isRemote(
+            role: attribute("AXTextField"), windowAbsent: attribute(false), topLevelAbsent: attribute(false),
+            owner: 7, of: 7)
+        #expect(!ownWindow)
+        #expect(reads == 1)
+    }
+
     @Test func doctorSaysWhereTheKeyboardIs() {
         let host = Software(name: "Front Desk", version: "1.0.0")
         let on = [

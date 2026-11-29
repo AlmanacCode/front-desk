@@ -35,18 +35,22 @@ public struct AppFinder: Sendable {
 
     private func matches(_ name: String, among apps: [App], checkBundleName: Bool) -> [App] {
         let wanted = name.lowercased()
-        let byPath = apps.filter { $0.path?.lowercased() == wanted || $0.path?.lowercased() == wanted + "/" }
-        let byBundle = apps.filter { $0.bundleID?.lowercased() == wanted }
-        let key = DisplayName.key(name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
-        let byName = apps.filter { DisplayName.key($0.name) == key }
-        // The bundle's own name, when the display name is localised or decorated.
-        let direct = [byPath, byBundle, byName].first { !$0.isEmpty }
-        let candidates =
-            direct
-            ?? (checkBundleName
-                ? apps.filter { app in
+        let wantedWithSlash = wanted + "/"
+        var candidates = apps.filter {
+            guard let path = $0.path?.lowercased() else { return false }
+            return path == wanted || path == wantedWithSlash
+        }
+        if candidates.isEmpty { candidates = apps.filter { $0.bundleID?.lowercased() == wanted } }
+        if candidates.isEmpty {
+            let key = DisplayName.key(name.hasSuffix(".app") ? String(name.dropLast(4)) : name)
+            candidates = apps.filter { DisplayName.key($0.name) == key }
+            // Only consult the bundles on disk when all in-memory matches missed.
+            if candidates.isEmpty && checkBundleName {
+                candidates = apps.filter { app in
                     app.path.flatMap(DisplayName.bundleName(ofPath:)).map(DisplayName.key) == key
-                } : [])
+                }
+            }
+        }
         // One app can be listed twice, once running and once installed.
         var distinct: [App] = []
         for app in candidates.sorted(by: { $0.isRunning && !$1.isRunning })
@@ -64,10 +68,14 @@ public struct AppFinder: Sendable {
     }
 
     private func frontWindow(of app: App, in windows: AppWindows) async -> Window? {
-        if let id = await mac.focusedWindow(app.pid), let focused = windows.shown(id) {
+        let listings = windows.listings
+        guard listings.count > 1 else { return listings.first?.window }
+        if let id = await mac.focusedWindow(app.pid),
+            let focused = listings.first(where: { $0.window.number == (windows.owners[id] ?? id) })
+        {
             return focused.window
         }
-        return windows.topmost(of: windows.listings)?.window
+        return windows.topmost(of: listings)?.window
     }
 
     /// The window to show after an action in `current`. An action that opened a window on screen
@@ -91,8 +99,9 @@ public struct AppFinder: Sendable {
         }
         guard let before else { return still }
         let opened = Set(
-            windows.all.filter { !before.contains($0.window.number) }.compactMap { windows.shown($0.window.number) }
-                .map(\.window.number))
+            windows.all.lazy.map(\.window.number).filter { !before.contains($0) }.map {
+                windows.owners[$0] ?? $0
+            })
         // Only a window on screen: TextEdit lists a hidden "Window" dialog for a moment while it
         // opens a document.
         let shown = windows.listings.filter { opened.contains($0.window.number) && $0.onScreen }
@@ -133,8 +142,9 @@ public struct AppFinder: Sendable {
         async let accessibility = mac.windows(pid)
         let listed = try await engine.windows(of: pid, deadline: deadline)
         let accessible = await accessibility
-        let titled = listed.map { listing in
+        let titled = listed.compactMap { listing -> WindowListing? in
             let window = listing.window
+            guard !accessible.inputOverlays.contains(window.number) else { return nil }
             guard let title = accessible.titles[window.number], title != window.title else { return listing }
             return WindowListing(
                 window: Window(pid: window.pid, number: window.number, title: title, frame: window.frame),
@@ -177,12 +187,6 @@ public struct AppFinder: Sendable {
                 return accessible.isEmpty || accessible.contains(number)
                     || (!listing.onScreen && !listing.window.title.isEmpty)
             }
-        }
-
-        /// The listing that shows `number`: its owner's for a sheet, else its own.
-        func shown(_ number: Int) -> WindowListing? {
-            let target = owners[number] ?? number
-            return listings.first { $0.window.number == target }
         }
 
         func topmost(of listings: [WindowListing]) -> WindowListing? {

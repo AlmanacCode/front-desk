@@ -11,6 +11,16 @@ struct EngineInputsTests {
     private let window = Window(pid: 7, number: 70, title: "Notes")
     private let panel = Window(pid: 9, number: 90, title: "Open")
 
+    @Test func panelPixelsRequireOneMatchingWindowOfAnOwnedPanelProcess() {
+        let frame = Rect(x: 20, y: 30, width: 400, height: 250)
+        let panel = Window(pid: 9, number: 90, title: window.title, frame: frame)
+        let other = Window(pid: 10, number: 91, title: window.title, frame: frame)
+        let listings = [other, panel].map { WindowListing(window: $0, zIndex: nil, onScreen: true) }
+        #expect(CuaDriverEngine.panelWindow(for: window, frame: frame, owners: [], in: listings) == window)
+        #expect(CuaDriverEngine.panelWindow(for: window, frame: frame, owners: [9], in: listings) == panel)
+        #expect(CuaDriverEngine.panelWindow(for: window, frame: frame, owners: [9, 10], in: listings) == window)
+    }
+
     private func call(_ input: EngineInput, pixels: Window? = nil) -> (String, [String: JSONValue]) {
         EngineInputs.call(for: input, to: .window(window), pixels: pixels ?? window)
     }
@@ -61,7 +71,33 @@ struct EngineInputsTests {
     @Test func valueWritesLeaveTheWindowReportToTheHostWhileClicksKeepTheirEffectChecks() {
         let locator = ElementLocator("s1:4")
         #expect(EngineInputs.skipsWindowReport(.setValue(locator, "exact text")))
+        #expect(EngineInputs.skipsWindowReport(.scroll(.element(locator), .down, pages: 1)))
+        #expect(EngineInputs.skipsWindowReport(.drag(from: .init(x: 1, y: 2), to: .init(x: 3, y: 4))))
+        #expect(EngineInputs.skipsWindowReport(.clickPoint(.init(x: 1, y: 2), Click())))
         #expect(!EngineInputs.skipsWindowReport(.clickElement(locator, Click())))
+    }
+
+    @Test func dragsBudgetTravelForTheDistance() {
+        let start = ScreenshotPoint(x: 0, y: 0)
+        for (distance, time) in [(120.0, 120.0), (600.0, 300.0), (2000.0, 500.0)] {
+            let (_, arguments) = call(.drag(from: start, to: ScreenshotPoint(x: 0, y: distance)))
+            #expect(arguments["duration_ms"] == .number(time))
+        }
+    }
+
+    @Test func pixelInputMustStayInsideTheExportedImage() {
+        let picture = PixelCapture(window: panel, width: 560, height: 412)
+        let last = ScreenshotPoint(x: 559.5, y: 411)
+        #expect(picture.contains(.clickPoint(last, Click())))
+        for outside in [
+            ScreenshotPoint(x: 560, y: 411), ScreenshotPoint(x: 0, y: 412), ScreenshotPoint(x: -1, y: 0),
+            ScreenshotPoint(x: 0, y: -0.5),
+        ] {
+            #expect(!picture.contains(.clickPoint(outside, Click())))
+            #expect(!picture.contains(.scroll(.point(outside), .up, pages: 1)))
+            #expect(!picture.contains(.drag(from: last, to: outside)))
+            #expect(!picture.contains(.drag(from: outside, to: last)))
+        }
     }
 
     @Test func pixelInputGoesToTheWindowTheScreenshotShowed() {
@@ -103,6 +139,27 @@ struct EngineInputsTests {
         #expect(EngineRefusals.failure(in: failure, tool: "click") == .deliveryUnconfirmed)
     }
 
+    @Test func aFailedPressNamesOneWindowForIndependentVerification() {
+        func reply(_ windows: [JSONValue]) -> JSONValue {
+            .object([
+                "structuredContent": .object([
+                    "effect": .string("unverifiable"), "press_returned_error": .bool(true),
+                    "new_windows": .array(windows),
+                ])
+            ])
+        }
+        let window: JSONValue = .object(["pid": .number(7), "window_id": .number(72)])
+        let valid = reply([window])
+        #expect(EngineRefusals.failure(in: valid, tool: "click") == .verifyOpenedWindow(pid: 7, number: 72))
+        #expect(EngineRefusals.failure(in: valid, tool: "click", explicitAction: true) == .deliveryUnconfirmed)
+        #expect(EngineRefusals.failure(in: valid, tool: "click", pointClick: true) == .deliveryUnconfirmed)
+        for reply in [
+            reply([]), reply([window, window]), reply([.object(["pid": .number(7), "window_id": .number(-1)])]),
+        ] {
+            #expect(EngineRefusals.failure(in: reply, tool: "click") == .deliveryUnconfirmed)
+        }
+    }
+
     @Test func pointClickNeedsReceiverEvidenceToSucceed() {
         let posted = JSONValue.object(["structuredContent": .object(["effect": .string("unverifiable")])])
         #expect(EngineRefusals.failure(in: posted, tool: "click", pointClick: true) == .effectUnverified)
@@ -112,7 +169,25 @@ struct EngineInputsTests {
         #expect(EngineRefusals.failure(in: confirmed, tool: "click", pointClick: true) == nil)
     }
 
+    @Test func dragSuccessRequiresConfirmationFromTheReceiver() {
+        let posted = JSONValue.object([
+            "structuredContent": .object(["effect": .string("unverifiable"), "verified": .bool(false)])
+        ])
+        #expect(EngineRefusals.failure(in: posted, tool: "drag") == .effectUnverified)
+        #expect(EngineRefusals.failure(in: .object([:]), tool: "drag") == .effectUnverified)
+        let confirmed = JSONValue.object(["structuredContent": .object(["effect": .string("confirmed")])])
+        #expect(EngineRefusals.failure(in: confirmed, tool: "drag") == nil)
+        let incomplete = JSONValue.object([
+            "isError": .bool(true),
+            "structuredContent": .object(["effect": .string("no_drop"), "code": .string("background_unavailable")]),
+        ])
+        #expect(EngineRefusals.failure(in: incomplete, tool: "drag") == .deliveryUnconfirmed)
+    }
+
     @Test func refusalsAreClassifiedByCode() {
+        let missing = JSONValue.object(["code": .string("screenshot_context_missing")])
+        #expect(EngineRefusals.classify(missing) == .screenshotNeeded)
+        #expect(EngineError.refused(.screenshotNeeded).problem.type == .invalidCommand)
         let gone = JSONValue.object(["error": .object(["code": .string("stale_element_token")])])
         #expect(EngineRefusals.classify(gone) == .elementGone)
         let menu = JSONValue.object(["refusal": .object(["code": .string("menu_path_unavailable")])])

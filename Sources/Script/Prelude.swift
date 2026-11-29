@@ -150,13 +150,17 @@ enum Prelude {
           };
 
           // JavaScriptCore contexts have no atob, and older macOS has no Uint8Array.fromBase64.
+          const base64Values = new Uint8Array(128);
+          const digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+          for (let i = 0; i < digits.length; i++) base64Values[digits.charCodeAt(i)] = i;
+
           function decodeJPEG(base64) {
-            const digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+            if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64);
             const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
             const bytes = new Uint8Array(base64.length / 4 * 3 - padding);
             for (let i = 0, out = 0; i < base64.length; i += 4) {
-              const chunk = (digits.indexOf(base64[i]) << 18) | (digits.indexOf(base64[i + 1]) << 12)
-                | (Math.max(0, digits.indexOf(base64[i + 2])) << 6) | Math.max(0, digits.indexOf(base64[i + 3]));
+              const chunk = (base64Values[base64.charCodeAt(i)] << 18) | (base64Values[base64.charCodeAt(i + 1)] << 12)
+                | (base64Values[base64.charCodeAt(i + 2)] << 6) | base64Values[base64.charCodeAt(i + 3)];
               bytes[out++] = chunk >> 16;
               bytes[out++] = chunk >> 8;
               bytes[out++] = chunk;

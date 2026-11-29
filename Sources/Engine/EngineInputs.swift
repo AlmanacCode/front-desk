@@ -73,6 +73,7 @@ enum EngineInputs {
             return (
                 "drag",
                 pixelTarget.merging([
+                    "duration_ms": .number(Timing.dragTravel(from: from, to: to).timeInterval * 1000),
                     "from_x": .number(from.x), "from_y": .number(from.y), "to_x": .number(to.x), "to_y": .number(to.y),
                 ]) { ours, _ in ours }
             )
@@ -102,11 +103,11 @@ enum EngineInputs {
         return ("hotkey", target.merging(["keys": .array(keys.map(JSONValue.string))]) { ours, _ in ours })
     }
 
-    /// These tools decide delivery and value read-back before the report. The host waits for
-    /// AX quiet and reads the result. Element clicks still need menu and web-effect verification.
+    /// These tools decide delivery before the report. For scrolling and dragging, it adds
+    /// only a window-change message. The host already observes windows and waits for AX quiet.
     static func skipsWindowReport(_ input: EngineInput) -> Bool {
         switch input {
-        case .setValue, .type, .typeAt, .insert, .key, .keyAt: true
+        case .clickPoint, .setValue, .type, .typeAt, .insert, .key, .keyAt, .scroll, .drag: true
         default: false
         }
     }

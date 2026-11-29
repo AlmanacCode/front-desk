@@ -18,6 +18,7 @@ enum Timing {
         }
     }
 
+    static let mcpIdleConnectionMilliseconds: Int32 = 60_000
     static let mcpDefaultMilliseconds = 30_000
     static let mcpMaximumMilliseconds = 55_000
 

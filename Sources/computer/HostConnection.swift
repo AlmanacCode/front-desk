@@ -9,8 +9,8 @@ import Wire
 /// does one thing at a time, and a hung host must never outlive the agent's shell.
 final class HostConnection {
     private let descriptor: Int32
-    private let deadline: Deadline
-    private var lines = LineBuffer()
+    private var deadline: Deadline
+    private var healthy = true
     private var lastID = 0
 
     enum Opening {
@@ -36,7 +36,7 @@ final class HostConnection {
         return .connected(HostConnection(descriptor: descriptor, deadline: deadline))
     }
 
-    private init(descriptor: Int32, deadline: Deadline) {
+    init(descriptor: Int32, deadline: Deadline) {
         self.descriptor = descriptor
         self.deadline = deadline
     }
@@ -45,10 +45,23 @@ final class HostConnection {
         close(descriptor)
     }
 
+    func renew(until next: Deadline) -> Bool {
+        guard healthy else { return false }
+        var byte: UInt8 = 0
+        let count = recv(descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+        guard count < 0, errno == EAGAIN || errno == EWOULDBLOCK else { return false }
+        deadline = next
+        return true
+    }
+
     /// Sends one request and waits for its reply until the deadline.
     func call<Value: Sendable & Equatable & Codable>(
         _ request: Request, expecting: Value.Type
     ) -> Result<Value, Problem> {
+        guard healthy else { return .failure(Self.broken) }
+        // Retire this channel on failure. The host can execute a complete line before replying.
+        healthy = false
+        defer { if !healthy { Descriptor(descriptor).shutdown() } }
         lastID += 1
         let line: Data
         do {
@@ -56,13 +69,30 @@ final class HostConnection {
         } catch {
             return .failure(Self.broken)
         }
-        guard applyDeadline(), Descriptor(descriptor).writeAll(line), let reply = readLine() else {
+        guard Descriptor(descriptor).writeAll(line, beforeWrite: applyDeadline) else {
             return .failure(Self.broken)
         }
+        guard let reply = readLine() else { return .failure(Self.unanswered(request)) }
         do {
-            return try WireCoding.decode(ReplyEnvelope<Value>.self, from: reply).outcome
+            let envelope = try WireCoding.decode(ReplyEnvelope<Value>.self, from: reply)
+            guard envelope.id == lastID else { return .failure(Self.unanswered(request)) }
+            healthy = true
+            return envelope.outcome
         } catch {
-            return .failure(Self.broken)
+            return .failure(Self.unanswered(request))
+        }
+    }
+
+    private static func unanswered(_ request: Request) -> Problem {
+        switch request {
+        case .hello, .doctor: return broken
+        case .run(let run) where !run.lines.contains(where: { $0.command.acts }): return broken
+        default:
+            return Problem(
+                .outcomeUnknown,
+                detail: "The command was sent, but Front Desk did not return a readable reply. "
+                    + "Check the current state before repeating the command.",
+                effect: .unknown)
         }
     }
 
@@ -80,16 +110,22 @@ final class HostConnection {
     /// (`SO_RCVTIMEO` makes `read` fail with `EAGAIN`).
     private func readLine() -> Data? {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-        while true {
+        var lines = LineBuffer()
+        while applyDeadline() {
             let count = read(descriptor, &buffer, buffer.count)
             if count < 0 && errno == EINTR { continue }
             guard count > 0 else { return nil }
             do {
-                if let line = try lines.append(Data(buffer[0..<count])).first { return line }
+                let replies = try lines.append(Data(buffer[0..<count]))
+                if !replies.isEmpty {
+                    guard replies.count == 1, buffer[count - 1] == WireCoding.newline else { return nil }
+                    return replies[0]
+                }
             } catch {
                 return nil
             }
         }
+        return nil
     }
 
     /// The host closed the connection, stopped answering within the deadline, or sent something

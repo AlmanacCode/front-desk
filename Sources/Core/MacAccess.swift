@@ -13,9 +13,23 @@ public struct MacAccess: Sendable {
     /// The app's focused window (its key window, even in the background), to know which window an
     /// action left in front.
     public var focusedWindow: @Sendable (_ pid: Int32) async -> Int?
-    /// Starts noticing the app's interface changes; the returned wait ends once the app has been
-    /// quiet for `Timing.settleQuiet`, or at `Timing.settleCap`, or at the deadline.
-    public var watchSettle: @Sendable (_ pid: Int32) async throws(EngineError) -> SettleWait
+    public enum BrowserSurface: Equatable, Sendable {
+        case native, unavailable
+        case page(url: String?)
+
+        var url: String? {
+            if case .page(let url) = self { return url }
+            return nil
+        }
+    }
+
+    /// An inaccessible window and a web page without a URL both require conservative input routing.
+    public var browserSurface: @Sendable (_ window: Window) async -> BrowserSurface = { _ in .unavailable }
+    /// Immediately before a menu mnemonic, prove the browser still has the requested File item and menu focus.
+    public var fileMenuIsReady: @Sendable (_ window: Window, _ titles: [String]) async -> Bool = { _, _ in false }
+    /// Starts observing interface changes. The wait follows the app’s update cadence up to
+    /// `Timing.settleCap` or the call deadline.
+    public var watchSettle: @Sendable (_ pid: Int32, _ deadline: Deadline) async throws(EngineError) -> SettleWait
     /// Where the person's keyboard is, and giving it back.
     public var keyboard: Keyboard
     /// Whether the screen can be used and typing reaches apps.
@@ -32,7 +46,7 @@ public struct MacAccess: Sendable {
 
     /// Whether WindowServer still knows this exact window. Nil means it could not answer.
     public var windowExists: @Sendable (_ window: Window) -> Bool?
-    /// The ordinary windows WindowServer currently draws for this app.
+    /// Every window WindowServer currently draws for this app.
     public var onScreenWindows: @Sendable (_ pid: Int32) -> Set<Int>
 
     /// Ordinary apps already running, without searching installed bundles.
@@ -51,7 +65,7 @@ public struct MacAccess: Sendable {
     public init(
         focus: @escaping @Sendable (Window) async -> FocusReading,
         focusedWindow: @escaping @Sendable (Int32) async -> Int?,
-        watchSettle: @escaping @Sendable (Int32) async throws(EngineError) -> SettleWait,
+        watchSettle: @escaping @Sendable (Int32, Deadline) async throws(EngineError) -> SettleWait,
         keyboard: Keyboard,
         macState: @escaping @Sendable () -> MacState,
         lastUserInput: @escaping @Sendable (Int32) -> UserInput?,
@@ -96,6 +110,8 @@ public struct AccessibilityWindows: Sendable, Equatable {
     /// helper windows (a caret indicator, a hidden "Window"), which are no window of the app's.
     /// Empty when Accessibility listed none.
     public var windows: Set<Int>
+    /// System input overlays hosted in this app, even when Accessibility lists them as dialogs.
+    public var inputOverlays: Set<Int> = []
 
     public init(titles: [Int: String] = [:], owners: [Int: Int] = [:], windows: Set<Int> = []) {
         self.titles = titles

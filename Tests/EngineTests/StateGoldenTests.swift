@@ -27,6 +27,12 @@ struct StateGoldenTests {
             .trimmingCharacters(in: .newlines)
     }
 
+    @Test(arguments: ["truncated", "observations_truncated"])
+    func clippedRowsMarkTheWindowReadIncomplete(_ key: String) {
+        let structured: JSONValue = .object([key: .bool(true), "elements": .array([])])
+        #expect(!ElementRecords.read(structured, window: window).complete)
+    }
+
     @Test func aNewDocumentPrintsTheFullTree() throws {
         var ids = ElementIDs()
         let revision = Revision(try read("textedit-new"), previous: nil, ids: &ids)
@@ -66,6 +72,24 @@ struct StateGoldenTests {
         #expect(read.window.title == "Untitled 2")
         var ids = ElementIDs()
         #expect(StateText.header(Revision(read, previous: nil, ids: &ids)) == "Window \"Untitled 2\" in TextEdit.")
+    }
+
+    @Test func repeatedControlsKeepOnlyTheChildrenFromTheirOwnOccurrence() {
+        func row(_ key: String, _ parent: String?, _ depth: Int, _ title: String) -> JSONValue {
+            var fields: [String: JSONValue] = [
+                "role": .string("AXGroup"), "element_key": .string(key), "depth": .number(Double(depth)),
+                "title": .string(title),
+            ]
+            if let parent { fields["parent_key"] = .string(parent) }
+            return .object(fields)
+        }
+        let rows = [
+            row("w", nil, 0, "Main"), row("g", "w", 1, "First group"), row("a", "g", 2, "First child"),
+            row("g", "w", 1, "Second group"), row("b", "g", 2, "Second child"),
+        ]
+        let read = ElementRecords.read(.object(["elements": .array(rows)]), window: window)
+        #expect(read.complete)
+        #expect(read.roots.first?.children.map { $0.children.map(\.title) } == [["First child"], ["Second child"]])
     }
 
     @Test func theMenuBarIsLeftOutOfTheWindow() throws {

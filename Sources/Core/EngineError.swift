@@ -21,6 +21,15 @@ public enum EngineError: Error, Sendable, Equatable {
     case deliveryUnconfirmed
     /// The input was dispatched, but its effect needs an independent observation.
     case effectUnverified
+    /// A button returned an error and its app opened this window during the press.
+    case verifyOpenedWindow(pid: Int32, number: Int)
+
+    public var needsObservation: Bool {
+        switch self {
+        case .effectUnverified, .verifyOpenedWindow: true
+        default: false
+        }
+    }
     /// The child answered and did nothing, for this reason.
     case refused(Refusal)
 
@@ -43,6 +52,9 @@ public enum EngineError: Error, Sendable, Equatable {
         /// The text to select is not in the element, or is there more than once.
         case textNotFound
         case textAmbiguous(count: Int)
+        case callerLeft
+        case screenshotNeeded
+        case outsideScreenshot(Int, Int)
         /// An Accessibility or Screen Recording switch is off.
         case screenAccessOff
         case permissionMissing
@@ -92,11 +104,23 @@ public enum EngineError: Error, Sendable, Equatable {
                 detail: "Front Desk stopped responding during the command, so it may or may not "
                     + "have run. Check the app before you repeat it.",
                 effect: .unknown)
-        case .deliveryUnconfirmed, .effectUnverified:
+        case .deliveryUnconfirmed, .effectUnverified, .verifyOpenedWindow:
             Problem(
                 .outcomeUnknown,
                 detail: "Front Desk could not confirm what happened. Check the app before you repeat the command.",
                 effect: .unknown)
+        case .refused(.outsideScreenshot(let width, let height)):
+            Problem(
+                .invalidCommand,
+                detail: "A point is outside the \(width) × \(height) screenshot. "
+                    + "Use x from 0 up to \(width) and y from 0 up to \(height), excluding the upper bounds.")
+        case .refused(.callerLeft):
+            CallError.callerLeft.problem
+        case .refused(.screenshotNeeded):
+            Problem(
+                .invalidCommand,
+                detail: "This window needs a current screenshot before it can take pixel input. "
+                    + "Run `computer screenshot` or `app.screenshot()`, then use coordinates from that image.")
         case .refused(.screenAccessOff):
             .screenAccessOff
         case .refused(.permissionMissing):

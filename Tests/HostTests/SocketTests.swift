@@ -70,9 +70,14 @@ struct SocketTests {
         let host = try Harness()
         defer { host.remove() }
         let outcomes = try await host.asClient { host in
-            _ = try host.connect().call(.end(EndRequest(session: SessionKey("debug:a"))), expecting: EndReply.self)
+            let existing = try host.connect()
+            _ = try existing.call(.end(EndRequest(session: SessionKey("debug:a"))), expecting: EndReply.self)
                 .get()
             #expect(host.stops.stopAll(at: .now).count == 1)
+            let js = EvaluateRequest(session: SessionKey("debug:a"), shell: .codex, deadline: Self.deadline, code: "42")
+            let reply = try existing.call(.evaluate(js), expecting: RunReply.self).get()
+            #expect(reply.problem?.type == .userStopped)
+            #expect(reply.ran.isEmpty)
             return try [SessionKey("debug:a"), SessionKey("debug:fresh"), nil].map { session in
                 try host.connect().call(.end(EndRequest(session: session)), expecting: EndReply.self)
             }

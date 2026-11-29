@@ -7,21 +7,21 @@ import Foundation
 import Wire
 import os
 
-/// Waits for an app's interface to settle after an action: until it has sent no Accessibility
-/// change notification for `Timing.settleQuiet`, at most `Timing.settleCap`. Observing starts
+/// Waits for an app's interface to settle, bounded by `Timing.settleCap`. Observing starts
 /// before the action, so changes during it count too. Without Accessibility access there are no
 /// notifications; the wait is then the quiet period alone.
 final class SettleWatch: @unchecked Sendable {
     private let observer: AXObserver?
     private let lastChange = LastChange()
 
-    /// When the app last reported a change. Written by the observer callback on the main run loop,
-    /// read by the waiting task.
+    /// The callback runs on the main run loop and the waiter runs on a different executor.
     private final class LastChange: Sendable {
-        let instant = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+        let schedule = OSAllocatedUnfairLock(initialState: SettleSchedule())
     }
 
-    init?(pid: Int32) {
+    init?(pid: Int32, deadline: Deadline) {
+        let read = AppReader.Read(budget: min(Timing.accessibilityRead, deadline.remaining))
+        guard read.hasTime else { return nil }
         let application = AppReader.application(pid)
         var created: AXObserver?
         let status = AXObserverCreate(pid, Self.callback, &created)
@@ -32,8 +32,8 @@ final class SettleWatch: @unchecked Sendable {
         }
         observer = created
         let context = Unmanaged.passUnretained(lastChange).toOpaque()
-        let read = AppReader.Read()
-        for name in Self.notifications where read.limit(application) {
+        for name in Self.notifications {
+            guard read.limit(application) else { return nil }
             if AXObserverAddNotification(created, application, name as CFString, context) == .cannotComplete {
                 return nil
             }
@@ -47,12 +47,18 @@ final class SettleWatch: @unchecked Sendable {
     func wait(until deadline: Deadline) async {
         let start = ContinuousClock.now
         let cap = min(start + Timing.settleCap, start + deadline.remaining)
+        // Credit quiet time during dispatch only when an observed change is still settling.
+        // Without that evidence the quiet interval starts when delivery returns.
+        let observed = lastChange.schedule.withLock { $0.quietUntil }
+        let floor = start + ((observed ?? start) > start ? Timing.settleAfterDelivery : Timing.settleQuiet)
         while true {
-            let last = max(start, lastChange.instant.withLock { $0 } ?? start)
-            let next = min(last + Timing.settleQuiet, cap)
-            if ContinuousClock.now >= next { return }
+            let quiet = lastChange.schedule.withLock { $0.quietUntil } ?? floor
+            let next = min(max(floor, quiet), cap)
+            let now = ContinuousClock.now
+            if now >= next { return }
+            // A second live update can shorten the estimate while this task is asleep.
             do {
-                try await ContinuousClock().sleep(until: next)
+                try await ContinuousClock().sleep(until: min(next, now + Timing.settleQuiet))
             } catch {
                 return
             }
@@ -65,6 +71,8 @@ final class SettleWatch: @unchecked Sendable {
     }
 
     /// Everything that means the interface is still moving.
+    private static let liveRegionChanged = "AXLiveRegionChanged"
+
     private static let notifications = [
         kAXValueChangedNotification, kAXUIElementDestroyedNotification, kAXCreatedNotification,
         kAXFocusedUIElementChangedNotification, kAXFocusedWindowChangedNotification, kAXWindowCreatedNotification,
@@ -72,10 +80,14 @@ final class SettleWatch: @unchecked Sendable {
         kAXLayoutChangedNotification, kAXMenuOpenedNotification, kAXMenuClosedNotification,
         kAXRowCountChangedNotification, kAXSelectedRowsChangedNotification, kAXResizedNotification,
         kAXMovedNotification, kAXSheetCreatedNotification,
+        liveRegionChanged,
     ]
 
-    private static let callback: AXObserverCallback = { _, _, _, context in
+    private static let callback: AXObserverCallback = { _, _, notification, context in
         guard let context else { return }
-        Unmanaged<LastChange>.fromOpaque(context).takeUnretainedValue().instant.withLock { $0 = .now }
+        let live = notification as String == liveRegionChanged
+        Unmanaged<LastChange>.fromOpaque(context).takeUnretainedValue().schedule.withLock {
+            $0.record(at: .now, liveRegion: live)
+        }
     }
 }

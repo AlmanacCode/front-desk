@@ -8,6 +8,7 @@ public import Wire
 /// the 1-based batch line, absent for a single command.
 public enum CallError: Error, Sendable, Equatable {
     case screenAccessOff
+    case browserDragUnavailable
     case appNotFound(name: String)
     case appAmbiguous(name: String, choices: [String])
     case appNotChosen
@@ -32,10 +33,16 @@ public enum CallError: Error, Sendable, Equatable {
     /// The app is hidden (⌘H, or opened hidden) or the window minimised, and the input would have
     /// to show it. Only the user shows it.
     case appHidden(app: String, line: Int?)
+    case callerLeft
     case deadlineReached(shell: AgentShell, ran: Int, total: Int)
 
     public var problem: Problem {
         switch self {
+        case .browserDragUnavailable:
+            Problem(
+                .backgroundDragUnavailable,
+                detail: "Chrome can turn a background drag into a click, so the gesture was skipped. "
+                    + "Use a page control or the connected browser tool.")
         case .screenAccessOff: .screenAccessOff
         case .appNotFound(let name):
             Problem(
@@ -131,6 +138,8 @@ public enum CallError: Error, Sendable, Equatable {
                 detail: "\(app) is hidden or its window is minimised, so \(Self.what(line)) did not run: typing, keys, "
                     + "menus and clicks at a point would have to show it. Use element IDs (click, set, select, action), "
                     + "or ask the user to show \(app).")
+        case .callerLeft:
+            Problem(.deadlineReached, detail: "The caller disconnected before this input was sent.")
         case .deadlineReached(let shell, let ran, let total):
             Problem(
                 .deadlineReached,

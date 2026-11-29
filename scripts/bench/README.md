@@ -24,3 +24,10 @@ tasks include saving a plain-text file through TextEdit, so the harness can
 check exact contents outside the timer. Success requires independent verification
 and at least one recorded call through the assigned arm. A built-in tool absent
 from the T3 CLI's event stream cannot yield a passing built-in run.
+
+## Message latency
+
+Run `python3 scripts/bench/message-latency.py /path/to/computer` with each build
+on the same Mac. This times a padded MCP ping over a pipe, from writing the
+request through reading the reply. Each size gets one warm-up and nine measured
+round trips. It exercises framing and JSON decoding without opening an app.

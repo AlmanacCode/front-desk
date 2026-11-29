@@ -32,7 +32,8 @@ public protocol Engine: Sendable {
     /// One input, to the app where it is. Never brings an app forward: an input the app takes only
     /// in front is refused with `.needsForeground`, with nothing sent.
     func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline,
+        connected: @escaping @Sendable () -> Bool
     ) async throws(EngineError)
 
     /// Gives the person's app the keyboard back: makes `window` (its focused window) key again

@@ -9,11 +9,13 @@ import Darwin
 enum HostMac {
     @MainActor
     static func access(tap: UserActivityTap, keeper: KeyboardKeeper) -> MacAccess {
-        MacAccess(
+        var access = MacAccess(
             focus: { await AppReader.focus($0) },
             focusedWindow: { await AppReader.focusedWindow($0) },
-            watchSettle: { pid throws(EngineError) in
-                guard let watch = await AppReader.onQueue({ SettleWatch(pid: pid) }) else { throw .appUnavailable }
+            watchSettle: { pid, deadline throws(EngineError) in
+                guard let watch = await AppReader.onQueue({ SettleWatch(pid: pid, deadline: deadline) }) else {
+                    throw .appUnavailable
+                }
                 return SettleWait { await watch.wait(until: $0) }
             },
             keyboard: keeper.keyboard,
@@ -56,8 +58,9 @@ enum HostMac {
                 return placement
             },
             windowExists: { WindowList.exists($0.number, ownedBy: $0.pid) },
-            onScreenWindows: { pid in
-                Set(WindowList.onScreen().lazy.filter { $0.pid == pid && $0.layer == 0 }.map(\.number))
-            })
+            onScreenWindows: { WindowList.onScreenNumbers(of: $0) })
+        access.browserSurface = { await AppReader.browserSurface($0) }
+        access.fileMenuIsReady = { await AppReader.fileMenuIsReady($0, titles: $1) }
+        return access
     }
 }

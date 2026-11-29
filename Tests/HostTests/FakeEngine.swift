@@ -30,7 +30,8 @@ struct FakeEngine: Engine {
     }
 
     func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline,
+        connected: @escaping @Sendable () -> Bool
     ) async throws(EngineError) {
         throw .refused(.windowGone)
     }
@@ -51,7 +52,7 @@ extension MacAccess {
     static let quiet = MacAccess(
         focus: { _ in .none },
         focusedWindow: { _ in nil },
-        watchSettle: { _ in SettleWait { _ in } },
+        watchSettle: { _, _ in SettleWait { _ in } },
         keyboard: Keyboard(
             before: { _ in KeyboardFocus(front: nil) }, now: { KeyboardFocus(front: nil) }, giveBack: { _, _ in true },
             reachesRemotePanel: { _, _ in false }),

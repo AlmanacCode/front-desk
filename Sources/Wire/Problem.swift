@@ -98,6 +98,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case windowNotOpen = "window_not_open"
     case windowNotFound = "window_not_found"
     case windowNotVisible = "window_not_visible"
+    case backgroundDragUnavailable = "background_drag_unavailable"
     case needsFront = "needs_front"
     case elementGone = "element_gone"
     case elementCovered = "element_covered"
@@ -138,6 +139,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .windowNotOpen: "The app has no open window"
         case .windowNotFound: "No window has that title"
         case .windowNotVisible: "The window is not visible"
+        case .backgroundDragUnavailable: "Background dragging is unavailable"
         case .needsFront: "The app must be in front"
         case .elementGone: "The element no longer exists"
         case .elementCovered: "A sheet covers the element"
@@ -162,7 +164,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     public var category: Problem.Category {
         switch self {
         case .computerNotRunning, .versionMismatch, .screenLocked, .appQuit, .appNotResponding, .windowNotOpen,
-            .windowNotVisible:
+            .windowNotVisible, .backgroundDragUnavailable:
             .unavailable
         case .sandboxBlocked, .userStopped, .inputBlocked, .permissionMissing, .screenAccessOff, .setupDeclined,
             .needsFront:

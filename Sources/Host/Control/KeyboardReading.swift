@@ -100,13 +100,10 @@ enum KeyboardReading {
     }
 
     private static func focusedWindow(_ pid: Int32) -> Int? {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, Float(Timing.keyboardRead.timeInterval))
-        guard let window: AXUIElement = AppReader.attribute(app, kAXFocusedWindowAttribute),
-            let number = AppReader.windowNumber
+        let read = AppReader.Read(budget: Timing.keyboardRead)
+        guard let window: AXUIElement = read.attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute)
         else { return nil }
-        var id: CGWindowID = 0
-        return number(window, &id) == .success && id != 0 ? Int(id) : nil
+        return read.id(window)
     }
 
     /// Whether keys or text sent to `window` of `pid` would reach a view another process draws:

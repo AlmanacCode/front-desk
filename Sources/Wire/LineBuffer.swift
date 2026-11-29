@@ -15,19 +15,23 @@ public struct LineBuffer: Sendable {
 
     /// Adds bytes and returns every line they complete, without the newline.
     public mutating func append(_ bytes: Data) throws(LineTooLong) -> [Data] {
-        pending.append(bytes)
         var lines: [Data] = []
         let limit = LineTooLong(limit: maximumLineBytes)
-        var start = pending.startIndex
-        while let newline = pending[start...].firstIndex(of: WireCoding.newline) {
-            guard newline - start <= maximumLineBytes else { throw limit }
-            lines.append(Data(pending[start..<newline]))
-            start = pending.index(after: newline)
+        var start = bytes.startIndex
+        // Only the new bytes can contain a delimiter. A large reply may span hundreds of reads.
+        while let newline = bytes.range(of: Self.delimiter, in: start..<bytes.endIndex)?.lowerBound {
+            guard newline - start <= maximumLineBytes - pending.count else { throw limit }
+            pending.append(bytes[start..<newline])
+            lines.append(pending)
+            pending = Data()
+            start = bytes.index(after: newline)
         }
-        guard pending.endIndex - start <= maximumLineBytes else { throw limit }
-        if start != pending.startIndex { pending = Data(pending[start...]) }
+        guard bytes.endIndex - start <= maximumLineBytes - pending.count else { throw limit }
+        pending.append(bytes[start...])
         return lines
     }
+
+    private static let delimiter = Data([WireCoding.newline])
 
     public struct LineTooLong: Error, Sendable, Equatable {
         public let limit: Int

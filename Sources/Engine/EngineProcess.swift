@@ -21,9 +21,9 @@ final class EngineProcess: Sendable {
     private let exited = OSAllocatedUnfairLock(initialState: false)
 
     init(_ launch: EngineLaunch, role: EngineLaunch.Role) throws(EngineError) {
+        if role == .daemon { try Self.prepareHome(for: launch) }
         let stdin = try Self.makePipe()
         let stdout = try Self.makePipe()
-        try Self.prepareHome(for: launch)
 
         var actions: posix_spawn_file_actions_t? = nil
         posix_spawn_file_actions_init(&actions)
@@ -125,11 +125,31 @@ final class EngineProcess: Sendable {
         return (descriptors[0], descriptors[1])
     }
 
-    private static func prepareHome(for launch: EngineLaunch) throws(EngineError) {
+    static func prepareHome(
+        for launch: EngineLaunch, userHome: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) throws(EngineError) {
         do {
-            try FileManager.default.createDirectory(
+            let files = FileManager.default
+            try files.createDirectory(
                 at: launch.home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try Data(launch.policy.utf8).write(to: launch.policyFile, options: .atomic)
+            launch.prepareCursorPreferences()
+            if #available(macOS 15, *) {
+                // The native capture check resolves this macOS-owned file against HOME. Keep
+                // settings private while letting it see the current recording-consent decision.
+                let path = "Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
+                let source = userHome.appending(path: path).path(percentEncoded: false)
+                let destination = launch.home.appending(path: path)
+                try files.createDirectory(
+                    at: destination.deletingLastPathComponent(), withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700])
+                let link = destination.path(percentEncoded: false)
+                if symlink(source, link) != 0 {
+                    guard errno == EEXIST, try files.destinationOfSymbolicLink(atPath: link) == source else {
+                        throw CocoaError(.fileWriteUnknown)
+                    }
+                }
+            }
         } catch {
             throw .unavailable(reason: "cannot prepare the engine home: \(error)")
         }

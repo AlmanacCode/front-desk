@@ -9,12 +9,22 @@ extension Call {
     /// When every line ran but the state could not be read, that is the call's Problem: the agent
     /// must not take an empty output for "nothing changed".
     func render(_ run: inout Progress, failed: Problem?) async -> (output: String, problem: Problem?) {
+        guard connected() else { return ("", failed) }
         var parts = run.notes
         var problem = failed
         var printedState = false
         if showsState(run, failed: failed), run.state.current != nil {
             do {
-                let observation = failed == nil ? run.finalObservation : nil
+                var observation = failed == nil ? run.finalObservation : nil
+                if failed?.type == .outcomeUnknown, let last = run.finalObservation, let focus = run.state.current,
+                    lastUserInput(focus).map({ $0.at >= last.at }) != true
+                {
+                    try await checkTarget(focus)
+                    guard await sessions.admits(session, agent: agent, at: clock.now()) else {
+                        throw SessionError.stopped
+                    }
+                    observation = last
+                }
                 parts.append(
                     try await stateText(&run, exactWindow: failed?.type == .outcomeUnknown, observation: observation))
                 printedState = true
@@ -63,6 +73,68 @@ extension Call {
         return run.acted || needsState.contains(failed.type)
     }
 
+    /// Read the exact window from the press receipt. Another window opening later cannot confirm it.
+    func verifyOpenedWindow(
+        _ pid: Int32, _ number: Int, after sentAt: ContinuousClock.Instant, focus: SessionState.Focus,
+        _ run: inout Progress
+    ) async throws {
+        run.acted = true
+        guard pid == focus.app.pid, pid == focus.pid, number != focus.window?.number,
+            run.windowsBefore[pid]?.contains(number) == false
+        else { throw EngineError.deliveryUnconfirmed }
+        do {
+            let started = clock.now()
+            let limit = min(deadline, Deadline(fromNow: Timing.ambiguousObservation))
+            let listed = try await AppFinder(engine: engine, mac: mac).windows(of: pid, deadline: limit)
+            guard let window = listed.first(where: { $0.onScreen && $0.window.number == number })?.window
+            else { throw EngineError.deliveryUnconfirmed }
+            let result = try await read(window, app: focus.app, &run, by: limit)
+            let selection = await mac.focus(window)
+            guard result.window == window, lastUserInput(focus).map({ $0.at >= sentAt }) != true else {
+                throw EngineError.deliveryUnconfirmed
+            }
+            run.state.current = SessionState.Focus(app: focus.app, window: result.window)
+            run.finalObservation = (started, selection)
+        } catch {
+            if await stoppedMeanwhile(error) { throw SessionError.stopped }
+            throw EngineError.deliveryUnconfirmed
+        }
+    }
+
+    /// An Import dialog can belong to the sheet or appear in a new browser window.
+    func observe(
+        _ menu: SheetsMenu, since before: Revision, focus: SessionState.Focus, _ run: inout Progress
+    ) async throws -> (SessionState.Focus, Revision?) {
+        let page: Revision?
+        do {
+            page = try await read(before.window, app: focus.app, &run)
+        } catch EngineError.refused(.windowGone) where !menu.staysOnPage {
+            page = nil
+        }
+        let original = (SessionState.Focus(app: focus.app, window: page?.window ?? before.window), page)
+        guard !menu.staysOnPage, !menu.showsResult(page, since: before) else { return original }
+        let limit = min(deadline, Deadline(fromNow: Timing.ambiguousObservation))
+        let windows = try await AppFinder(engine: engine, mac: mac).appWindows(of: focus.app.pid, deadline: limit)
+        var matchingPicker: Revision?
+        for listing in windows.listings
+        where listing.onScreen && listing.window != before.window
+            && !run.windowsBeforeImport.contains(listing.window.number)
+        {
+            guard limit.remaining > .zero else { return original }
+            do {
+                let picker = try await read(listing.window, app: focus.app, &run, by: limit)
+                if menu.showsResult(picker, since: before) {
+                    guard matchingPicker == nil else { return original }
+                    matchingPicker = picker
+                }
+            } catch EngineError.refused(.windowGone) {
+                continue
+            }
+        }
+        guard let matchingPicker else { return original }
+        return (SessionState.Focus(app: focus.app, window: matchingPicker.window), matchingPicker)
+    }
+
     /// The current window as a full tree or what changed, with the focus or selection. `commit`
     /// false is code's `{emit: false}`: the text is returned but the agent has not seen it, so the
     /// baseline, the seen IDs and the instructions given stay as they were.
@@ -109,11 +181,11 @@ extension Call {
         let diff = baseline.flatMap { run.printFull ? nil : StateText.diff(revision, since: $0, seen: run.state.seen) }
         var body: [String]
         if let diff {
-            body = [diff.text(for: revision)]
+            body = diff.outputLines(for: revision)
         } else {
             body = [StateText.header(revision)] + StateText.full(revision)
         }
-        body = cut(body, revision)
+        body = cut(body, revision, isDiff: diff != nil)
         run.trace.add("render", since: started, now: clock.now())
         started = clock.now()
         let selection: FocusReading
@@ -147,13 +219,12 @@ extension Call {
     ) async throws -> (SessionState.Focus, Revision?) {
         guard var focus = run.state.current else { throw CallError.appNotChosen }
         let finder = AppFinder(engine: engine, mac: mac)
-        if !exactWindow, run.acted || focus.window == nil {
+        let before = run.windowsBefore[focus.app.pid]
+        if !exactWindow, (run.acted && before != nil) || focus.window == nil {
             let finding = clock.now()
-            let before = run.windowsBefore[focus.app.pid]
-            // With only the already-resolved window on screen, there's no visible
-            // sibling to follow. The exact AX read below still handles closure.
-            // Resolve everything when a different window appears, even a sheet.
-            if !Self.isOnlyVisibleWindow(focus, before: before, mac: mac),
+            // Existing siblings cannot be a newly opened result. Resolve ownership and titles
+            // when another window appears or the original is no longer visibly present.
+            if !Self.onlyKnownWindowsAreVisible(focus, before: before, mac: mac),
                 let shown = try await finder.window(
                     after: focus.window, opened: before, of: focus.app, deadline: deadline)
             {
@@ -183,11 +254,13 @@ extension Call {
         }
     }
 
-    private static func isOnlyVisibleWindow(_ focus: SessionState.Focus, before: Set<Int>?, mac: MacAccess) -> Bool {
-        guard let window = focus.window, window.pid == focus.app.pid, before == [window.number] else {
-            return false
-        }
-        return mac.onScreenWindows(focus.app.pid) == [window.number]
+    private static func onlyKnownWindowsAreVisible(
+        _ focus: SessionState.Focus, before: Set<Int>?, mac: MacAccess
+    ) -> Bool {
+        guard let window = focus.window, window.pid == focus.app.pid, let before, before.contains(window.number)
+        else { return false }
+        let visible = mac.onScreenWindows(focus.app.pid)
+        return visible.contains(window.number) && visible.isSubset(of: before)
     }
 
     private func moved(_ focus: SessionState.Focus, to window: Window?, _ run: inout Progress) -> SessionState.Focus {
@@ -197,22 +270,26 @@ extension Call {
     }
 
     /// Keeps an output inside about 5,000 tokens: lines up to the budget, then where the whole tree is.
-    private func cut(_ body: [String], _ revision: Revision) -> [String] {
-        let total = body.reduce(0) { $0 + $1.count + 1 }
-        guard total > Limits.outputCharacters else { return body }
-        var kept: [String] = []
+    private func cut(_ body: [String], _ revision: Revision, isDiff: Bool) -> [String] {
         var size = 0
+        var keptCount = 0
         for line in body {
-            guard size + line.count + 1 <= Limits.outputCharacters - Self.cutNoteRoom else { break }
-            kept.append(line)
             size += line.count + 1
+            if size <= Limits.outputCharacters - Self.cutNoteRoom { keptCount += 1 }
+            if size > Limits.outputCharacters { break }
         }
-        let whole = ([StateText.header(revision)] + StateText.full(revision)).joined(separator: "\n")
+        guard size > Limits.outputCharacters else { return body }
+        var kept = Array(body.prefix(keptCount))
+        let tree = isDiff ? [StateText.header(revision)] + StateText.full(revision) : body
+        let treeName = revision.complete ? "The whole tree" : "The partial tree"
         let place =
-            files.save(whole, stem: "tree").map { "The whole tree is in \($0)" } ?? "The rest could not be saved"
-        let printed = max(0, kept.count - 1)
+            files.save(tree.joined(separator: "\n"), stem: "tree").map { "\(treeName) is in \($0)" }
+            ?? "The rest could not be saved"
+        let printed = max(0, keptCount - 1)
+        let total = StateText.count(body.count - 1)
+        let unit = isDiff ? "update lines" : "lines"
         kept.append(
-            "Printed \(StateText.count(printed)) of \(StateText.count(revision.lines.count)) lines. \(place); use "
+            "Printed \(StateText.count(printed)) of \(total) \(unit). \(place); use "
                 + "computer find <words> to see the elements you need.")
         return kept
     }

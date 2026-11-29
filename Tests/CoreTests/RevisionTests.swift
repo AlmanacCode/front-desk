@@ -161,10 +161,35 @@ struct StateTextTests {
         #expect(diff.removed == [ElementID(2)])
     }
 
+    @Test func partialReadsNeverReportAnUnvisitedControlAsRemoved() throws {
+        var ids = ElementIDs()
+        let full = Revision(read([button("a"), button("b")]), previous: nil, ids: &ids)
+        let slice = WindowRead(
+            window: window, appName: "Fixture", roots: [button("a")], lineage: "one", complete: false)
+        let partial = Revision(slice, previous: full, ids: &ids)
+        let diff = try #require(StateText.diff(partial, since: .init(full), seen: full.ids))
+        #expect(diff.removed.isEmpty)
+        #expect(diff.text(for: partial).contains("Some controls may be missing"))
+        #expect(StateText.header(partial).contains("Some controls may be missing"))
+        #expect(StateText.diff(full, since: .init(partial), seen: full.ids) == nil)
+    }
+
     @Test func aDiffAsLongAsTheTreeBecomesTheFullTree() {
         let (first, second) = revisions(
             [group("w", [button("a"), button("b")])], [group("w", [button("x"), button("y")])])
         #expect(StateText.diff(second, since: StateText.Baseline(first), seen: first.ids) == nil)
+    }
+
+    @Test func clickEvidenceIgnoresExportPathsAndSeesChangesBeyondThePreview() {
+        var ids = ElementIDs()
+        var field = button("input")
+        field.value = String(repeating: "a", count: 1500) + "1"
+        let old = Revision(read([field]), previous: nil, ids: &ids, cut: { _ in "preview in file" })
+        let unavailable = Revision(read([field]), previous: old, ids: &ids, cut: { _ in "export unavailable" })
+        #expect(old.hasSameContent(as: unavailable))
+        field.value = String(repeating: "a", count: 1500) + "2"
+        let edited = Revision(read([field]), previous: unavailable, ids: &ids, cut: { _ in "export unavailable" })
+        #expect(!edited.hasSameContent(as: unavailable))
     }
 
     @Test func focusIsReportedAlongsideSelectedTextOrElements() throws {
@@ -187,6 +212,51 @@ struct StateTextTests {
         )
     }
 
+    @Test func overlappingSelectedElementsAppearOnceInTreeOrder() {
+        let upper = Rect(x: 0, y: 0, width: 10, height: 10)
+        let lower = Rect(x: 0, y: 10, width: 10, height: 10)
+        var first = button("first")
+        first.frame = upper
+        var duplicate = button("duplicate")
+        duplicate.frame = upper
+        var last = button("last")
+        last.frame = lower
+        var counter = ElementIDs()
+        let revision = Revision(read([first, duplicate, last]), previous: nil, ids: &counter)
+        let focus = FocusReading(
+            focused: nil, selectedText: nil,
+            selected: [("AXButton", lower), ("AXButton", upper), ("AXButton", upper), ("AXRow", lower)])
+        #expect(
+            StateText.trailer(revision, focus: focus)
+                == "Selected elements:\n0 button first\n2 button last\n\n" + StateText.selectionNote)
+    }
+
+    @Test func nativeSelectionChangesRequireIdentifiedRows() {
+        var ids = ElementIDs()
+        let top = Rect(x: 0, y: 0, width: 10, height: 10)
+        let bottom = Rect(x: 0, y: 10, width: 10, height: 10)
+        var first = button("first")
+        first.frame = top
+        var second = button("second")
+        second.frame = bottom
+        let before = Revision(read([first, second]), previous: nil, ids: &ids)
+        first.frame = bottom
+        second.frame = top
+        let after = Revision(read([first, second]), previous: before, ids: &ids)
+        func selected(_ frames: [Rect]) -> FocusReading {
+            FocusReading(focused: nil, selectedText: nil, selected: frames.map { ("AXButton", $0) })
+        }
+        func changed(_ old: [Rect], _ new: [Rect]) -> Bool {
+            StateText.focusChanged(
+                from: selected(old), in: before, to: selected(new), in: after, includingSelection: true)
+        }
+        #expect(changed([top], [top]))
+        #expect(!changed([top], [bottom]))
+        #expect(!changed([], [bottom]))
+        #expect(!changed([top, bottom], [bottom, top]))
+        #expect(!changed([top], [Rect(x: 50, y: 50, width: 1, height: 1)]))
+    }
+
     @Test func findPrintsMatchesWithTheirParentsAndChildren() {
         var counter = ElementIDs()
         let tree = [
@@ -207,6 +277,19 @@ struct StateTextTests {
                 """)
     }
 
+    @Test func aScriptSearchKeepsTreeOrderAfterInsertion() {
+        let before = [group("w", [button("a", "Open first"), button("b", "Open last")])]
+        let nested = group("mid", [button("new", "Open nested")])
+        let after = [group("w", [button("a", "Open first"), nested, button("b", "Open last")])]
+        let (_, revision) = revisions(before, after)
+        let matches = StateText.matching("Open", in: revision)
+        let elements = Call.elements(matches, in: revision)
+        #expect(elements.map(\.title) == ["Open first", "Open nested", "Open last"])
+        #expect(elements.map(\.id) == matches.map { $0.id.rawValue })
+        #expect(elements.map(\.parent) == matches.map { $0.parent?.rawValue })
+        #expect(Call.elements([], in: revision).isEmpty)
+    }
+
     @Test func countsReadLikeProse() {
         #expect(StateText.count(1_212) == "1,212")
         #expect(StateText.count(999) == "999")
@@ -215,5 +298,45 @@ struct StateTextTests {
 
     @Test func removedIDsAreSummarisedAsRanges() {
         #expect(ElementID.ranges([12, 13, 14, 40, 77, 78].map(ElementID.init)) == "12-14, 40, 77-78")
+    }
+}
+
+extension RevisionTests {
+    @Test(arguments: [
+        ("tea", "tea!", "tea", false), ("tea", "teatea", "tea", true),
+        ("tea old", "tea tea", "tea", true), ("aaaa", "aaaaa", "aaa", true),
+        ("☕️ tea", "☕️ tea!", "☕️", false), ("☕️ tea", "☕️ ☕️", "☕️", true),
+    ])
+    func uncertainTypingCannotBeConfirmedByTextThatWasAlreadyThere(
+        old: String, new: String, typed: String, confirms: Bool
+    ) throws {
+        func field(_ value: String) -> Element {
+            Element(role: "AXTextField", identity: ElementIdentity("field"), value: value, focused: true)
+        }
+        var counter = ElementIDs()
+        let before = Revision(read([field(old)]), previous: nil, ids: &counter)
+        let after = Revision(read([field(new)]), previous: before, ids: &counter)
+        let recipient = try #require(TextRecipient(in: before, target: nil, focus: .none))
+        #expect(recipient.confirms(typed, in: after, focus: .none) == confirms)
+    }
+}
+
+extension RevisionTests {
+    @Test func targetedTypingFollowsTheFieldAcrossFocusAndRejectsAmbiguousGeometry() throws {
+        let frame = Rect(x: 0, y: 0, width: 100, height: 40)
+        func fields(_ first: String, _ second: String) -> [Element] {
+            [("first", first), ("second", second)].map { name, value in
+                Element(role: "AXTextField", identity: ElementIdentity(name), value: value, frame: frame)
+            }
+        }
+        var counter = ElementIDs()
+        let before = Revision(read(fields("Milk", "")), previous: nil, ids: &counter)
+        let focus = FocusReading(focused: ("AXTextField", frame), selectedText: nil, selected: [], value: "Milk")
+        #expect(TextRecipient(in: before, target: nil, focus: focus) == nil)
+        let recipient = try #require(TextRecipient(in: before, target: before.lines[1].id, focus: focus))
+        let wrong = Revision(read(fields("Milktea", "")), previous: before, ids: &counter)
+        let right = Revision(read(fields("Milk", "tea")), previous: before, ids: &counter)
+        #expect(!recipient.confirms("tea", in: wrong, focus: focus))
+        #expect(recipient.confirms("tea", in: right, focus: focus))
     }
 }

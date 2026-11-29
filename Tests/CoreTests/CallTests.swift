@@ -4,6 +4,7 @@
 import Foundation
 import Testing
 import Wire
+import os
 
 @testable import Core
 
@@ -13,17 +14,58 @@ struct CallTests {
 
     private func call(
         _ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions,
-        deadline: Deadline = Deadline(fromNow: .seconds(30)), mac: MacAccess = .calm()
+        deadline: Deadline = Deadline(fromNow: .seconds(30)), mac: MacAccess = .calm(),
+        connected: @escaping @Sendable () -> Bool = { true }
     ) -> Call {
         return Call(
             session: session, agent: agent,
             request: RunRequest(session: session, shell: .claudeCode, deadline: deadline, lines: lines),
             engine: engine, sessions: sessions, mac: mac,
             instructions: AppInstructions(texts: ["com.apple.Notes": "Notes\n- Use paste."]),
-            files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")))
+            files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")),
+            connected: connected)
     }
 
     private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
+
+    @Test func oversizedUpdateKeepsItsFirstChangedControls() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let rows = (0..<500).map { index in
+            Element(
+                role: "AXButton", identity: ElementIdentity("row-\(index)"),
+                title: "Choice \(index) " + String(repeating: "a", count: 80))
+        }
+        await engine.showingSheet(
+            onInput: 0, Element(role: "AXSheet", identity: ElementIdentity("sheet"), children: rows))
+        let click = line("click 2", .click(target: .element(id: ElementID(2)), options: Click()))
+        let result = await call([click], engine: engine, sessions: sessions).run()
+        #expect(result.problem == nil)
+        #expect(result.output.contains("Choice 0 "))
+        #expect(!result.output.contains("Choice 499 "))
+        #expect(result.output.contains("update lines"))
+        #expect(result.output.contains("The whole tree is in"))
+    }
+
+    @Test func appSummariesSkipWindowDiscovery() async throws {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let call = call([], engine: engine, sessions: sessions)
+        var run = try await call.open().get()
+        let summary = await call.serve(ScriptCall(app: nil, operation: .appSummaries), &run)
+        #expect(await engine.windowReads == 0)
+        let detailed = await call.serve(ScriptCall(app: nil, operation: .apps), &run)
+        #expect(await engine.windowReads == 1)
+        await call.handBack(&run)
+        guard case .done(.apps(let summaries), _) = summary, case .done(.apps(let details), _) = detailed else {
+            Issue.record("Expected two app lists")
+            return
+        }
+        #expect(summaries.map(\.name) == details.map(\.name))
+        #expect(summaries.allSatisfy { $0.windows.isEmpty })
+        #expect(details.first?.windows == ["Notes"])
+    }
 
     @Test func aClickWithoutDeliveryEvidenceNeedsAVisibleChange() async {
         let engine = ScriptedEngine()
@@ -32,7 +74,9 @@ struct CallTests {
         let click = line("click 2", .click(target: .element(id: ElementID(2)), options: Click()))
 
         await engine.failing(at: 0, with: .effectUnverified)
+        let reads = await engine.treeReads
         let unchanged = await call([click], engine: engine, sessions: sessions).run()
+        #expect(await engine.treeReads - reads == 2)
         #expect(unchanged.problem?.type == .outcomeUnknown)
         #expect(unchanged.ran.isEmpty)
         #expect(unchanged.output.contains("No changes in window"))
@@ -44,6 +88,28 @@ struct CallTests {
         #expect(changed.problem == nil)
         #expect(changed.output.contains("Another document"))
         #expect(await engine.inputs.count == 2)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func uncertainNativeClicksRequireComparableFocusReadings(pixel: Bool, selectionChanged: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = MacAccess.calm()
+        mac.focus = { _ in
+            let delivered = await !engine.inputs.isEmpty
+            if !selectionChanged && !delivered { return .none }
+            return FocusReading(
+                focused: ("AXTextArea", Rect(x: 0, y: 0, width: 50, height: 20)),
+                selectedText: delivered ? "Milk" : "", selected: [])
+        }
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions, mac: mac).run()
+        let target: Target = pixel ? .point(at: ScreenshotPoint(x: 10, y: 10)) : .element(id: ElementID(2))
+        await engine.failing(at: 0, with: .effectUnverified)
+        let reply = await call(
+            [line("click", .click(target: target, options: Click()))], engine: engine, sessions: sessions, mac: mac
+        ).run()
+        #expect(reply.problem?.type == (selectionChanged ? nil : .outcomeUnknown))
+        #expect(await engine.inputs.count == 1)
     }
 
     @Test(arguments: [false, true], [false, true])
@@ -114,6 +180,13 @@ struct CallTests {
         #expect(changed.ran == [click.text])
         #expect(changed.output.contains("Data actions"))
         #expect(await engine.inputs.count == 3)
+
+        await engine.returningPartialReads(afterInputs: 4)
+        await engine.showingSheet(onInput: 3, page)
+        let partial = await call([click], engine: engine, sessions: sessions).run()
+        #expect(partial.problem?.type == .outcomeUnknown)
+        #expect(partial.output.contains("Some controls may be missing"))
+        #expect(await engine.inputs.count == 4)
     }
 
     @Test func aWebRowCanNavigateAfterTheFirstObservation() async {
@@ -137,16 +210,200 @@ struct CallTests {
         #expect(await engine.inputs.count == 2)
     }
 
-    @Test func typingWithAnUnverifiedReceiptSucceedsWhenTheFocusedValueChanges() async {
+    @Test(arguments: [true, false], ["Download d", "Download d ►", "Import i"])
+    func aSheetsMenuClickRequiresTheRequestedMenuOrDialog(ready: Bool, itemTitle: String) async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        await engine.adding([App(pid: 7, name: "Chrome", bundleID: "com.google.Chrome")])
+        var mac = MacAccess.calm()
+        mac.browserSurface = {
+            $0.number == 70 ? .page(url: "https://docs.google.com/spreadsheets/d/example/edit") : .native
+        }
+        mac.fileMenuIsReady = { $0.number == 70 && $1.contains(itemTitle) && ready }
+        let file = Element(
+            role: "AXMenuItem", identity: ElementIdentity("file"), locator: ElementLocator("file"), title: "File")
+        let bar = Element(role: "AXMenuBar", identity: ElementIdentity("bar"), children: [file])
+        let choice = Element(
+            role: "AXMenuItem", identity: ElementIdentity("download"), locator: ElementLocator("download"),
+            title: itemTitle, enabled: true)
+        func page(_ popup: Bool) -> Element {
+            Element(
+                role: "AXWebArea", identity: ElementIdentity("page"),
+                children: [bar]
+                    + (popup ? [Element(role: "AXMenu", identity: ElementIdentity("popup"), children: [choice])] : [])
+            )
+        }
+        _ = await call([line("app Chrome", .app(name: "Chrome"))], engine: engine, sessions: sessions, mac: mac).run()
+        await engine.showingSheet(onInput: 0, page(false))
+        _ = await call(
+            [line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions, mac: mac
+        ).run()
+        await engine.showingSheet(onInput: 1, page(true))
+        // A browser can publish an unrelated window while the requested menu opens.
+        let sibling = Window(
+            pid: 7, number: 72, title: "Other document", frame: Rect(x: 20, y: 20, width: 600, height: 400))
+        await engine.opening(WindowListing(window: sibling, zIndex: 3, onScreen: true))
+        let reads = await engine.treeReads
+        let listings = await engine.windowReads
+        let opened = await call(
+            [line("click 6", .click(target: .element(id: ElementID(6)), options: Click()))], engine: engine,
+            sessions: sessions, mac: mac
+        ).run()
+        #expect(await engine.treeReads == reads + 2)
+        #expect(await engine.windowReads == listings)
+        #expect(opened.problem == nil)
+        #expect(opened.output.contains(itemTitle))
+        #expect(await engine.inputs.last == .key(KeyChord(modifiers: [.control, .option], key: .character("f"))))
+        #expect(await engine.destinations.last == .window(engine.window))
+        // Dismissing File alone is not evidence that the Download submenu opened.
+        if itemTitle == "Import i" {
+            var original = page(false)
+            original.children.append(Element(role: "AXDialog", title: "Import file"))
+            await engine.showingSheet(onInput: 2, original)
+            let fresh = Window(pid: 7, number: 73, title: "Unrelated", frame: sibling.frame)
+            await engine.opening(WindowListing(window: fresh, zIndex: 4, onScreen: true))
+        } else {
+            await engine.showingSheet(onInput: 2, page(false))
+        }
+        let clicked = await call(
+            [line("click 8", .click(target: .element(id: ElementID(8)), options: Click()))], engine: engine,
+            sessions: sessions, mac: mac
+        ).run()
+        if ready && itemTitle == "Import i" {
+            #expect(clicked.problem == nil)
+            #expect(clicked.output.contains("Import file"))
+            #expect(await engine.inputs.last == .key(KeyChord(key: .character("i"))))
+            #expect(await engine.inputs.count == 3)
+        } else if ready {
+            #expect(clicked.problem?.type == .outcomeUnknown)
+            #expect(await engine.inputs.last == .key(KeyChord(key: .character("d"))))
+            #expect(await engine.inputs.count == 3)
+        } else {
+            #expect(clicked.problem?.type == .appChanged)
+            #expect(await engine.inputs.count == 2)
+        }
+    }
+
+    @Test(arguments: [
+        MacAccess.BrowserSurface.page(url: "https://example.com"), .page(url: nil), .unavailable, .native,
+    ])
+    func aChromeDragRequiresANativeSurface(_ surface: MacAccess.BrowserSurface) async {
+        let engine = ScriptedEngine()
+        await engine.adding([App(pid: 7, name: "Chrome", bundleID: "com.google.Chrome")])
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = MacAccess.calm()
+        mac.browserSurface = { _ in surface }
+        _ = await call([line("app Chrome", .app(name: "Chrome"))], engine: engine, sessions: sessions, mac: mac).run()
+        let command = line("drag 1,2 99,2", .drag(from: .init(x: 1, y: 2), to: .init(x: 99, y: 2)))
+        let reply = await call([command], engine: engine, sessions: sessions, mac: mac).run()
+        if surface == .native {
+            #expect(await engine.inputs.count == 1)
+            return
+        }
+        #expect(reply.problem?.type == .backgroundDragUnavailable)
+        #expect(reply.problem?.effect == Problem.Effect.none)
+        #expect(await engine.inputs.isEmpty)
+    }
+
+    @Test func aChromeWindowThatBecomesAWebPageDuringPreparationGetsNoDrag() async {
+        let engine = ScriptedEngine()
+        await engine.adding([App(pid: 7, name: "Chrome", bundleID: "com.google.Chrome")])
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = MacAccess.calm()
+        let surface = OSAllocatedUnfairLock(initialState: MacAccess.BrowserSurface.native)
+        mac.browserSurface = { _ in surface.withLock { $0 } }
+        mac.watchSettle = { _, _ in
+            surface.withLock { $0 = .page(url: nil) }
+            return SettleWait { _ in }
+        }
+        _ = await call([line("app Chrome", .app(name: "Chrome"))], engine: engine, sessions: sessions, mac: mac).run()
+        let drag = line("drag 1,2 99,2", .drag(from: .init(x: 1, y: 2), to: .init(x: 99, y: 2)))
+        let reply = await call([drag], engine: engine, sessions: sessions, mac: mac).run()
+        #expect(reply.problem?.type == .backgroundDragUnavailable)
+        #expect(await engine.inputs.isEmpty)
+    }
+
+    @Test func aCallerThatLeavesDuringObservationSetupCannotSendInput() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let waiting = OSAllocatedUnfairLock(initialState: true)
+        let limit = Deadline(fromNow: .seconds(5))
+        var mac = MacAccess.calm()
+        mac.watchSettle = { _, deadline in
+            #expect(deadline == limit)
+            waiting.withLock { $0 = false }
+            return SettleWait { _ in }
+        }
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        let click = line("click 2", .click(target: .element(id: ElementID(2)), options: Click()))
+        let result = await call(
+            [click], engine: engine, sessions: sessions, deadline: limit, mac: mac,
+            connected: { waiting.withLock { $0 } }
+        ).run()
+        #expect(result.output.isEmpty)
+        #expect(result.problem?.type == .deadlineReached)
+        #expect(result.problem?.effect == Problem.Effect.none)
+        #expect(result.ran.isEmpty)
+        #expect(await engine.inputs.isEmpty)
+    }
+
+    @Test func onlySheetsDocumentOriginsCanSelectAMenuShortcut() {
+        #expect(SheetsMenu.isSpreadsheet("https://docs.google.com/spreadsheets/u/0/d/example/edit"))
+        for address in [
+            nil, "file:///spreadsheets/d/example", "https://docs.google.com.evil.example/spreadsheets/d/x",
+            "https://docs.google.com@other.example/spreadsheets/d/x", "https://docs.google.com/document/d/x",
+            "http://docs.google.com/spreadsheets/d/x", "https://docs.google.com:8443/spreadsheets/d/x",
+            "https://docs.google.com/spreadsheets/d/",
+        ] {
+            #expect(!SheetsMenu.isSpreadsheet(address))
+        }
+    }
+
+    @Test func highlightingAWebMenuBarItemDoesNotConfirmItsMenuOpened() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        func page(selected: Bool) -> Element {
+            let file = Element(
+                role: "AXMenuItem", identity: ElementIdentity("file"), locator: ElementLocator("file"), title: "File",
+                selected: selected, focused: selected)
+            return Element(
+                role: "AXWebArea", identity: ElementIdentity("web"),
+                children: [Element(role: "AXMenuBar", identity: ElementIdentity("bar"), children: [file])])
+        }
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(onInput: 0, page(selected: false))
+        _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
+            .run()
+        await engine.showingSheet(onInput: 1, page(selected: true))
+        let clicked = await call(
+            [line("click 6", .click(target: .element(id: ElementID(6)), options: Click()))], engine: engine,
+            sessions: sessions
+        ).run()
+        #expect(clicked.problem?.type == .outcomeUnknown)
+        #expect(await engine.inputs.count == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func uncertainTypingRequiresAChangeInTheIntendedField(ignored: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        var mac = MacAccess.calm()
+        if ignored {
+            await engine.ignoringTyping()
+            mac.focus = { _ in
+                let sent = await !engine.inputs.isEmpty
+                return FocusReading(
+                    focused: ("AXTextArea", Rect(x: sent ? 100 : 0, y: 0, width: 100, height: 40)),
+                    selectedText: nil, selected: [], value: sent ? "tea" : "Milk")
+            }
+        }
         await engine.failing(at: 0, with: .effectUnverified)
         let reply = await call(
             [line("app Notes", .app(name: "Notes")), line("type tea", .type(text: "tea"))],
-            engine: engine, sessions: sessions
+            engine: engine, sessions: sessions, mac: mac
         ).run()
-        #expect(reply.problem == nil)
-        #expect(reply.output.contains("Value: Milktea"))
+        #expect(reply.problem?.type == (ignored ? .outcomeUnknown : nil))
+        #expect(reply.output.contains(ignored ? "Value: Milk" : "Value: Milktea"))
         #expect(await engine.inputs == [.type("tea")])
     }
 

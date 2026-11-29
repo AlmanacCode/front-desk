@@ -82,12 +82,21 @@ fi
 # Build. Under the Command Line Tools a multi-arch `swift build` needs xcbuild, so each architecture
 # builds on its own and lipo joins them.
 if $universal; then arches=(arm64 x86_64); else arches=("$(uname -m)"); fi
+products=()
 for arch in "${arches[@]}"; do
-  swift build -c release --triple "$arch-apple-macosx14.0" -Xswiftc -warnings-as-errors
+  flags=(-c release --triple "$arch-apple-macosx14.0")
+  directory=$(swift build "${flags[@]}" --show-bin-path)
+  # Some SwiftPM versions share the same output directory across triples.
+  if [[ $directory == "${products[0]:-}" ]]; then
+    flags+=(--scratch-path ".build/package-$arch")
+    directory=$(swift build "${flags[@]}" --show-bin-path)
+  fi
+  swift build "${flags[@]}" -Xswiftc -warnings-as-errors
+  products+=("$directory")
 done
 binary() {
   local inputs=()
-  for arch in "${arches[@]}"; do inputs+=(".build/$arch-apple-macosx/release/$1"); done
+  for directory in "${products[@]}"; do inputs+=("$directory/$1"); done
   lipo -create "${inputs[@]}" -output "$2"
   # Swift's link-time debug map contains the build machine's source and object paths.
   if [[ $variant == release ]]; then xcrun strip -S "$2"; fi
@@ -114,12 +123,15 @@ fi
 # Sparkle, which the host links. Its XPC services exist for sandboxed apps; the host is not
 # sandboxed, so they are left out and Sparkle installs through its Autoupdate tool.
 mkdir -p "$contents/Frameworks"
-ditto ".build/${arches[0]}-apple-macosx/release/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
+ditto "${products[0]}/Sparkle.framework" "$contents/Frameworks/Sparkle.framework"
 rm -rf "$contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$contents/Frameworks/Sparkle.framework/XPCServices"
 # Per-app instructions for agents, one Markdown file per bundle ID.
 cp -R resources/instructions "$contents/Resources/instructions"
 # Brand marks (Simple Icons, CC0) for agents whose app is not installed; see THIRD_PARTY_NOTICES.
 cp -R resources/agent-marks "$contents/Resources/agent-marks"
+# Pointer.lottie is the editable source. Ship its compiled counterpart so startup only loads it.
+mkdir -p "$contents/Resources/cursors"
+cp resources/cursors/frontdesk.pointer.cua-theme "$contents/Resources/cursors/"
 binary Host "$contents/MacOS/Front Desk"
 cp "$engine" "$contents/MacOS/computer-use-engine"
 binary computer "$contents/Helpers/computer"

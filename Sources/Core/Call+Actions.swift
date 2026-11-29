@@ -18,13 +18,12 @@ extension Call {
                 throw CallError.needsFront(app: focus.app.name, line: line)
             }
             try await observing(
-                focus, &run, target: (id, line), effect: .click,
-                input: { .clickElement(try locator($0, id), click) })
+                focus, &run, line: line, effect: .click,
+                input: .click(id, click))
             return .clicked(label: Self.label(node.element), button: click.button, count: click.count)
         case .click(.point(let point), let click):
-            try await observing(try await current(&run), &run, effect: .click) { _ in
-                .clickPoint(point, click)
-            }
+            try await observing(
+                try await current(&run), &run, effect: .click, input: .direct(.clickPoint(point, click)))
             return .clicked(label: nil, button: click.button, count: click.count)
         case .set(let id, let text):
             try mac.macState().checkTyping(line: line)
@@ -37,10 +36,10 @@ extension Call {
             if let id = keyboardTarget {
                 let (focus, _) = try await target(id, line: line, &run)
                 try await observing(
-                    focus, &run, target: (id, line), effect: .text(text),
-                    input: { .typeAt(try locator($0, id), text) })
+                    focus, &run, line: line, effect: .text(text, target: id),
+                    input: .typeAt(id, text))
             } else {
-                try await observing(try await current(&run), &run, effect: .text(text)) { _ in .type(text) }
+                try await observing(try await current(&run), &run, effect: .text(text), input: .direct(.type(text)))
             }
             return .typed(text)
         case .paste(let text):
@@ -71,7 +70,9 @@ extension Call {
                 .scroll(.point(point), direction, pages: pages), try await current(&run), &run)
             return .scrolled(direction)
         case .drag(let from, let to):
-            try await deliver(.drag(from: from, to: to), try await current(&run), &run)
+            let focus = try await current(&run)
+            try await checkDragSurface(focus)
+            try await deliver(.drag(from: from, to: to), focus, &run)
             return .dragged
         case .select(let id, let text, let selection):
             let (focus, node) = try await target(id, line: line, &run)
@@ -126,6 +127,7 @@ extension Call {
             ?? App(pid: window.pid, name: run.state.revisions[window]?.appName ?? "the app")
         try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
         let focus = SessionState.Focus(app: app, window: window)
+        if run.state.lastFocus[app.pid]?.window != window { run.windowsBefore[app.pid] = nil }
         run.state.current = focus
         return (focus, node)
     }
@@ -144,157 +146,279 @@ extension Call {
         return focus
     }
 
-    private enum ExpectedEffect {
-        case click
-        case text(String)
+    /// Chrome can turn window-addressed drags into clicks. Only its native windows can take them.
+    private func checkDragSurface(_ focus: SessionState.Focus) async throws {
+        if focus.app.isGoogleChrome, let window = focus.window, window.pid == focus.app.pid,
+            await mac.browserSurface(window) != .native
+        {
+            throw CallError.browserDragUnavailable
+        }
     }
 
-    private enum ClickEvidence {
+    private enum ExpectedEffect {
+        case click
+        case text(String, target: ElementID? = nil)
+    }
+
+    private enum ObservedInput {
+        case click(ElementID, Click)
+        case typeAt(ElementID, String)
+        case direct(EngineInput)
+    }
+
+    private enum ClickEvidence: Equatable {
         case receipt
         case change
         case navigation
+        case menuBarItem(ElementID, page: ElementID)
+        case menuItem(ElementID, page: ElementID)
     }
 
     /// Accessibility accepting an action can mean only that it was delivered. Check around
     /// dispatch, with a fresh baseline so updates during the agent's thinking gap cannot count.
     private func observing(
-        _ focus: SessionState.Focus, _ run: inout Progress, target: (id: ElementID, line: Int?)? = nil,
-        effect: ExpectedEffect, input: (Revision.Rendered?) throws -> EngineInput
+        _ focus: SessionState.Focus, _ run: inout Progress, line: Int? = nil,
+        effect: ExpectedEffect, input: ObservedInput
     ) async throws {
         let window = try focus.openWindow()
         try await yieldToUser(focus, &run)
+        // A modified point click cannot be delivered in the background. It needs the ordinary
+        // target and visibility checks, but no tree to identify a control or compare an effect.
+        if case .direct(let action) = input, action.needsFront {
+            return try await deliver(action, focus, &run, yielded: true)
+        }
         let before = try await read(window, app: focus.app, &run)
-        let node = target.flatMap { before.element($0.id) }
-        if let target, node == nil {
-            throw CallError.elementGone(id: target.id, app: focus.app.name, line: target.line)
-        }
-        let action = try input(node)
+        let action: EngineInput
         let evidence: ClickEvidence
-        switch action {
-        case .clickElement(_, let click):
-            evidence = target.map { Self.clickEvidence($0.id, button: click.button, in: before) } ?? .receipt
-        case .clickPoint:
-            // A screenshot point has no AX target in Core. Require a change
-            // if the window contains web content.
-            evidence = Self.webAreas(before.roots).isEmpty ? .receipt : .change
-        default:
+        var sheetsMenu: SheetsMenu?
+        switch input {
+        case .click(let id, let click):
+            let path = Self.path(to: id, in: before)
+            guard let node = path.first else {
+                throw CallError.elementGone(id: id, app: focus.app.name, line: line)
+            }
+            action = .clickElement(try locator(node, id), click)
+            if action.needsFront { return try await deliver(action, focus, &run) }
+            evidence = Self.clickEvidence(path, button: click.button)
+            switch evidence {
+            case .menuBarItem(let item, let page):
+                sheetsMenu = SheetsMenu.route(
+                    for: path.first(where: { $0.id == item })?.element, page: page, inPopup: false, in: before,
+                    app: focus.app, click: click)
+            case .menuItem(let item, let page):
+                sheetsMenu = SheetsMenu.route(
+                    for: path.first(where: { $0.id == item })?.element, page: page, inPopup: true, in: before,
+                    app: focus.app, click: click)
+            default: break
+            }
+        case .typeAt(let id, let text):
+            guard let node = before.element(id) else {
+                throw CallError.elementGone(id: id, app: focus.app.name, line: line)
+            }
+            action = .typeAt(try locator(node, id), text)
             evidence = .receipt
+        case .direct(let direct):
+            action = direct
+            if case .clickPoint = direct,
+                before.firstElement(where: { $0.element.role == "AXWebArea" }) != nil
+            {
+                evidence = .change
+            } else {
+                evidence = .receipt
+            }
         }
+        if sheetsMenu != nil, !SheetsMenu.isSpreadsheet(await mac.browserSurface(window).url) { sheetsMenu = nil }
         let readsNavigation = evidence == .navigation
-        let focusedBefore = await mac.focus(window)
+        // Navigation is confirmed by its destination. Reading the old selection adds an AX round trip
+        // without contributing to that decision.
+        let focusedBefore: FocusReading
+        var recipient: TextRecipient?
+        if case .text(_, let target) = effect {
+            recipient = TextRecipient(in: before, target: target, focus: .none)
+            if recipient == nil {
+                recipient = TextRecipient(in: before, target: target, focus: await mac.focus(window))
+            }
+            focusedBefore = .none
+        } else {
+            switch evidence {
+            case .navigation, .menuBarItem: focusedBefore = .none
+            default: focusedBefore = sheetsMenu == nil ? await mac.focus(window) : .none
+            }
+        }
         let sentAt = clock.now()
         do {
-            try await deliver(action, focus, &run)
+            try await deliver(action, focus, &run, sheetsMenu: sheetsMenu)
             if evidence == .receipt { return }
+        } catch EngineError.verifyOpenedWindow(let pid, let number) {
+            return try await verifyOpenedWindow(pid, number, after: sentAt, focus: focus, &run)
         } catch EngineError.effectUnverified {
             // The transport replied and the keyboard check passed. Never resend this input.
         }
 
         run.acted = true
+        var confirmed = false
+        var lastExactRead: ContinuousClock.Instant?
+        defer { if !confirmed { run.state.current = focus } }
         // A web view can go quiet before its new title or URL reaches Accessibility.
         // One more observation can confirm navigation; the input is already spent.
         for _ in 0..<(readsNavigation ? 2 : 1) {
             let observingAt = clock.now()
-            let after: Revision?
+            var after: Revision?
+            let shown: SessionState.Focus
             do {
-                (_, after) = try await look(&run, exactWindow: false)
+                if let sheetsMenu {
+                    (shown, after) = try await observe(sheetsMenu, since: before, focus: focus, &run)
+                } else {
+                    (shown, after) = try await look(&run, exactWindow: false)
+                }
+                // Text in a newly opened sibling cannot confirm what reached the original field.
+                if case .text = effect, after?.window != window {
+                    run.state.current = focus
+                    (_, after) = try await look(&run, exactWindow: true)
+                }
             } catch {
                 if await stoppedMeanwhile(error) { throw SessionError.stopped }
                 throw EngineError.deliveryUnconfirmed
             }
             let focusedAfter = if let after { await mac.focus(after.window) } else { FocusReading.none }
             if lastUserInput(focus).map({ $0.at >= sentAt }) == true { throw EngineError.deliveryUnconfirmed }
-            if Self.confirms(
-                effect, evidence: evidence, before: before, after: after,
-                focusedBefore: focusedBefore, focusedAfter: focusedAfter)
+            if sheetsMenu?.showsResult(after, since: before)
+                ?? Self.confirms(
+                    effect, recipient: recipient, evidence: evidence, before: before, after: after,
+                    focusedBefore: focusedBefore, focusedAfter: focusedAfter)
             {
-                run.finalObservation = (observingAt, focusedAfter)
+                confirmed = true
+                run.state.current = shown
+                if shown.window == after?.window {
+                    run.finalObservation = (observingAt, focusedAfter)
+                }
                 return
             }
+            lastExactRead = after?.window == window ? observingAt : nil
             if deadline.remaining <= Timing.lineReserve { break }
         }
-        run.notes.append(
-            readsNavigation
-                ? "The window did not show a new destination."
-                : "The window did not show a change that confirms the action.")
+        if sheetsMenu != nil {
+            run.notes.append(
+                "Sheets did not keep the requested menu or dialog open. Use a browser tool targeting this tab.")
+        } else if readsNavigation {
+            run.notes.append("The window did not show a new destination.")
+        } else {
+            run.notes.append("The window did not show a change that confirms the action.")
+        }
+        if let lastExactRead {
+            run.finalObservation = (lastExactRead, .none)
+        }
         throw EngineError.deliveryUnconfirmed
+    }
+
+    /// Resolve the current target and its ancestors together, from the same revision.
+    private static func path(to id: ElementID, in revision: Revision) -> [Revision.Rendered] {
+        var path: [Revision.Rendered] = []
+        func find(_ nodes: [Revision.Rendered]) -> Bool {
+            for node in nodes {
+                if node.id == id || find(node.children) {
+                    path.append(node)
+                    return true
+                }
+            }
+            return false
+        }
+        _ = find(revision.roots)
+        return path
     }
 
     /// Web content can ignore a delivered click. For a navigation target,
     /// selection can also change while the main view stays on the same page.
-    private static func clickEvidence(_ id: ElementID, button: Click.Button, in revision: Revision) -> ClickEvidence {
-        let parents = Dictionary(uniqueKeysWithValues: revision.lines.map { ($0.id, $0.parent) })
-        var target: ElementID? = id
+    private static func clickEvidence(_ path: [Revision.Rendered], button: Click.Button) -> ClickEvidence {
         var inNavigation = false
         var inMenu = button == .right
-        while let current = target {
-            switch revision.element(current)?.element.role {
-            case "AXWebArea": return inNavigation && !inMenu ? .navigation : .change
+        var item: ElementID?
+        var inMenuBar = false
+        var insidePopup = false
+        for node in path {
+            let current = node.id
+            switch node.element.role {
+            case "AXWebArea":
+                if button == .left, inMenuBar, !insidePopup, let item { return .menuBarItem(item, page: current) }
+                if button == .left, insidePopup, let item { return .menuItem(item, page: current) }
+                return inNavigation && !inMenu ? .navigation : .change
             case "AXRow", "AXLink", "AXTab": inNavigation = true
-            case "AXMenu", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton": inMenu = true
+            case "AXMenu":
+                insidePopup = true
+                inMenu = true
+            case "AXMenuItem", "AXMenuBarItem":
+                item = current
+                inMenu = true
+            case "AXMenuBar": inMenuBar = true
+            case "AXMenuButton", "AXPopUpButton": inMenu = true
             default: break
             }
-            target = parents[current] ?? nil
         }
         return .receipt
     }
 
     private static func confirms(
-        _ effect: ExpectedEffect, evidence: ClickEvidence, before: Revision, after: Revision?,
+        _ effect: ExpectedEffect, recipient: TextRecipient?, evidence: ClickEvidence, before: Revision,
+        after: Revision?,
         focusedBefore: FocusReading, focusedAfter: FocusReading
     ) -> Bool {
         switch effect {
-        case .text(let text):
-            let oldField = Self.focusedField(before.roots)
-            let newField = after.flatMap { Self.focusedField($0.roots) }
-            guard let old = focusedBefore.value ?? oldField?.value,
-                let new = focusedAfter.value ?? newField?.value,
-                let role = focusedBefore.focused?.role ?? oldField?.role,
-                role == (focusedAfter.focused?.role ?? newField?.role)
-            else { return false }
-            return old != new && !text.isEmpty && new.contains(text)
+        case .text(let text, _):
+            guard let after, after.window == before.window, after.lineage == before.lineage else { return false }
+            return recipient?.confirms(text, in: after, focus: focusedAfter) == true
         case .click:
             guard let after else { return true }
             if before.window != after.window || before.window.title != after.window.title { return true }
-            let urlsChanged =
-                Self.webAreas(before.roots).compactMap(\.url) != Self.webAreas(after.roots).compactMap(\.url)
-            if evidence == .navigation { return urlsChanged }
-            let focusChanged: Bool
-            if evidence == .change {
-                // Background delivery can make focus readable without changing it.
-                // Compare identified elements, whose frames can also move independently.
-                let oldID = StateText.focusedElement(in: before, focus: focusedBefore)
-                let newID = StateText.focusedElement(in: after, focus: focusedAfter)
-                let valueChanged =
-                    if let old = focusedBefore.value, let new = focusedAfter.value { old != new } else { false }
-                focusChanged =
-                    before.lineage == after.lineage && oldID != nil && newID != nil
-                    && (oldID != newID || valueChanged)
-            } else {
-                focusChanged = focusedBefore != focusedAfter
+            // A shorter or longer partial walk can change the tree even when the page did nothing.
+            guard before.complete, after.complete else { return false }
+            func urlsChanged() -> Bool { Self.webURLs(before.roots) != Self.webURLs(after.roots) }
+            if evidence == .navigation { return urlsChanged() }
+            if case .menuBarItem(let opener, _) = evidence {
+                if let was = before.element(opener)?.element.expanded,
+                    let now = after.element(opener)?.element.expanded, was != now
+                {
+                    return true
+                }
+                // Chromium can focus the page's menu bar and immediately blur it. Neither
+                // focus nor selected styling means the menu actually opened.
+                return pageMenuEntries(before.roots) != pageMenuEntries(after.roots) || urlsChanged()
             }
-            // Compare what the agent sees, ignoring refreshed element IDs and tokens.
-            return urlsChanged || focusChanged
-                || !before.lines.elementsEqual(after.lines, by: { $0.depth == $1.depth && $0.text == $1.text })
+            if !before.hasSameContent(as: after) {
+                return true
+            }
+            return StateText.focusChanged(
+                from: focusedBefore, in: before, to: focusedAfter, in: after, includingSelection: evidence == .receipt)
+                || urlsChanged()
         }
     }
 
-    private static func focusedField(_ nodes: [Revision.Rendered]) -> Element? {
-        for node in nodes {
-            if node.element.focused,
-                ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(node.element.role)
-            {
-                return node.element
+    private static func webURLs(_ roots: [Revision.Rendered]) -> [String] {
+        var urls: [String] = []
+        func visit(_ nodes: [Revision.Rendered]) {
+            for node in nodes {
+                if node.element.role == "AXWebArea", let url = node.element.url { urls.append(url) }
+                visit(node.children)
             }
-            if let child = focusedField(node.children) { return child }
         }
-        return nil
+        visit(roots)
+        return urls
     }
 
-    private static func webAreas(_ nodes: [Revision.Rendered]) -> [Element] {
-        nodes.flatMap { node in
-            (node.element.role == "AXWebArea" ? [node.element] : []) + webAreas(node.children)
+    private static func pageMenuEntries(_ roots: [Revision.Rendered]) -> [String] {
+        var entries: [String] = []
+        func visit(_ nodes: [Revision.Rendered], inPage: Bool) {
+            for node in nodes {
+                let element = node.element
+                let inPage = inPage || element.role == "AXWebArea"
+                if inPage, ["AXMenu", "AXMenuItem", "AXMenuBarItem"].contains(element.role) {
+                    entries.append(element.role)
+                    entries.append(contentsOf: [element.title, element.value, element.description].compactMap { $0 })
+                }
+                visit(node.children, inPage: inPage)
+            }
         }
+        visit(roots, inPage: false)
+        return entries
     }
 
     /// Waits for the user if they are using the app, shows the agent cursor if it is not showing,
@@ -303,7 +427,7 @@ extension Call {
     /// brings an app forward, so one the app takes only in front is refused with `needs_front`.
     private func deliver(
         _ input: EngineInput, _ focus: SessionState.Focus, _ run: inout Progress,
-        settable: ElementID? = nil, yielded: Bool = false
+        settable: ElementID? = nil, yielded: Bool = false, sheetsMenu: SheetsMenu? = nil
     ) async throws {
         // An app with no window open takes only what its menu bar takes.
         var started = clock.now()
@@ -320,6 +444,7 @@ extension Call {
         }
         try await checkTarget(focus)
         if !yielded { try await yieldToUser(focus, &run) }
+        if input.needsFront { throw EngineError.refused(.needsForeground) }
         await sessions.workingIn(session, focus: focus)
         let tag = await label(&run)
         run.trace.add("checks", since: started, now: clock.now())
@@ -336,22 +461,25 @@ extension Call {
         run.trace.add("cursor", since: started, now: clock.now())
         started = clock.now()
         let pid = focus.app.pid
-        if run.windowsBefore[pid] == nil {
-            run.windowsBefore[pid] = try await AppFinder(engine: engine, mac: mac).windowNumbers(
-                of: pid, deadline: engineDeadline)
+        let importing = sheetsMenu?.staysOnPage == false
+        if importing || (sheetsMenu == nil && run.windowsBefore[pid] == nil) {
+            let numbers = try await AppFinder(engine: engine, mac: mac).windowNumbers(of: pid, deadline: engineDeadline)
+            if importing { run.windowsBeforeImport = numbers }
+            if run.windowsBefore[pid] == nil { run.windowsBefore[pid] = numbers }
         }
         run.trace.add("windows-before", since: started, now: clock.now())
         started = clock.now()
-        let settle = try await mac.watchSettle(focus.pid)
+        guard connected() else { throw CallError.callerLeft }
+        let settle = try await mac.watchSettle(focus.pid, deadline)
         run.trace.add("settle-watch", since: started, now: clock.now())
-        var unverified = false
+        var unverified: EngineError?
         try await keepingKeyboard(focus, &run) { run in
             do {
                 let sending = clock.now()
                 defer { run.trace.add("input", since: sending, now: clock.now()) }
-                try await send(input, focus, nameTag: tag, run)
-            } catch EngineError.effectUnverified {
-                unverified = true
+                try await send(input, focus, nameTag: tag, run, sheetsMenu: sheetsMenu)
+            } catch let error as EngineError where error.needsObservation {
+                unverified = error
             } catch EngineError.refused(.notSettable) where settable != nil {
                 let id = settable ?? ElementID(0)
                 throw CallError.elementNotSettable(
@@ -370,26 +498,45 @@ extension Call {
             await settle.wait(deadline)
             run.trace.add("settle", since: settling, now: clock.now())
         }
-        if unverified { throw EngineError.effectUnverified }
+        if let unverified { throw unverified }
     }
 
     /// The input in the background. Never in front: the person's front app, its windows and their
     /// keyboard stay theirs (D28), so an input only the front takes is refused before anything is
     /// sent, and the agent asks the person or finds another way.
     private func send(
-        _ input: EngineInput, _ focus: SessionState.Focus, nameTag: String, _ run: Progress
+        _ requested: EngineInput, _ focus: SessionState.Focus, nameTag: String, _ run: Progress,
+        sheetsMenu: SheetsMenu?
     ) async throws {
         try await checkTarget(focus)
+        let input: EngineInput
+        if let sheetsMenu {
+            if await mac.isHidden(focus.app.pid) { throw CallError.appHidden(app: focus.app.name, line: nil) }
+            input = .key(sheetsMenu.chord)
+        } else {
+            input = requested
+        }
+        if await keysNeedFront(input, focus, run) { throw EngineError.refused(.needsForeground) }
+        if let sheetsMenu, let window = focus.window {
+            guard SheetsMenu.isSpreadsheet(await mac.browserSurface(window).url) else {
+                throw SessionError.appChanged(app: focus.app.name, byUser: false)
+            }
+            if let titles = sheetsMenu.fileItemTitles, !(await mac.fileMenuIsReady(window, titles)) {
+                throw SessionError.appChanged(app: focus.app.name, byUser: false)
+            }
+        }
+        // The browser can replace a native surface while the user finishes typing or the cursor starts.
+        if case .drag = input { try await checkDragSurface(focus) }
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
-        let keysTakeKeyboard = await keysNeedFront(input, focus, run)
-        if input.needsFront || keysTakeKeyboard { throw EngineError.refused(.needsForeground) }
         guard deadline.remaining > .zero else { throw EngineError.appUnavailable }
         let macState = mac.macState()
         try macState.checkScreen()
         if input.writesTextOrKeys { try macState.checkTyping() }
         try checkForNewUserInput(focus, run)
+        guard connected() else { throw CallError.callerLeft }
         do {
-            try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
+            try await engine.perform(
+                input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline, connected: connected)
         } catch .refused(.needsForeground) {
             // A hidden app would have to be shown first, which is the person's alone: say that.
             if await mac.isHidden(focus.app.pid) { throw CallError.appHidden(app: focus.app.name, line: nil) }
@@ -415,18 +562,15 @@ extension Call {
         guard !text.unicodeScalars.contains(where: { "\n\r\t".unicodeScalars.contains($0) }) else {
             throw EngineError.refused(.needsForeground)
         }
-        try await observing(focus, &run, effect: .text(text)) { _ in .type(text) }
+        try await observing(focus, &run, effect: .text(text), input: .direct(.type(text)))
     }
 
     /// The name of the sheet a window shows, when it has one, for an `element_covered` detail. The
     /// revision may predate the sheet: then it is just "a sheet".
     private static func sheetName(in revision: Revision?) -> String? {
         guard let revision else { return nil }
-        for line in revision.lines {
-            guard let sheet = revision.element(line.id)?.element, sheet.role == "AXSheet" else { continue }
-            return [sheet.title, sheet.description].compactMap { $0 }.first { !$0.isEmpty }
-        }
-        return nil
+        guard let sheet = revision.firstElement(where: { $0.element.role == "AXSheet" })?.element else { return nil }
+        return [sheet.title, sheet.description].compactMap { $0 }.first { !$0.isEmpty }
     }
 
     /// The element an input aimed at, for an `element_gone` detail.
@@ -440,6 +584,6 @@ extension Call {
             default: nil
             }
         guard let locator, let revision = state.revisions[window] else { return nil }
-        return revision.lines.first { revision.element($0.id)?.element.locator == locator }?.id
+        return revision.firstElement { $0.element.locator == locator }?.id
     }
 }

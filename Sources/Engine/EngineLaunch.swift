@@ -3,6 +3,8 @@
 
 import Core
 public import Foundation
+import Wire
+import os
 
 /// How the host starts cua-driver: as two direct children in embedded mode, so macOS attributes
 /// them to the host and the user's switches for Front Desk cover them. The daemon (`serve`)
@@ -47,6 +49,30 @@ public struct EngineLaunch: Sendable, Equatable {
     /// only these.
     public var policyFile: URL { home.appending(path: "policy.yaml") }
 
+    /// Park exactly on the hotspot at rest so the overlay can stop producing animation frames.
+    func prepareCursorPreferences() {
+        let folder = home.appending(path: ".cua-driver")
+        let config = folder.appending(path: "config.json")
+        let files = FileManager.default
+        do {
+            var settings: [String: JSONValue] = [:]
+            if files.fileExists(atPath: config.path) {
+                settings = try WireCoding.decode([String: JSONValue].self, from: Data(contentsOf: config))
+            }
+            guard case .object(let existing) = settings["cursor"] ?? .object([:]) else { return }
+            let defaults: [String: JSONValue] = [
+                "float": .bool(false), "rotate": .string("lean"), "halo": .bool(false),
+            ]
+            let cursor = existing.merging(defaults) { preference, _ in preference }
+            guard cursor != existing else { return }
+            settings["cursor"] = .object(cursor)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try WireCoding.encodeLine(settings).write(to: config, options: .atomic)
+        } catch {
+            Log.engine.error("Could not prepare cursor preferences: \(String(describing: error), privacy: .private)")
+        }
+    }
+
     public enum Role: String, Sendable {
         case daemon
         case proxy
@@ -73,6 +99,10 @@ public struct EngineLaunch: Sendable, Equatable {
     public func environment(_ role: Role) -> [String: String] {
         var environment = shared
         if role == .daemon {
+            // Load our signed artwork from the bundle for every session, including after relaunch.
+            let contents = executable.deletingLastPathComponent().deletingLastPathComponent()
+            environment["CUA_DRIVER_CURSOR_THEME_DIR"] = contents.appending(path: "Resources/cursors")
+                .path(percentEncoded: false)
             environment["CUA_DRIVER_PARENT_LIVENESS_STDIN"] = "1"
             environment["CUA_DRIVER_HOST_PEERS_ONLY"] = "1"
             if Log.timingEnabled { environment["FRONT_DESK_TIMING"] = "1" }

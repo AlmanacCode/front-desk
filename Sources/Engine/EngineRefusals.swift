@@ -14,8 +14,19 @@ enum EngineRefusals {
         let structured = result["structuredContent"]
         let effect = structured?["effect"]?.stringValue
         let failed = result["isError"]?.boolValue == true
+        if structured?["press_returned_error"]?.boolValue == true {
+            guard !failed, effect == "unverifiable", tool == "click", !pointClick, !explicitAction,
+                let windows = structured?["new_windows"]?.arrayValue, windows.count == 1,
+                let pid = windows[0]["pid"]?.numberValue.flatMap(Int32.init(exactly:)), pid > 0,
+                let number = windows[0]["window_id"]?.numberValue.flatMap(UInt32.init(exactly:)), number > 0
+            else { return .deliveryUnconfirmed }
+            return .verifyOpenedWindow(pid: pid, number: Int(number))
+        }
         switch effect {
         case "partial", "unknown":
+            return .deliveryUnconfirmed
+        case "no_drop" where tool == "drag":
+            // A drag session started, so the receiver already saw part of the gesture.
             return .deliveryUnconfirmed
         case "suspected_noop" where !failed && !explicitAction && checksEffect(tool):
             return .effectUnverified
@@ -26,7 +37,7 @@ enum EngineRefusals {
         default:
             guard failed || effect == "refused" || structured?["status"]?.stringValue == "refused" else {
                 if effect != "confirmed",
-                    pointClick || !explicitAction && checksEffect(tool) && effect == "unverifiable"
+                    pointClick || tool == "drag" || !explicitAction && checksEffect(tool) && effect == "unverifiable"
                 {
                     return .effectUnverified
                 }
@@ -75,6 +86,8 @@ enum EngineRefusals {
             let matches = structured?["matches"]
             let count = matches?.numberValue.map(Int.init) ?? matches?.arrayValue?.count ?? 2
             return .textAmbiguous(count: count)
+        case "screenshot_context_missing":
+            return .screenshotNeeded
         case "screen_recording_not_granted", "direct_capture_consent_required":
             return .screenAccessOff
         case "accessibility_not_granted", "permission_required":

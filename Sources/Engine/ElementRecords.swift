@@ -16,20 +16,35 @@ enum ElementRecords {
         // elements all get new IDs and old IDs answer `element_gone`.
         let snapshot = structured["snapshot_id"]?.stringValue ?? "unknown"
         let lineage = structured["engine_instance"]?.stringValue ?? "snapshot:\(snapshot):\(window.number)"
-        var children: [String: [Int]] = [:]
-        var roots: [Int] = []
+        // A control can occur more than once in the AX walk. Link each row to a parent
+        // occurrence, so revisiting the same control cannot replay its children recursively.
         let keys = rows.map { $0["element_key"]?.stringValue }
-        let known = Set(keys.compactMap { $0 })
+        var first: [String: Int] = [:]
+        for (index, key) in keys.enumerated() {
+            if let key, first[key] == nil { first[key] = index }
+        }
+        var ancestors: [(index: Int, depth: Double)] = []
+        var children: [Int: [Int]] = [:]
+        var roots: [Int] = []
         for (index, row) in rows.enumerated() {
-            if let parent = row["parent_key"]?.stringValue, known.contains(parent) {
+            let depth = row["depth"]?.numberValue
+            if let depth {
+                while let last = ancestors.last, last.depth >= depth { ancestors.removeLast() }
+            }
+            if let key = row["parent_key"]?.stringValue,
+                let parent = ancestors.last(where: { keys[$0.index] == key })?.index ?? first[key], parent != index
+            {
                 children[parent, default: []].append(index)
             } else {
                 roots.append(index)
             }
+            if let depth { ancestors.append((index, depth)) }
         }
+        var visited = 0
         func build(_ index: Int) -> Element {
+            visited += 1
             var element = self.element(rows[index], lineage: lineage)
-            if let key = keys[index] { element.children = (children[key] ?? []).map(build) }
+            if let descendants = children[index] { element.children = descendants.map(build) }
             return element
         }
         // The menu bar is reached with `menu`, not printed with every window.
@@ -42,7 +57,8 @@ enum ElementRecords {
         return WindowRead(
             window: Window(pid: window.pid, number: window.number, title: title, frame: window.frame),
             appName: structured["app_name"]?.stringValue ?? "Unknown", roots: built, lineage: lineage,
-            complete: structured["truncated"]?.boolValue != true)
+            complete: visited == rows.count && structured["truncated"]?.boolValue != true
+                && structured["observations_truncated"]?.boolValue != true)
     }
 
     static func element(_ row: JSONValue, lineage: String) -> Element {

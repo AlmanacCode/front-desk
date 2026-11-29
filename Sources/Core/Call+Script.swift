@@ -157,6 +157,12 @@ extension Call {
         case .notStarted:
             problem = ScriptError.notStarted
         }
+        // No reader remains for the final tree. The socket uses the action list and effect
+        // to mark an interrupted call after the session has been checked back in.
+        guard connected() else {
+            await handBack(&run)
+            return RunReply(output: "", ran: run.script.actions.map(\.line), problem: problem)
+        }
         var focuses = run.script.acted
         let failedFocus = run.script.failedFocus
         if let problem, Self.showsStateAfter.contains(problem.type), let failedFocus {
@@ -227,8 +233,9 @@ extension Call {
             return try await capture(&run, emit: emit)
         case .targeted(let command, let id):
             return try await answer(command, emit: true, &run, keyboardTarget: id)
-        case .apps:
-            return .done(value: .apps(apps: try await appInfos()), printed: false)
+        case .apps, .appSummaries:
+            let apps = try await appInfos(includeWindows: operation == .apps)
+            return .done(value: .apps(apps: apps), printed: false)
         case .find(let words):
             let focus = try currentFocus(run)
             let revision = try await read(try focus.openWindow(), app: focus.app, &run)
@@ -368,12 +375,12 @@ extension Call {
         await sessions.note(step, app: run.state.current?.app.name, session: session)
     }
 
-    private func appInfos() async throws -> [ScriptAppInfo] {
+    private func appInfos(includeWindows: Bool) async throws -> [ScriptAppInfo] {
         var infos: [ScriptAppInfo] = []
         for app in try await engine.apps(deadline: engineDeadline) {
             let protected = await sessions.isProtected(app)
             let windows =
-                app.isRunning && !protected
+                includeWindows && app.isRunning && !protected
                 ? try await AppFinder(engine: engine, mac: mac).windows(of: app.pid, deadline: engineDeadline)
                     .map(\.window.title) : []
             infos.append(
@@ -387,24 +394,33 @@ extension Call {
 
     /// Elements as code sees them: their fields, and their line as state text prints it.
     static func elements(_ lines: [Revision.Line], in revision: Revision) -> [ScriptElement] {
-        var byID: [ElementID: Element] = [:]
+        // Both callers supply lines in revision order. Walk to each match once and
+        // stop after the last, so a sparse search never copies the whole tree into a map.
+        var result: [ScriptElement] = []
+        result.reserveCapacity(lines.count)
         func collect(_ nodes: [Revision.Rendered]) {
             for node in nodes {
-                byID[node.id] = node.element
+                guard result.count < lines.count else { return }
+                let line = lines[result.count]
+                if node.id == line.id {
+                    let element = node.element
+                    result.append(
+                        ScriptElement(
+                            id: line.id.rawValue, role: ElementText.roleWord(element),
+                            title: element.title ?? ScriptElement.absent,
+                            description: element.description ?? ScriptElement.absent,
+                            value: element.value ?? ScriptElement.absent,
+                            placeholder: element.placeholder ?? ScriptElement.absent,
+                            help: element.help ?? ScriptElement.absent, settable: element.settable == true,
+                            states: ElementText.states(element), actions: ElementText.secondaryActions(element),
+                            parent: line.parent?.rawValue, depth: line.depth, line: line.text,
+                            identifier: element.identifier))
+                }
                 collect(node.children)
             }
         }
         collect(revision.roots)
-        return lines.compactMap { line in
-            guard let element = byID[line.id] else { return nil }
-            return ScriptElement(
-                id: line.id.rawValue, role: ElementText.roleWord(element), title: element.title ?? ScriptElement.absent,
-                description: element.description ?? ScriptElement.absent, value: element.value ?? ScriptElement.absent,
-                placeholder: element.placeholder ?? ScriptElement.absent, help: element.help ?? ScriptElement.absent,
-                settable: element.settable == true,
-                states: ElementText.states(element), actions: ElementText.secondaryActions(element),
-                parent: line.parent?.rawValue, depth: line.depth, line: line.text, identifier: element.identifier)
-        }
+        return result
     }
 
     /// Where the code stopped and which actions ran before it, in command form, so the agent knows

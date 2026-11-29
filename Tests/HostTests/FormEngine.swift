@@ -77,7 +77,8 @@ actor FormEngine: Engine {
     }
 
     func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline,
+        connected: @escaping @Sendable () -> Bool
     ) async throws(EngineError) {
         inputs.append(input)
         switch input {

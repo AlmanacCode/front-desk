@@ -22,5 +22,9 @@ public struct App: Sendable, Hashable {
         self.path = path
     }
 
+    var isGoogleChrome: Bool {
+        ["com.google.chrome", "com.google.chrome.for.testing"].contains(bundleID?.lowercased())
+    }
+
     public var isRunning: Bool { pid > 0 }
 }

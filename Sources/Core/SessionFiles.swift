@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import CryptoKit
 public import Foundation
 
 /// A session's folder of screenshots, long values and whole trees that did not fit in an output.
@@ -20,10 +21,37 @@ public struct SessionFiles: Sendable {
     /// Saves `text` and returns its path, or nil when the folder cannot be written, which the
     /// output then says instead of a path.
     public func save(_ text: String, stem: String) -> String? {
-        let file = newFile(stem, extension: "txt")
+        write(Data(text.utf8), to: newFile(stem, extension: "txt"))
+    }
+
+    /// A value's path is part of the printed tree and its diff. Keep it stable across reads
+    /// and restore the exported bytes if the file was edited or removed.
+    func saveValue(_ text: String) -> String? {
+        let data = Data(text.utf8)
+        let digest = Data(SHA256.hash(data: data)).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+            .dropLast()  // A 32-byte digest has one padding character.
+        let file = folder.appending(path: "value-\(digest).txt")
+        let path = file.path(percentEncoded: false)
+        if FileManager.default.fileExists(atPath: path) {
+            do {
+                let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                if info.isRegularFile == true, info.isSymbolicLink == false, info.fileSize == data.count,
+                    try Data(contentsOf: file) == data
+                {
+                    return path
+                }
+            } catch {
+                // An export can disappear between reads. The atomic write below recreates it.
+            }
+        }
+        return write(data, to: file)
+    }
+
+    private func write(_ data: Data, to file: URL) -> String? {
         do {
             try prepare()
-            try Data(text.utf8).write(to: file, options: .atomic)
+            try data.write(to: file, options: .atomic)
             return file.path(percentEncoded: false)
         } catch {
             Log.sessions.error("Could not save a session file: \(error, privacy: .public)")

@@ -24,7 +24,7 @@ enum ScriptArguments {
                 }
             case "apps": return .success(.apps)
             case "listApps":
-                return parsed.options(0, ["emit"]).flatMap { _ in parsed.emit(0) }.map { _ in .apps }
+                return parsed.options(0, ["emit"]).flatMap { _ in parsed.emit(0) }.map { _ in .appSummaries }
             case "end": return .success(.end)
             default: return .failure(invalid("computer.\(method) is not a function of computer."))
             }

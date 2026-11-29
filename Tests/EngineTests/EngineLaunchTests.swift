@@ -3,6 +3,7 @@
 
 import Foundation
 import Testing
+import Wire
 
 @testable import Engine
 
@@ -32,12 +33,31 @@ struct EngineLaunchTests {
         #expect(launch.environment(.proxy)["CUA_DRIVER_EMBEDDED"] == "1")
         #expect(launch.environment(.daemon)["CUA_DRIVER_PARENT_LIVENESS_STDIN"] == "1")
         #expect(launch.environment(.proxy)["CUA_DRIVER_PARENT_LIVENESS_STDIN"] == nil)
+        #expect(
+            launch.environment(.daemon)["CUA_DRIVER_CURSOR_THEME_DIR"]
+                == "/Applications/Front Desk.app/Contents/Resources/cursors")
     }
 
     @Test func theDaemonServesOnlyTheHostAndItsProxy() {
         #expect(launch.environment(.daemon)["CUA_DRIVER_HOST_PEERS_ONLY"] == "1")
         #expect(launch.environment(.daemon)["CUA_DRIVER_EMBEDDED_HOST_PID"] == "4242")
         #expect(launch.environment(.proxy)["CUA_DRIVER_HOST_PEERS_ONLY"] == nil)
+    }
+
+    @Test func cursorDefaultsKeepExistingPrivatePreferences() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let isolated = EngineLaunch(
+            executable: launch.executable, hostBundleID: launch.hostBundleID, hostPID: launch.hostPID,
+            home: folder, hostEnvironment: [:])
+        let config = folder.appending(path: ".cua-driver/config.json")
+        try FileManager.default.createDirectory(
+            at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"cursor":{"rotate":"off"},"other":true}"#.utf8).write(to: config)
+        isolated.prepareCursorPreferences()
+        let settings = try WireCoding.decode(JSONValue.self, from: Data(contentsOf: config))
+        #expect(settings["cursor"] == .object(["float": .bool(false), "rotate": .string("off"), "halo": .bool(false)]))
+        #expect(settings["other"] == .bool(true))
     }
 
     @Test func theSocketFitsSunPathUnderALongHome() {
@@ -82,5 +102,37 @@ struct EngineLaunchTests {
         #expect(environment["CUA_DRIVER_EMBEDDED_HOST_PID"] == "4242")
         #expect(environment["CUA_DRIVER_RS_HOME"] == home)
         #expect(environment["HOME"] == home)
+    }
+
+    @Test func privateHomeSeesChangesToTheSystemCaptureRecord() throws {
+        guard #available(macOS 15, *) else { return }
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appending(path: UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let privateHome = folder.appending(path: "private")
+        let userHome = folder.appending(path: "user")
+        let isolated = EngineLaunch(
+            executable: launch.executable, hostBundleID: launch.hostBundleID, hostPID: launch.hostPID,
+            home: privateHome, hostEnvironment: [:])
+        try EngineProcess.prepareHome(for: isolated, userHome: userHome)
+        try EngineProcess.prepareHome(for: isolated, userHome: userHome)
+        let path = "Library/Group Containers/group.com.apple.replayd/ScreenCaptureApprovals.plist"
+        let record = userHome.appending(path: path)
+        let visible = privateHome.appending(path: path)
+        #expect(!files.fileExists(atPath: visible.path))
+        try files.createDirectory(at: record.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("first".utf8).write(to: record)
+        #expect(try Data(contentsOf: visible) == Data("first".utf8))
+        try Data("replacement".utf8).write(to: record, options: .atomic)
+        #expect(try Data(contentsOf: visible) == Data("replacement".utf8))
+        try files.removeItem(at: record)
+        #expect(!files.fileExists(atPath: visible.path))
+        try files.removeItem(at: visible)
+        let existing = Data("existing".utf8)
+        try existing.write(to: visible)
+        #expect(throws: (any Error).self) { try EngineProcess.prepareHome(for: isolated, userHome: userHome) }
+        #expect(try Data(contentsOf: visible) == existing)
+        #expect(!files.fileExists(atPath: record.path))
     }
 }

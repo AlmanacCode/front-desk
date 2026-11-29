@@ -27,6 +27,8 @@ improve, the types are [public API](public-api.md).
 | 81 | (`user_stopped`) | The user stopped you; end the task |
 | 82 | `outcome_unknown` | It may have run; check before repeating |
 
+A background drag can return `outcome_unknown` after posting its mouse events. On an inactive macOS window, a view can consume the first mouse-down without starting a drag. Both a missed drag and a completed drag can produce this reply. Check the destination before repeating the gesture.
+
 ## Types
 
 | Type | Title | Category | Exit |
@@ -50,6 +52,7 @@ improve, the types are [public API](public-api.md).
 | <a id="window_not_open"></a>`window_not_open` | The app has no open window | `unavailable` | 69 |
 | <a id="window_not_found"></a>`window_not_found` | No window has that title | `invalid` | 64 |
 | <a id="window_not_visible"></a>`window_not_visible` | The window is not visible | `unavailable` | 69 |
+| <a id="background_drag_unavailable"></a>`background_drag_unavailable` | Background dragging is unavailable | `unavailable` | 69 |
 | <a id="needs_front"></a>`needs_front` | The app must be in front | `needs_auth` | 77 |
 | <a id="element_gone"></a>`element_gone` | The element no longer exists | `conflict` | 80 |
 | <a id="element_covered"></a>`element_covered` | A sheet covers the element | `conflict` | 80 |

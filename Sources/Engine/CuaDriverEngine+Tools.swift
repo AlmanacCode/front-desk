@@ -93,17 +93,19 @@ extension CuaDriverEngine {
             ], deadline)
         let structured = result["structuredContent"]
         guard let path = structured?["screenshot_file_path"]?.stringValue,
-            let width = structured?["screenshot_width"]?.numberValue,
-            let height = structured?["screenshot_height"]?.numberValue
+            let width = structured?["screenshot_width"]?.numberValue.flatMap(Int.init(exactly:)), width > 0,
+            let height = structured?["screenshot_height"]?.numberValue.flatMap(Int.init(exactly:)), height > 0
         else { throw .refused(.other(code: "no_screenshot")) }
-        captures[Self.windowKey(window)] = capture
-        return ScreenshotFile(path: path, width: Int(width), height: Int(height))
+        captures[nameTag, default: [:]][window] = PixelCapture(window: capture, width: width, height: height)
+        return ScreenshotFile(path: path, width: width, height: height)
     }
 
     /// The window to photograph and to send pixel input to. A sandboxed app's Open and Save panels
     /// are drawn by a panel process: the app's own window for the panel carries its elements, and
     /// the panel process's window, at the frame those elements report, carries its pixels.
     private func captureWindow(for window: Window, deadline: Deadline) async throws(EngineError) -> Window {
+        let owners = panelProcesses(window.pid)
+        guard !owners.isEmpty else { return window }
         let read = try await callTool(
             "get_window_state",
             [
@@ -114,24 +116,36 @@ extension CuaDriverEngine {
             let frame = window.frame, !Self.sameSize(rootFrame, frame)
         else { return window }
         let all = Self.listings(try await callTool("list_windows", [:], deadline))
-        return all.first {
-            $0.window.pid != window.pid && $0.window.title == window.title
-                && Self.sameSize($0.window.frame ?? frame, rootFrame)
-        }?.window ?? window
+        return Self.panelWindow(for: window, frame: rootFrame, owners: owners, in: all)
+    }
+
+    static func panelWindow(for window: Window, frame: Rect, owners: Set<Int32>, in listings: [WindowListing]) -> Window
+    {
+        let matches = listings.filter {
+            owners.contains($0.window.pid) && $0.window.title == window.title
+                && $0.window.frame.map { Self.sameSize($0, frame) } == true
+        }
+        return matches.count == 1 ? matches[0].window : window
     }
 
     private static func sameSize(_ a: Rect, _ b: Rect) -> Bool {
         abs(a.x - b.x) < 2 && abs(a.y - b.y) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
     }
 
-    static func windowKey(_ window: Window) -> String { "\(window.pid)/\(window.number)" }
-
     /// One input in the background, to the app where it is. No foreground delivery exists: the
     /// engine's `bring_to_front` is called only to give the person's own window its keyboard back.
     public func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline,
+        connected: @escaping @Sendable () -> Bool
     ) async throws(EngineError) {
-        let pixels = destination.window.map { captures[Self.windowKey($0)] ?? $0 }
+        var pixels = destination.window
+        if input.isPixel, let window = pixels, let capture = captures[nameTag]?[window] {
+            guard capture.contains(input) else { throw .refused(.outsideScreenshot(capture.width, capture.height)) }
+            if capture.window != window, try await captureWindow(for: window, deadline: deadline) != capture.window {
+                throw .refused(.notReachable)
+            }
+            pixels = capture.window
+        }
         var (tool, arguments) = EngineInputs.call(for: input, to: destination, pixels: pixels)
         if EngineInputs.skipsWindowReport(input) {
             // The host waits for AX quiet and follows newly opened windows. The detached
@@ -146,7 +160,7 @@ extension CuaDriverEngine {
         }
         _ = try await callTool(
             tool, arguments.merging(["session": .string(nameTag)]) { ours, _ in ours }, deadline,
-            mutationPID: destination.pid)
+            mutationPID: destination.pid, connected: connected)
     }
 
     /// The person's window key again. For a window that is already in front this makes it key
@@ -163,10 +177,12 @@ extension CuaDriverEngine {
             "start_session",
             [
                 "session": .string(nameTag),
-                // One soft arc that lands with a small settle, never faster than 0.6 s: calm enough to
-                // follow, quick enough not to hold the agent up.
+                "cursor_theme": .object(["theme_id": .string("frontdesk.pointer")]),
                 "cursor_motion": .object([
-                    "style": .string("spring_settle"), "timing": .string("steady"),
+                    "style": .string("spring_settle"), "timing": .string("fixed"),
+                    // A brief compression at the hotspot distinguishes a press from a move.
+                    "effects": .object(["squish": .string("on")]),
+                    "glide_duration_ms": .number(Timing.cursorGlide.timeInterval * 1000),
                     // Sessions ends the cursor when it releases the last app.
                     "idle_hide_ms": .number(0),
                 ]),
@@ -176,6 +192,7 @@ extension CuaDriverEngine {
     }
 
     public func endCursor(nameTag: String) async {
+        captures[nameTag] = nil
         do {
             _ = try await callTool("end_session", ["session": .string(nameTag)], Deadline(fromNow: Timing.engineCall))
             if Log.timingEnabled { Log.timing.info("Presence cursor retired") }

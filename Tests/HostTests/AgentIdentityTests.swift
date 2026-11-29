@@ -147,6 +147,21 @@ struct AgentIdentityTests {
         #expect(detached.name == "T3 Code")
     }
 
+    @Test(arguments: [false, true])
+    func aCallerWalkContinuesPastAnAppAndStopsAtAVerifiedAgent(hasAgent: Bool) {
+        let ancestors = [
+            process(5, "computer"), process(4, "Terminal", "Terminal"),
+            process(3, "codex", hasAgent ? "Codex" : nil), process(2, "launcher"),
+        ]
+        var inspected: [Int32] = []
+        let chain = ProcessAncestry.chain(from: 5) { pid in
+            inspected.append(pid)
+            return ancestors.first { $0.process.pid == pid }.map { ($0, pid - 1) }
+        }
+        #expect(inspected == (hasAgent ? [5, 4, 3] : [5, 4, 3, 2]))
+        #expect(AgentIdentity.resolve(chain) == AgentIdentity.resolve(ancestors))
+    }
+
     /// The real walk of this test process: it reaches past the test runner to a shell or an app,
     /// and every process in it has a start time.
     @Test func theRealWalkReadsThisProcessAndItsParents() {

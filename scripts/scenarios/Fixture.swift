@@ -13,6 +13,7 @@ func write(_ value: String, to url: URL) {
 }
 
 final class Canvas: NSView {
+    var acceptsInactivePress = false
     var clicks = 0
     var drags = 0
     private var down: NSPoint?
@@ -20,6 +21,10 @@ final class Canvas: NSView {
     override func draw(_ rect: NSRect) {
         NSColor.systemBlue.setFill()
         bounds.fill()
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        acceptsInactivePress || super.acceptsFirstMouse(for: event)
     }
 
     override func mouseDown(with event: NSEvent) { down = event.locationInWindow }
@@ -207,6 +212,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
             return event
         }
         add("Alpha")
+        if mode == "first-mouse" { pads["Alpha"]?.canvas.acceptsInactivePress = true }
         if mode == "two" { add("Beta") }
         if mode == "web" { pads["Alpha"]?.showWeb(directory: directory) }
         if mode == "rows" { pads["Alpha"]?.showRows() }

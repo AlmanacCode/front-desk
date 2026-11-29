@@ -100,9 +100,11 @@ public struct Call: Sendable {
         var exports: [ScreenshotFile] = []
         /// How long this call has waited for the user so far; the shell's cap covers the whole call.
         var waited: Duration = .zero
-        /// Each app's window numbers just before the call's first input to it, so the output can
-        /// follow a window or sheet the call opened.
+        /// Windows present before input to the selected target. Explicit selection starts a new
+        /// baseline so an earlier action's window cannot redirect a later command.
         var windowsBefore: [Int32: Set<Int>] = [:]
+        /// Window numbers immediately before this Import, including windows an earlier batch line opened.
+        var windowsBeforeImport: Set<Int> = []
         var script = ScriptProgress()
         /// Where this call's time went, for the `timing` log.
         var trace = CallTrace()
@@ -158,6 +160,7 @@ public struct Call: Sendable {
             let picking = clock.now()
             let window = try await finder.frontWindow(of: app, deadline: deadline)
             run.trace.add("window-selection", since: picking, now: clock.now())
+            run.windowsBefore[app.pid] = nil
             run.state.apps[app.pid] = app
             run.state.current = SessionState.Focus(app: app, window: window)
             run.printState = true
@@ -168,6 +171,7 @@ public struct Call: Sendable {
         case .window(let title):
             let current = try currentFocus(run)
             let window = try await finder.window(titled: title, of: current.app, deadline: deadline)
+            run.windowsBefore[current.app.pid] = nil
             run.state.current = SessionState.Focus(app: current.app, window: window)
             run.printState = true
             run.printFull = run.printFull || run.state.baselines[window] == nil
@@ -280,10 +284,13 @@ public struct Call: Sendable {
     }
 
     private func cutValue(_ value: String) -> String {
-        guard value.count > Limits.valueCharacters else { return value }
-        let kept = String(value.prefix(Limits.valueCharacters))
-        let rest = StateText.count(value.count - Limits.valueCharacters)
-        let place = files.save(value, stem: "value").map { "whole value in \($0)" } ?? "the rest could not be saved"
+        guard value.utf8.count > Limits.valueCharacters,
+            let boundary = value.index(value.startIndex, offsetBy: Limits.valueCharacters, limitedBy: value.endIndex),
+            boundary != value.endIndex
+        else { return value }
+        let kept = value[..<boundary]
+        let rest = StateText.count(value[boundary...].count)
+        let place = files.saveValue(value).map { "whole value in \($0)" } ?? "the rest could not be saved"
         return "\(kept)…[+\(rest) characters; \(place)]"
     }
 

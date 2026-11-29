@@ -29,6 +29,10 @@ actor ScriptedEngine: Engine {
     private var deferredTitle: String?
     private var deferTitleOnInput = false
     var windowReads = 0
+    var treeReads = 0
+    private var partialAfter: Int?
+
+    func returningPartialReads(afterInputs count: Int) { partialAfter = count }
     var lastReadBudget = Duration.zero
     var launched: [App] = []
     var cursors: [String] = []
@@ -37,6 +41,9 @@ actor ScriptedEngine: Engine {
     /// How every background input is refused, with nothing done, while set.
     var backgroundRefusal: EngineError.Refusal?
     var refusesInserts = false
+    private var ignoresTyping = false
+
+    func ignoringTyping() { ignoresTyping = true }
     /// Name tags whose cursor was ended: like the real engine, calls carrying one are refused until
     /// its cursor starts again.
     var ended: Set<String> = []
@@ -90,6 +97,14 @@ actor ScriptedEngine: Engine {
     /// A window the next input opens, in front of the others.
     var opensOnNextInput: WindowListing?
 
+    private var scheduledWindows: [Int: [WindowListing]] = [:]
+    private var windowRoots: [Window: Element] = [:]
+
+    func opening(_ window: WindowListing, onInput index: Int, root: Element) {
+        scheduledWindows[index, default: []].append(window)
+        windowRoots[window.window] = root
+    }
+
     func listingAlso(_ windows: [WindowListing]) { others = windows }
     func opening(_ window: WindowListing) { opensOnNextInput = window }
 
@@ -105,6 +120,7 @@ actor ScriptedEngine: Engine {
     }
 
     func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
+        treeReads += 1
         lastReadBudget = deadline.remaining
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
         if mainClosed, window.number == self.window.number { throw .refused(.windowGone) }
@@ -126,7 +142,7 @@ actor ScriptedEngine: Engine {
                 role: "AXWindow", identity: ElementIdentity("window-\(window.number)"),
                 roleDescription: "standard window",
                 title: window.title)
-            return WindowRead(window: window, appName: "Notes", roots: [other], lineage: "one")
+            return WindowRead(window: window, appName: "Notes", roots: [windowRoots[window] ?? other], lineage: "one")
         }
         defer {
             if let deferredTitle {
@@ -137,7 +153,9 @@ actor ScriptedEngine: Engine {
         let shown = observedTitle.map {
             Window(pid: window.pid, number: window.number, title: $0, frame: window.frame)
         }
-        return WindowRead(window: shown ?? self.window, appName: "Notes", roots: [root], lineage: "one")
+        return WindowRead(
+            window: shown ?? self.window, appName: "Notes", roots: [root], lineage: "one",
+            complete: partialAfter.map { inputs.count < $0 } ?? true)
     }
 
     func screenshot(
@@ -147,7 +165,8 @@ actor ScriptedEngine: Engine {
     }
 
     func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline,
+        connected: @escaping @Sendable () -> Bool
     ) async throws(EngineError) {
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
         if let backgroundRefusal { throw .refused(backgroundRefusal) }
@@ -167,7 +186,7 @@ actor ScriptedEngine: Engine {
             self.pendingSheet = nil
         }
         let result = failure.flatMap { $0.index == inputs.count ? $0.error : nil }
-        if let result, result != .effectUnverified { throw result }
+        if let result, !result.needsObservation { throw result }
         if let nextTitle {
             if deferTitleOnInput {
                 deferredTitle = nextTitle
@@ -176,12 +195,13 @@ actor ScriptedEngine: Engine {
             }
             self.nextTitle = nil
         }
+        others += scheduledWindows.removeValue(forKey: inputs.count) ?? []
         if let opened = opensOnNextInput {
             opensOnNextInput = nil
             others.append(opened)
         }
         if case .setValue(_, let text) = input { value = text }
-        if case .type(let text) = input { value += text }
+        if case .type(let text) = input, !ignoresTyping { value += text }
         if case .insert(let text) = input { value += text }
         if let result { throw result }
         if let stop = stopDuringNextInput {
@@ -282,7 +302,7 @@ extension MacAccess {
     /// A Mac with nothing focused, an unlocked screen and a user who does nothing.
     static func calm() -> MacAccess {
         MacAccess(
-            focus: { _ in .none }, focusedWindow: { _ in nil }, watchSettle: { _ in SettleWait { _ in } },
+            focus: { _ in .none }, focusedWindow: { _ in nil }, watchSettle: { _, _ in SettleWait { _ in } },
             keyboard: FakeKeyboard().keyboard,
             macState: { MacState(screen: .unlocked, secureInput: .off) }, lastUserInput: { _ in nil },
             lastUserInputAnywhere: { nil },

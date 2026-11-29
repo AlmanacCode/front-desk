@@ -15,7 +15,8 @@ If the `computer` command is not found, tell the user that Front Desk is not ins
 
 1. `computer app Slack` picks the app and prints its window. Each element line starts with an ID.
 2. Act with IDs: `computer click 14`. Every action prints what changed, so you don't need a
-   separate `state` after it. Some results never show in the tree (a download, an image, a
+   separate `state` after it. If the reply shows work in progress, use `computer state` to
+   check for completion before taking the next action. Some results never show in the tree (a download, an image, a
    canvas); check those with `computer screenshot`.
 3. Before you finish, check that the output shows the result the user asked for. An attempted
    action is not a finished one. Then stop and answer. There is nothing to clean up: when you go

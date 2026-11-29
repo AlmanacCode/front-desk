@@ -6,15 +6,14 @@ import Foundation
 import Wire
 
 /// The CLI's side of the socket: finds the host this CLI was installed with, starts it through
-/// LaunchServices when it is not running, says `hello`, and sends requests. Stateless: every run
-/// of `computer` opens one connection and closes it.
+/// LaunchServices when it is not running, and says `hello` on each new connection.
 struct HostClient {
     let app: AppInstall
     let deadline: Deadline
     let shell: AgentShell
 
     /// Connects and says `hello`. Starts Front Desk if needed, unless the user quit it.
-    func connect() async -> Result<HostConnection, Problem> {
+    func connect(reusing existing: HostConnection? = nil) async -> Result<HostConnection, Problem> {
         // Even a background open can make Gatekeeper present consent for a download.
         guard InstalledApp.isAllowed(app.bundle) else {
             return .failure(
@@ -26,6 +25,7 @@ struct HostClient {
         guard !FileManager.default.fileExists(atPath: paths.quitMarker.path(percentEncoded: false)) else {
             return .failure(Self.userQuit)
         }
+        if let existing, existing.renew(until: deadline) { return .success(existing) }
         guard let address = UnixSocketAddress(paths.socket) else {
             return .failure(
                 Problem(
@@ -35,7 +35,7 @@ struct HostClient {
                 ))
         }
 
-        let launchLock = Self.launchLock(paths)
+        var launchLock: Int32?
         defer { if let launchLock { close(launchLock) } }
         var launched = false
         var attempt = 0
@@ -46,6 +46,8 @@ struct HostClient {
             case .refusedBySandbox:
                 return .failure(sandboxBlocked)
             case .notListening:
+                // A running host needs only the socket. Coordinate startup after the first miss.
+                if launchLock == nil { launchLock = Self.launchLock(paths) }
                 if !launched, let launchLock, flock(launchLock, LOCK_EX | LOCK_NB) == 0 {
                     launched = true
                     guard hostHasLock(paths) || launchHost() else { return .failure(Self.notRunning) }

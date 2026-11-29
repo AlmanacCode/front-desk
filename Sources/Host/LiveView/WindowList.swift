@@ -14,6 +14,20 @@ enum WindowList {
         listed(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID))
     }
 
+    /// Include panels at other levels. A new panel can be the result of a background action.
+    static func onScreenNumbers(of pid: Int32) -> Set<Int> {
+        guard
+            let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [NSDictionary]
+        else { return [] }
+        var numbers = Set<Int>()
+        for row in rows where row[kCGWindowOwnerPID] as? Int32 == pid {
+            guard let number = row[kCGWindowNumber] as? Int else { return [] }
+            numbers.insert(number)
+        }
+        return numbers
+    }
+
     /// The receiving window's process, without scanning other windows.
     static func owner(of number: CGWindowID) -> Int32? {
         let rows = CGWindowListCopyWindowInfo([.optionIncludingWindow], number) as? [NSDictionary]

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Core
+import Testing
+import Wire
+
+@testable import Host
+
+struct SettleScheduleTests {
+    @Test func anExpiredRequestDoesNotStartObservation() {
+        #expect(SettleWatch(pid: 0, deadline: Deadline(millisecondsSince1970: 0)) == nil)
+    }
+
+    @Test func liveUpdatesUseTheObservedCadenceWithoutDiscardingOtherChanges() {
+        let start = ContinuousClock.now
+        var schedule = SettleSchedule()
+        #expect(schedule.quietUntil == nil)
+        schedule.record(at: start, liveRegion: true)
+        #expect(schedule.quietUntil == start + Timing.liveRegionQuiet)
+        schedule.record(at: start + .milliseconds(110), liveRegion: true)
+        #expect(schedule.quietUntil == start + .milliseconds(110) + Timing.settleQuiet)
+        schedule.record(at: start + .milliseconds(300), liveRegion: false)
+        #expect(schedule.quietUntil == start + .milliseconds(300) + Timing.settleQuiet)
+        schedule.record(at: start + .milliseconds(1110), liveRegion: true)
+        schedule.record(at: start + .milliseconds(1150), liveRegion: false)
+        #expect(schedule.quietUntil == start + .milliseconds(1110) + Timing.liveRegionQuiet)
+    }
+}

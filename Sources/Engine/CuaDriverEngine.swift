@@ -21,9 +21,14 @@ public actor CuaDriverEngine: Engine {
     private var pending: [Int: PendingCall] = [:]
     /// The window each window's latest screenshot was taken of (a panel process's, for a sandboxed
     /// app's Open and Save panels), so pixel input lands where the agent looked.
-    var captures: [String: Window] = [:]
+    var captures: [String: [Window: PixelCapture]] = [:]
+    let panelProcesses: @Sendable (Int32) -> Set<Int32>
 
-    public init(launch: EngineLaunch, pidFile: EnginePIDFile) {
+    public init(
+        launch: EngineLaunch, pidFile: EnginePIDFile,
+        panelProcesses: @escaping @Sendable (Int32) -> Set<Int32> = { _ in [] }
+    ) {
+        self.panelProcesses = panelProcesses
         self.launch = launch
         self.pidFile = pidFile
     }
@@ -72,7 +77,8 @@ public actor CuaDriverEngine: Engine {
     /// Calls one tool. A refusal (`isError`, or an action result whose effect is `refused`) is
     /// thrown as `.refused`, classified once from the tool's error code.
     func callTool(
-        _ name: String, _ arguments: [String: JSONValue], _ deadline: Deadline, mutationPID: Int32? = nil
+        _ name: String, _ arguments: [String: JSONValue], _ deadline: Deadline, mutationPID: Int32? = nil,
+        connected: (@Sendable () -> Bool)? = nil
     ) async throws(EngineError) -> JSONValue {
         let started = ContinuousClock.now
         var stages = ""
@@ -98,7 +104,7 @@ public actor CuaDriverEngine: Engine {
         do {
             result = try await request(
                 "tools/call", MCP.toolCall(name, arguments: arguments), on: generation, by: operationDeadline,
-                mutationPID: mutationPID)
+                mutationPID: mutationPID, connected: connected)
         } catch .crashed where mutationPID == nil {
             throw .appUnavailable
         }
@@ -139,7 +145,7 @@ public actor CuaDriverEngine: Engine {
     /// its reply arrives: the native operation may still be in progress and must not be replayed.
     private func request(
         _ method: String, _ params: JSONValue, on generation: Generation, by deadline: Deadline,
-        mutationPID: Int32? = nil
+        mutationPID: Int32? = nil, connected: (@Sendable () -> Bool)? = nil
     ) async throws(EngineError) -> JSONValue {
         lastRequestID += 1
         let id = lastRequestID
@@ -151,6 +157,11 @@ public actor CuaDriverEngine: Engine {
         }
         do {
             return try await withCheckedThrowingContinuation { continuation in
+                // Panel resolution and a cold handshake can suspend after the host checked the caller.
+                if let connected, !connected() {
+                    continuation.resume(throwing: EngineError.refused(.callerLeft))
+                    return
+                }
                 pending[id] = PendingCall(
                     generation: generation.number,
                     mutationPID: mutationPID,
@@ -316,6 +327,7 @@ public actor CuaDriverEngine: Engine {
 
     private func end(_ generation: Generation, failing error: EngineError, countsAsFailure: Bool) {
         guard self.generation?.number == generation.number else { return }
+        captures.removeAll()
         self.generation = nil
         generation.process.terminate()
         generation.daemon.terminate()

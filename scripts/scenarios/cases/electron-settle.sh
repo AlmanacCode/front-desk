@@ -37,9 +37,12 @@ function statusText(index, call) {
 }
 </script>
 HTML
-"$executable" "$work/electron/main.cjs" >"$work/electron.log" 2>&1 &
+# Enable the renderer tree from startup so macOS can observe its live status region.
+"$executable" --force-renderer-accessibility "$work/electron/main.cjs" >"$work/electron.log" 2>&1 &
 pids+=("$!")
-electron_ready() { invoke app "$electron" && invoke window "$title" && grep -Fq "$title" "$out"; }
+electron_ready() {
+  invoke app "$electron" && invoke window "$title" && invoke state --full && grep -Fq "Open Sample Workspace" "$out"
+}
 within electron_ready
 id "Open Sample Workspace"
 started=$SECONDS
