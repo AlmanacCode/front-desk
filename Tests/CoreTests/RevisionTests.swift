@@ -50,6 +50,18 @@ struct RevisionTests {
         #expect(ids(second) == ["w": 0, "a": 1, "new": 3, "b": 2])
     }
 
+    @Test func lookupsReadTheRequestedRevisionAfterAnInsertion() {
+        var counter = ElementIDs(startingAt: 1_000_000)
+        let first = Revision(read([group("w", [button("a"), button("b")])]), previous: nil, ids: &counter)
+        let second = Revision(
+            read([group("w", [button("new"), button("a", "Updated"), button("b")])]), previous: first, ids: &counter)
+        let retained = ElementID(1_000_001)
+        #expect(first.element(retained)?.element.title == "a")
+        #expect(second.element(retained)?.element.title == "Updated")
+        #expect(first.element(ElementID(1_000_003)) == nil)
+        #expect(second.element(ElementID(1_000_003))?.element.title == "new")
+    }
+
     @Test func aRemovedIDIsNeverGivenAgain() {
         var counter = ElementIDs()
         let first = Revision(read([group("w", [button("a"), button("b")])]), previous: nil, ids: &counter)
