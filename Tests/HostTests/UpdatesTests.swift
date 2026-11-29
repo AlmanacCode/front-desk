@@ -10,20 +10,31 @@ import Testing
 @MainActor
 struct UpdatesTests {
     @Test func installsAtOnceWhenNoAgentIsWorking() {
-        let updates = Updates()
+        let marker = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { Updates.clearMarker(marker) }
+        let updates = Updates(marker: marker)
         var installs = 0
         updates.agentsWorking(false)
-        updates.hold { installs += 1 }
+        updates.hold {
+            #expect(FileManager.default.fileExists(atPath: marker.path))
+            installs += 1
+        }
         #expect(installs == 1)
     }
 
     @Test func waitsForTheFirstSweepWithNoAgentWorking() {
-        let updates = Updates()
+        let marker = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { Updates.clearMarker(marker) }
+        let updates = Updates(marker: marker)
         var installs = 0
         updates.agentsWorking(true)
-        updates.hold { installs += 1 }
+        updates.hold {
+            #expect(FileManager.default.fileExists(atPath: marker.path))
+            installs += 1
+        }
         updates.agentsWorking(true)
         #expect(installs == 0)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
         updates.agentsWorking(false)
         updates.agentsWorking(false)
         #expect(installs == 1)

@@ -15,7 +15,10 @@ public enum AskReason: String, Sendable, Codable, CaseIterable {
     /// The input takes effect only with its app in front, which Front Desk never does for an agent.
     case front
 
-    /// The reasons `computer ask` takes; `front` is Front Desk's own.
+    /// Opening a downloaded app for the first time can ask for approval from the person.
+    case firstOpen = "first-open"
+
+    /// The reasons `computer ask` takes. The remaining reasons are Front Desk's own.
     public static let agentReasons: [AskReason] = [.signIn, .captcha, .payment, .step]
 
     /// While the person handles one of these, nobody reads or captures the window: they may type a
@@ -23,7 +26,7 @@ public enum AskReason: String, Sendable, Codable, CaseIterable {
     public var isPrivate: Bool {
         switch self {
         case .signIn, .payment: true
-        case .captcha, .step, .front: false
+        case .captcha, .step, .front, .firstOpen: false
         }
     }
 }

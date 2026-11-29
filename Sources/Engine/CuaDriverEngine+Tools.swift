@@ -72,6 +72,7 @@ extension CuaDriverEngine {
     ) async throws(EngineError) -> ScreenshotFile {
         let capture = try await captureWindow(for: window, deadline: deadline)
         guard !PrivateText.containsSecret(capture.title) else { throw .refused(.screenshotTitleRedacted) }
+        let geometry = ScreenshotTarget.Frame.current(capture)
         let result = try await callTool(
             "get_window_state",
             [
@@ -86,7 +87,9 @@ extension CuaDriverEngine {
             let width = structured?["screenshot_width"]?.numberValue,
             let height = structured?["screenshot_height"]?.numberValue
         else { throw .refused(.other(code: "no_screenshot")) }
-        captures[Self.windowKey(window)] = capture
+        let current = ScreenshotTarget.Frame.current(capture)
+        captures[nameTag, default: [:]][window] = ScreenshotTarget(
+            window: capture, geometry: geometry == current ? geometry : nil)
         return ScreenshotFile(path: path, width: Int(width), height: Int(height))
     }
 
@@ -120,15 +123,14 @@ extension CuaDriverEngine {
         abs(a.x - b.x) < 2 && abs(a.y - b.y) < 2 && abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2
     }
 
-    static func windowKey(_ window: Window) -> String { "\(window.pid)/\(window.number)" }
-
     /// One input in the background, to the app where it is. No foreground delivery exists: the
     /// engine's `bring_to_front` is called only to give the person's own window its keyboard back.
     public func perform(
         _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
     ) async throws(EngineError) {
-        let pixels = destination.window.map { captures[Self.windowKey($0)] ?? $0 }
-        var (tool, arguments) = EngineInputs.call(for: input, to: destination, pixels: pixels)
+        let screenshot = input.isPixel ? destination.window.flatMap { captures[nameTag]?[$0] } : nil
+        if input.isPixel, screenshot == nil { throw .refused(.screenshotContextMissing) }
+        var (tool, arguments) = EngineInputs.call(for: input, to: destination, pixels: screenshot?.window)
         if EngineInputs.skipsWindowReport(input) {
             // The host waits for AX quiet and follows newly opened windows. The detached
             // observation still protects against an app stealing foreground focus.
@@ -142,7 +144,7 @@ extension CuaDriverEngine {
         }
         _ = try await callTool(
             tool, arguments.merging(["session": .string(nameTag)]) { ours, _ in ours }, deadline,
-            mutationPID: destination.pid)
+            mutationPID: destination.pid, screenshot: screenshot)
     }
 
     /// The person's window key again. For a window that is already in front this makes it key
@@ -172,6 +174,7 @@ extension CuaDriverEngine {
     }
 
     public func endCursor(nameTag: String) async {
+        captures.removeValue(forKey: nameTag)
         do {
             _ = try await callTool("end_session", ["session": .string(nameTag)], Deadline(fromNow: Timing.engineCall))
             if Log.timingEnabled { Log.timing.info("Presence cursor retired") }

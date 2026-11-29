@@ -26,6 +26,9 @@ public struct HostPaths: Sendable, Equatable {
     /// Present while the user has quit Front Desk. The CLI never starts the host while it exists.
     public var quitMarker: URL { supportDirectory.appending(path: "quit") }
 
+    /// Present from when Sparkle begins restarting Front Desk until the new socket is ready.
+    public var updatingMarker: URL { supportDirectory.appending(path: "updating") }
+
     /// The agents the user stopped, so a Stop outlives a host restart.
     public var stopMarks: URL { supportDirectory.appending(path: "stops.json") }
 

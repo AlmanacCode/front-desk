@@ -123,6 +123,9 @@ extension Call {
     private func doneSignal(
         _ ask: Ask, turn: ContinuousClock.Instant?, _ watch: inout DoneWatch
     ) async -> Ask.Done? {
+        if ask.reason == .firstOpen {
+            return await mac.unapprovedLaunchPath(ask.app) == nil ? .appCanOpen : nil
+        }
         guard let window = ask.window else { return nil }
         if mac.windowExists(window) == false { return .windowClosed }
         let now = clock.now()
@@ -193,6 +196,9 @@ extension Call {
         case .signIn, .payment:
             let what = ask.reason == .signIn ? "signing in to \(ask.app.name)" : "the payment details"
             return "The person finished \(what) (\(took)). Front Desk did not look while they typed."
+        case .firstOpen:
+            return
+                "The person answered the first-open request for \(ask.app.name) (\(took)). Run your `computer app` command again."
         case .front:
             return "The person finished the step in \(ask.app.name) (\(took)). Your command did not run again: "
                 + "check the state below before you go on."
@@ -202,8 +208,13 @@ extension Call {
     }
 
     /// A refusal that only the person can get past becomes an ask: the app must be in front, or
-    /// the command would type into a password field. Every other error is returned as it is.
+    /// the command would type into a password field, or macOS may ask for first-open approval.
     func askedIfNeeded(_ error: any Error, _ command: Command?, line: Int?, _ run: inout Progress) async -> any Error {
+        if case CallError.appNeedsOpen(let app) = error {
+            let ask = await sessions.openAsk(
+                session, reason: .firstOpen, app: app, window: nil, untilGone: nil, at: clock.now())
+            return AskError.asked(ask, because: .firstOpen(line: line))
+        }
         let need: AskError.Need
         switch error {
         case CallError.needsFront, EngineError.refused(.needsForeground), EngineError.refused(.notReachable):

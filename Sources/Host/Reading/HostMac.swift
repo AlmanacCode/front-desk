@@ -69,6 +69,9 @@ enum HostMac {
                 guard let any = CGEventType(rawValue: ~0) else { return nil }
                 let seconds = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: any)
                 return seconds.isFinite && seconds >= 0 ? .milliseconds(Int(seconds * 1000)) : nil
+            },
+            unapprovedLaunchPath: { app in
+                await MainActor.run { FirstOpen.unapprovedPath(app) }
             })
     }
 }

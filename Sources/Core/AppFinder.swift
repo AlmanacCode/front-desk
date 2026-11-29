@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import Foundation
 public import Wire
 
 /// Finds the app an agent names and the window it means.
@@ -30,6 +31,25 @@ public struct AppFinder: Sendable {
             try await vet(app)
             return (app, false, nil)
         }
+        if name.hasPrefix("/") {
+            let path = URL(filePath: name).resolvingSymlinksInPath().standardizedFileURL
+            guard let bundleName = DisplayName.bundleName(ofPath: path.path),
+                let bundle = Bundle(url: path), let id = bundle.bundleIdentifier,
+                let executable = bundle.executableURL, FileManager.default.isExecutableFile(atPath: executable.path)
+            else { throw CallError.appPathNotFound(name) }
+            let app =
+                running.first {
+                    guard let runningPath = $0.path else { return false }
+                    return URL(filePath: runningPath).resolvingSymlinksInPath().standardizedFileURL.path == path.path
+                }
+                ?? App(
+                    pid: App.notRunning,
+                    name: bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+                        ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? bundleName,
+                    bundleID: id, path: path.path)
+            try await vet(app)
+            return try await open(app)
+        }
         var candidates = matches(name, among: running, checkBundleName: false)
         if candidates.count == 1, let app = candidates.first {
             try await vet(app)
@@ -45,10 +65,7 @@ public struct AppFinder: Sendable {
                 throw CallError.appAmbiguous(name: name, choices: choices)
             }
             try await vet(first)
-            if !first.isRunning {
-                if await mac.opensInFront(first) { throw CallError.opensInFront(app: first.name) }
-                return (try await mac.launch(first), true, nil)
-            }
+            if !first.isRunning { return try await open(first) }
             if candidates.count > 1 {
                 for app in candidates {
                     try await vet(app)
@@ -72,6 +89,16 @@ public struct AppFinder: Sendable {
         }
         try await vet(app)
         return (app, false, window)
+    }
+
+    private func open(_ app: App) async throws -> (app: App, launched: Bool, window: Window?) {
+        if app.isRunning { return (app, false, nil) }
+        if let unapprovedPath = await mac.unapprovedLaunchPath(app) {
+            throw CallError.appNeedsOpen(
+                App(pid: app.pid, name: app.name, bundleID: app.bundleID, path: unapprovedPath))
+        }
+        if await mac.opensInFront(app) { throw CallError.opensInFront(app: app.name) }
+        return (try await mac.launch(app), true, nil)
     }
 
     func catalog(deadline: Deadline) async throws -> [App] {

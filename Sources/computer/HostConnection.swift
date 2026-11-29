@@ -57,8 +57,26 @@ final class HostConnection {
         } catch {
             return .failure(Self.broken)
         }
-        guard applyDeadline(deadline), Descriptor(descriptor).writeAll(line), let reply = readLine() else {
+        let sleep = SleepTiming()
+        guard applyDeadline(deadline) else {
             failed = true
+            return .failure(Self.broken)
+        }
+        guard Descriptor(descriptor).writeAll(line), let reply = readLine() else {
+            failed = true
+            if sleep.slept {
+                let canChangeApp: Bool
+                switch request {
+                case .evaluate: canChangeApp = true
+                case .run(let run):
+                    canChangeApp = run.lines.contains { line in
+                        if case .app = line.command { return true }
+                        return line.command.acts
+                    }
+                default: canChangeApp = false
+                }
+                return .failure(.interruptedBySleep(effect: canChangeApp ? .unknown : .none))
+            }
             return .failure(Self.broken)
         }
         do {

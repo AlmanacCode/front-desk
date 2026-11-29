@@ -131,6 +131,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         let gate = SetupGate(setup: setup, card: card)
         self.setup = setup
         startSocket(setup: setup, access: .gate(gate))
+        if socket != nil { Updates.clearMarker(paths.updatingMarker) }
         let menu = StatusMenu(
             model: model,
             actions: StatusMenu.Actions(
@@ -202,7 +203,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         front.start()
         let askDesk = AskDesk(sessions: sessions, liveView: liveView, notices: askNotices, front: front)
         self.askDesk = askDesk
-        updates = Updates.start()
+        updates = Updates.start(paths: paths)
         watchActivity()
         refreshSwitches(at: .now)
         Task { [weak self, model, sessions, engine, liveView, askDesk] in

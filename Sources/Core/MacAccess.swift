@@ -45,6 +45,9 @@ public struct MacAccess: Sendable {
     /// The ordinary windows WindowServer currently draws for this app.
     public var onScreenWindows: @Sendable (_ pid: Int32) -> Set<Int>
 
+    /// The bundle path macOS still needs the person to open once, if any.
+    public var unapprovedLaunchPath: @Sendable (_ app: App) async -> String?
+
     /// Ordinary apps already running, without searching installed bundles.
     public var runningApps: @Sendable () async -> [App]
 
@@ -89,8 +92,10 @@ public struct MacAccess: Sendable {
         onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] },
         screenProblem: @escaping @Sendable () async -> Problem? = { nil },
         clipboard: Clipboard = .untouched,
-        personIdle: @escaping @Sendable () -> Duration? = { nil }
+        personIdle: @escaping @Sendable () -> Duration? = { nil },
+        unapprovedLaunchPath: @escaping @Sendable (App) async -> String? = { _ in nil }
     ) {
+        self.unapprovedLaunchPath = unapprovedLaunchPath
         self.focus = focus
         self.focusedWindow = focusedWindow
         self.watchSettle = watchSettle

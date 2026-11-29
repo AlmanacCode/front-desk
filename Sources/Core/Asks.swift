@@ -35,8 +35,8 @@ public struct Asks: Sendable {
         untilGone: Ask.Gone? = nil, step: String? = nil, says: String? = nil, at now: ContinuousClock.Instant
     ) -> Ask {
         if let index = all.firstIndex(where: {
-            $0.session == session && $0.isOpen && $0.reason == reason && $0.app.pid == app.pid
-                && $0.window == window
+            $0.session == session && $0.isOpen && $0.reason == reason
+                && ($0.app.isRunning ? $0.app.pid == app.pid : $0.app == app) && $0.window == window
         }) {
             all[index].lastWaited = now
             return all[index]

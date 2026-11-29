@@ -49,6 +49,7 @@ public enum EngineError: Error, Sendable, Equatable {
         case screenAccessOff
         case screenshotContextMissing
         case screenshotTitleRedacted
+        case screenshotStale
         case permissionMissing
         /// The screen is locked or asleep.
         case screenLocked
@@ -107,6 +108,11 @@ public enum EngineError: Error, Sendable, Equatable {
             CallError.screenshotTitleRedacted.problem
         case .refused(.screenAccessOff):
             .screenAccessOff
+        case .refused(.screenshotStale):
+            Problem(
+                .screenshotStale,
+                detail: "The screenshot is missing or its window or display changed, so no input was sent. "
+                    + "Take a fresh screenshot with `computer screenshot`.")
         case .refused(.permissionMissing):
             Problem(
                 .permissionMissing,

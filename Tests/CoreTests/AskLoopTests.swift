@@ -125,6 +125,32 @@ struct AskLoopTests {
         #expect(asked.problem?.context["person"] == nil)
     }
 
+    @Test func firstOpenAsksWithoutStartingOrSelectingTheAppAndWaitsForApproval() async throws {
+        let engine = ScriptedEngine()
+        let app = App(pid: App.notRunning, name: "Download", bundleID: "test.download", path: "/tmp/Download.app")
+        await engine.adding([app])
+        let sessions = sessions()
+        var mac = FakeUser(clock: clock).mac
+        mac.unapprovedLaunchPath = { $0.path }
+        let command = Command.app(name: "Download")
+        let reply = await run("app Download", command, engine: engine, sessions: sessions, mac: mac)
+        let id = try #require(askID(reply))
+        #expect(reply.problem?.type == .waitingForPerson)
+        #expect(reply.problem?.effect == Problem.Effect.none)
+        #expect(reply.problem?.context["reason"] == .string("first-open"))
+        let ask = try #require(await sessions.ask(id))
+        #expect(ask.window == nil)
+        #expect(ask.app == app)
+        #expect(await engine.launched.isEmpty)
+
+        mac.unapprovedLaunchPath = { _ in nil }
+        let waited = await run(
+            "wait", .wait(ask: id, seconds: nil), engine: engine, sessions: sessions, mac: mac)
+        #expect(waited.problem == nil)
+        #expect(waited.output.contains("Run your `computer app` command again."))
+        #expect(await engine.launched.isEmpty)
+    }
+
     @Test func waitReturnsStillWaitingAtTheShellsCap() async throws {
         let engine = ScriptedEngine()
         let sessions = sessions()

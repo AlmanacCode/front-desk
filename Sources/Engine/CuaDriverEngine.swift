@@ -21,7 +21,7 @@ public actor CuaDriverEngine: Engine {
     private var pending: [Int: PendingCall] = [:]
     /// The window each window's latest screenshot was taken of (a panel process's, for a sandboxed
     /// app's Open and Save panels), so pixel input lands where the agent looked.
-    var captures: [String: Window] = [:]
+    var captures: [String: [Window: ScreenshotTarget]] = [:]
 
     public init(launch: EngineLaunch, pidFile: EnginePIDFile) {
         self.launch = launch
@@ -65,6 +65,7 @@ public actor CuaDriverEngine: Engine {
 
     /// Ends the current generation, for a host that is quitting.
     public func shutdown() {
+        captures.removeAll()
         guard let generation else { return }
         end(generation, failing: .crashed, countsAsFailure: false)
     }
@@ -72,7 +73,8 @@ public actor CuaDriverEngine: Engine {
     /// Calls one tool. A refusal (`isError`, or an action result whose effect is `refused`) is
     /// thrown as `.refused`, classified once from the tool's error code.
     func callTool(
-        _ name: String, _ arguments: [String: JSONValue], _ deadline: Deadline, mutationPID: Int32? = nil
+        _ name: String, _ arguments: [String: JSONValue], _ deadline: Deadline, mutationPID: Int32? = nil,
+        screenshot: ScreenshotTarget? = nil
     ) async throws(EngineError) -> JSONValue {
         let started = ContinuousClock.now
         var stages = ""
@@ -93,6 +95,9 @@ public actor CuaDriverEngine: Engine {
         guard operationDeadline.remaining > .zero else { throw .appUnavailable }
         if let mutationPID, pending.values.contains(where: { $0.mutationPID == mutationPID }) {
             throw .appUnavailable
+        }
+        if let screenshot, !screenshot.matches(ScreenshotTarget.Frame.current(screenshot.window)) {
+            throw .refused(.screenshotStale)
         }
         let result: JSONValue
         do {

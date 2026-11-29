@@ -28,7 +28,7 @@ final class AskNotices: NSObject, UNUserNotificationCenterDelegate {
         center?.delegate = self
         center?.setNotificationCategories(
             Set(
-                ["Sign in", "Show me"].map { primary in
+                ["Sign in", "Show me", "Open app"].map { primary in
                     UNNotificationCategory(
                         identifier: Self.category(primary),
                         actions: [

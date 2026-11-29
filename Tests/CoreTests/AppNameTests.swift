@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import Foundation
 import Testing
 import Wire
 
@@ -71,6 +72,47 @@ struct AppNameTests {
         let finder = AppFinder(engine: engine, mac: .calm())
         let selected = try await finder.window(titled: "budget", of: app, deadline: Deadline(fromNow: .seconds(5)))
         #expect(selected.window == exact)
+    }
+
+    @Test func explicitPathLaunchesThatBundleAndChecksApprovalBeforeLaunch() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bundle = folder.appending(path: "Outside Scan.app")
+        let contents = bundle.appending(path: "Contents")
+        let executables = contents.appending(path: "MacOS")
+        try FileManager.default.createDirectory(at: executables, withIntermediateDirectories: true)
+        let plist = [
+            "CFBundleExecutable": "Fixture", "CFBundleIdentifier": "test.outside-scan",
+            "CFBundleName": "Outside Scan", "CFBundlePackageType": "APPL",
+        ]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: contents.appending(path: "Info.plist"))
+        let executable = executables.appending(path: "Fixture")
+        try Data().write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let engine = ScriptedEngine()
+        let other = App(pid: 99, name: "Other copy", bundleID: "test.outside-scan", path: "/Applications/Other.app")
+        var mac = MacAccess.calm()
+        mac.runningApps = { [other] }
+        mac.unapprovedLaunchPath = { $0.path }
+        let deadline = Deadline(fromNow: .seconds(1))
+        let path = bundle.resolvingSymlinksInPath().path
+        await #expect(
+            throws: CallError.appNeedsOpen(
+                App(pid: App.notRunning, name: "Outside Scan", bundleID: other.bundleID, path: path))
+        ) {
+            try await AppFinder(engine: engine, mac: mac).app(named: bundle.path, deadline: deadline) { _ in }
+        }
+        #expect(await engine.launched.isEmpty)
+
+        mac.unapprovedLaunchPath = { _ in nil }
+        mac.launch = { app throws(EngineError) in await engine.open(app) }
+        let chosen = try await AppFinder(engine: engine, mac: mac).app(named: bundle.path, deadline: deadline) { app in
+            #expect(app.bundleID == other.bundleID)
+        }
+        #expect(chosen.launched)
+        #expect(await engine.launched.map(\.path) == [path])
     }
 
     @Test func anInvisibleMarkLeavesTheName() {

@@ -80,12 +80,27 @@ final class AskDesk {
         Task { [sessions] in
             // The turn starts before the window comes forward: nobody reads it from then on.
             await sessions.personsTurn(id, at: .now)
-            if let window = ask.window {
+            if ask.reason == .firstOpen {
+                await openForPerson(ask.app)
+            } else if let window = ask.window {
                 let found = await WindowRaise.raise(pid: window.pid, number: window.number)
                 if !found { Log.ui.notice("Ask: the window to bring forward was not found") }
             } else {
                 _ = NSRunningApplication(processIdentifier: ask.app.pid)?.activate(options: [])
             }
+        }
+    }
+
+    /// The person explicitly chose Open app. If macOS asks for approval, they answer it.
+    private func openForPerson(_ app: App) async {
+        let url =
+            app.path.map { URL(filePath: $0) }
+            ?? app.bundleID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+        guard let url else { return }
+        do {
+            _ = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        } catch {
+            Log.ui.notice("Ask: could not open the app: \(error, privacy: .private)")
         }
     }
 

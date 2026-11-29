@@ -31,6 +31,17 @@ public struct SessionFiles: Sendable {
         }
     }
 
+    /// The capture process does not report a typed write error. Only consult the volume after
+    /// capture fails, using the largest the screenshot can be even without JPEG compression.
+    var tooFullForScreenshot: Bool {
+        do {
+            let capacity = try folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+            return capacity.map { $0 < Limits.screenshotLongestSide * Limits.screenshotShortestSide * 4 } == true
+        } catch {
+            return false
+        }
+    }
+
     public func prepare() throws {
         try FileManager.default.createDirectory(
             at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

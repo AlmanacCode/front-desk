@@ -11,6 +11,8 @@ public enum CallError: Error, Sendable, Equatable {
     case screenshotContextMissing
     case screenshotTitleRedacted
     case appNotFound(name: String)
+    case appPathNotFound(String)
+    case appNeedsOpen(App)
     case appAmbiguous(name: String, choices: [String])
     case appNotChosen
     case appQuit(app: String)
@@ -76,6 +78,15 @@ public enum CallError: Error, Sendable, Equatable {
                 detail:
                     "No app named “\(PrivateText.redact(name))” is installed, so nothing ran. Run `computer apps` and use a name "
                     + "from that list.")
+        case .appPathNotFound(let path):
+            Problem(
+                .appNotFound,
+                detail: "There is no runnable app at “\(path)”. Use the full path to an existing .app bundle.")
+        case .appNeedsOpen(let app):
+            Problem(
+                .appNeedsOpen,
+                detail: "macOS may ask for approval the first time “\(app.name)” opens. Ask the user to open it once.",
+                context: app.bundleID.map { ["bundle_id": .string($0)] } ?? [:])
         case .appAmbiguous(let name, let choices):
             Problem(
                 .appAmbiguous,
