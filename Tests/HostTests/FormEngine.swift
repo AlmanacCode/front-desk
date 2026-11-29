@@ -16,7 +16,13 @@ actor FormEngine: Engine {
     var saved = false
     let jpeg: Data?
 
-    init(jpeg: Data? = nil) { self.jpeg = jpeg }
+    private let confirmSaveByReading: Bool
+    private(set) var reads = 0
+
+    init(jpeg: Data? = nil, confirmSaveByReading: Bool = false) {
+        self.jpeg = jpeg
+        self.confirmSaveByReading = confirmSaveByReading
+    }
     var inputs: [EngineInput] = []
 
     func health(deadline: Deadline) async throws(EngineError) -> EngineHealth {
@@ -34,6 +40,7 @@ actor FormEngine: Engine {
     func launch(_ app: App, deadline: Deadline) async throws(EngineError) -> App { contacts }
 
     func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
+        reads += 1
         let children: [Element]
         if saved {
             children = [
@@ -90,6 +97,7 @@ actor FormEngine: Engine {
         case .clickElement(let locator, _) where locator.rawValue == "done":
             guard !saved else { throw .refused(.elementGone) }
             saved = true
+            if confirmSaveByReading { throw .effectUnverified }
         default:
             break
         }

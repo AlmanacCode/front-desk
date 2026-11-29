@@ -17,6 +17,8 @@ struct ScriptProgress: Sendable {
     var actions: [Action] = []
     /// An app a failed call left in a state the agent must see (an element gone, the app changed).
     var failedFocus: SessionState.Focus?
+    /// A confirmed last action whose observation can also be the immediate script reply.
+    var confirmed: (target: SessionState.Focus, returned: ContinuousClock.Instant)?
     /// When each app's state was printed during the call, by pid. It counts as the agent's output
     /// only once the call returns: the model sees nothing before then, so the user's input after
     /// the previous call still makes the code's next action on that app refuse.
@@ -59,6 +61,8 @@ extension Call {
             case .command(let command, _), .targeted(let command, _): command
             default: nil
             }
+        run.script.confirmed = nil
+        run.finalObservation = nil
         run.trace = CallTrace()
         run.started = clock.now()
         var failure: Problem?
@@ -174,7 +178,20 @@ extension Call {
             run.state.current = focus
             do {
                 let exact = problem?.type == .outcomeUnknown && focus == failedFocus
-                tail.append(try await printState(&run, full: false, exactWindow: exact))
+                var reuse = false
+                if problem == nil, let last = run.script.confirmed, last.target == focus,
+                    let observation = run.finalObservation
+                {
+                    try await checkTarget(focus)
+                    guard await sessions.admits(session, agent: agent, at: clock.now()) else {
+                        throw SessionError.stopped
+                    }
+                    reuse =
+                        clock.now() - last.returned <= Timing.scriptObservationReuse
+                        && lastUserInput(focus).map({ $0.at >= observation.at }) != true
+                        && Self.onlyKnownWindowsAreVisible(focus, before: run.windowsBefore[focus.app.pid], mac: mac)
+                }
+                tail.append(try await printState(&run, full: false, exactWindow: exact, useObservation: reuse))
             } catch {
                 Log.sessions.error(
                     "Could not read the state after code: \(String(describing: error), privacy: .private)")
@@ -304,6 +321,7 @@ extension Call {
         case .click, .set, .type, .paste, .key, .scroll, .drag, .select, .action, .menu:
             try await note(act(command, line: nil, &run, keyboardTarget: keyboardTarget), &run)
             guard let focus = run.state.current else { return .done(value: .none, printed: false) }
+            if run.finalObservation != nil { run.script.confirmed = (focus, clock.now()) }
             run.script.actions.append(ScriptProgress.Action(line: command.line, app: focus.app.name))
             if let index = run.script.acted.firstIndex(where: { $0.app.pid == focus.app.pid }) {
                 run.script.acted[index] = focus
@@ -346,7 +364,7 @@ extension Call {
     /// means the agent has seen it, so it is not printed again after the code.
     private func printState(
         _ run: inout Progress, full: Bool, instructionsAgain: Bool = false, screenshot: Bool = false,
-        commit: Bool = true, exactWindow: Bool = false
+        commit: Bool = true, exactWindow: Bool = false, useObservation: Bool = false
     ) async throws -> String {
         let pid = run.state.current?.app.pid
         run.acted = run.script.acted.contains { $0.app.pid == pid }
@@ -359,7 +377,8 @@ extension Call {
             run.screenshotWithState = false
         }
         let held = pid.map { (run.state.lastOutput[$0], run.state.released.contains($0)) }
-        let text = try await stateText(&run, commit: commit, exactWindow: exactWindow)
+        let observation = useObservation ? run.finalObservation : nil
+        let text = try await stateText(&run, commit: commit, exactWindow: exactWindow, observation: observation)
         if commit, let pid, let held {
             run.script.acted.removeAll { $0.app.pid == pid }
             run.script.shown[pid] = run.state.lastOutput[pid]

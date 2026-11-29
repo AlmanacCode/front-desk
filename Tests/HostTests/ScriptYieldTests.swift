@@ -27,6 +27,60 @@ struct ScriptYieldTests {
         func lastInput(_ pid: Int32) -> UserInput? { pid == 9 ? input.withLock { $0 } : nil }
     }
 
+    @Test(arguments: ["immediate", "delay", "user input", "new window", "another request", "protected app"])
+    func confirmedActionReadsAgainOnlyWhenItsReplyCanBeStale(_ scenario: String) async throws {
+        let clock = Clock()
+        let visible = OSAllocatedUnfairLock(initialState: Set([90]))
+        var mac = MacAccess.quiet
+        mac.onScreenWindows = { _ in visible.withLock { $0 } }
+        mac.lastUserInput = { clock.lastInput($0) }
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let engine = FormEngine(confirmSaveByReading: true)
+        let request = EvaluateRequest(
+            session: nil, shell: .other, deadline: Deadline(fromNow: Timing.engineCall), code: "")
+        let call = ScriptHarness.call(
+            request, engine: engine, sessions: sessions, files: ScriptHarness.files(), mac: mac, clock: clock.call)
+        var run = try await call.open().get()
+        let selected = await call.serve(
+            .init(app: nil, operation: .command(command: .app(name: "Contacts"), emit: true)), &run)
+        guard case .done(value: .app(let app), _) = selected,
+            case .done(value: .elements(let buttons), _) = await call.serve(
+                .init(app: app, operation: .find(words: "Done")), &run),
+            let button = buttons.first
+        else {
+            Issue.record("Missing test button")
+            return
+        }
+        let answer = await call.serve(
+            .init(
+                app: app,
+                operation: .command(
+                    command: .click(target: .element(id: ElementID(button.id)), options: Click()), emit: true)),
+            &run)
+        #expect(answer == .done(value: .none, printed: false))
+        switch scenario {
+        case "protected app":
+            var protected = ProtectedApps(ownBundleIDs: [])
+            protected.add(ProtectedApps.ChosenApp(bundleID: app.bundleId, name: app.name))
+            await sessions.protect(protected)
+        case "delay": clock.advance(.seconds(1))
+        case "user input": clock.userTypes()
+        case "new window": visible.withLock { _ = $0.insert(91) }
+        case "another request": _ = await call.serve(.init(app: app, operation: .windows), &run)
+        default: break
+        }
+        let reads = await engine.reads
+        let reply = await call.close(&run, outcome: .finished(ScriptEnding()), note: nil)
+        if scenario == "protected app" {
+            #expect(reply.problem?.type == .appProtected)
+            #expect(!reply.output.contains("Saved"))
+            #expect(await engine.reads == reads)
+            return
+        }
+        #expect(reply.output.contains("Saved"))
+        #expect(await engine.reads == reads + (scenario == "immediate" ? 0 : 1))
+    }
+
     @Test func theUsersInputSinceThePreviousCallRefusesEveryActionInThisOne() async throws {
         let clock = Clock()
         var mac = MacAccess.quiet

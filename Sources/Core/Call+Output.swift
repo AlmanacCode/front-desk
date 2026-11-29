@@ -254,7 +254,7 @@ extension Call {
         }
     }
 
-    private static func onlyKnownWindowsAreVisible(
+    static func onlyKnownWindowsAreVisible(
         _ focus: SessionState.Focus, before: Set<Int>?, mac: MacAccess
     ) -> Bool {
         guard let window = focus.window, window.pid == focus.app.pid, let before, before.contains(window.number)

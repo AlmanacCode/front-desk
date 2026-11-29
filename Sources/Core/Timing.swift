@@ -154,6 +154,9 @@ public enum Timing {
     /// and the output goes without them.
     public static let accessibilityRead: Duration = .seconds(1)
 
+    /// One 60 Hz frame for the runner to hand an already observed result back to the host.
+    public static let scriptObservationReuse: Duration = .milliseconds(16)
+
     /// 0.5 s: code that is still running this close to its call's deadline, without calling
     /// `computer`, is ended, so the agent's shell still gets the output before it gives up.
     public static let scriptReplyMargin: Duration = .milliseconds(500)
