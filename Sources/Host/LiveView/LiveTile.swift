@@ -35,7 +35,7 @@ final class LiveTile {
         spring = TileSpring(position: origin)
         let icon = NSRunningApplication(processIdentifier: working.app.pid)?.icon
         view = TileView(
-            nameTag: working.nameTag, mark: AgentIcons.icon(for: working.agent),
+            nameTag: working.nameTag, mark: AgentIcons.presenceMark(for: working.nameTag),
             hue: NSColor(AgentHue.of(working.agent)), icon: icon, pointer: pointer,
             stop: stop,
             hide: hide)

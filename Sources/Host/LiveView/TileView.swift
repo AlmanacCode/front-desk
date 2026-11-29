@@ -40,7 +40,7 @@ final class TileView: NSView {
     private let hideButton: TileButton
     private let pointer: Pointer
     private let nameTagText: String
-    /// The agent's app icon on its name tag, as setup shows it; without one, its hue dot.
+    /// The agent mark on the name tag, shared with the desktop cursor.
     private let hasMark: Bool
 
     init(

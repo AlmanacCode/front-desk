@@ -49,6 +49,20 @@ enum AgentIcons {
         return icon
     }
 
+    /// The signed bundle gives both presence surfaces the same mark for the stable session name.
+    static func presenceMark(for nameTag: String) -> NSImage? {
+        guard let folder = Bundle.main.resourceURL?.appending(path: "presence-marks") else { return nil }
+        if let separator = nameTag.lastIndex(of: " ") {
+            let name = nameTag.prefix(upTo: separator)
+            if !name.isEmpty, !name.contains("/"),
+                let mark = NSImage(contentsOf: folder.appending(path: "\(name).png"))
+            {
+                return mark
+            }
+        }
+        return NSImage(contentsOf: folder.appending(path: "Unknown.png"))
+    }
+
     private static func locate(_ agent: String) -> NSImage? {
         if agent == KnownAgent.practice?.name { return NSApplication.shared.applicationIconImage }
         let appName = makersApp[agent] ?? agent
