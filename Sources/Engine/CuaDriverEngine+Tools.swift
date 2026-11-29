@@ -96,7 +96,9 @@ extension CuaDriverEngine {
             let width = structured?["screenshot_width"]?.numberValue.flatMap(Int.init(exactly:)), width > 0,
             let height = structured?["screenshot_height"]?.numberValue.flatMap(Int.init(exactly:)), height > 0
         else { throw .refused(.other(code: "no_screenshot")) }
-        captures[nameTag, default: [:]][window] = PixelCapture(window: capture, width: width, height: height)
+        captures[nameTag, default: [:]][window] = PixelCapture(
+            window: capture, width: width, height: height,
+            capturedFrame: ElementRecords.frame(structured?["window_bounds"]))
         return ScreenshotFile(path: path, width: width, height: height)
     }
 
@@ -139,7 +141,8 @@ extension CuaDriverEngine {
         connected: @escaping @Sendable () -> Bool
     ) async throws(EngineError) {
         var pixels = destination.window
-        if input.isPixel, let window = pixels, let capture = captures[nameTag]?[window] {
+        let capture = input.isPixel ? pixels.flatMap { captures[nameTag]?[$0] } : nil
+        if let window = pixels, let capture {
             guard capture.contains(input) else { throw .refused(.outsideScreenshot(capture.width, capture.height)) }
             if capture.window != window, try await captureWindow(for: window, deadline: deadline) != capture.window {
                 throw .refused(.notReachable)
@@ -160,7 +163,7 @@ extension CuaDriverEngine {
         }
         _ = try await callTool(
             tool, arguments.merging(["session": .string(nameTag)]) { ours, _ in ours }, deadline,
-            mutationPID: destination.pid, connected: connected)
+            mutationPID: destination.pid, connected: connected, pixelCapture: capture)
     }
 
     /// The person's window key again. For a window that is already in front this makes it key

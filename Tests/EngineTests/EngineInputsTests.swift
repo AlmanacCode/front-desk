@@ -86,7 +86,12 @@ struct EngineInputsTests {
     }
 
     @Test func pixelInputMustStayInsideTheExportedImage() {
-        let picture = PixelCapture(window: panel, width: 560, height: 412)
+        let picture = PixelCapture(
+            window: panel, width: 560, height: 412, capturedFrame: Rect(x: 0, y: 0, width: 280, height: 206))
+        #expect(picture.stillFits(Rect(x: 100, y: 120, width: 280, height: 206)))
+        #expect(!picture.stillFits(Rect(x: 0, y: 0, width: 280, height: 306)))
+        #expect(!picture.stillFits(Rect(x: 0, y: 0, width: 380, height: 206)))
+        #expect(!picture.stillFits(nil))
         let last = ScreenshotPoint(x: 559.5, y: 411)
         #expect(picture.contains(.clickPoint(last, Click())))
         for outside in [

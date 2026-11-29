@@ -22,12 +22,14 @@ public actor CuaDriverEngine: Engine {
     /// The window each window's latest screenshot was taken of (a panel process's, for a sandboxed
     /// app's Open and Save panels), so pixel input lands where the agent looked.
     var captures: [String: [Window: PixelCapture]] = [:]
+    let windowFrame: @Sendable (Window) -> Rect?
     let panelProcesses: @Sendable (Int32) -> Set<Int32>
 
     public init(
-        launch: EngineLaunch, pidFile: EnginePIDFile,
+        launch: EngineLaunch, pidFile: EnginePIDFile, windowFrame: @escaping @Sendable (Window) -> Rect?,
         panelProcesses: @escaping @Sendable (Int32) -> Set<Int32> = { _ in [] }
     ) {
+        self.windowFrame = windowFrame
         self.panelProcesses = panelProcesses
         self.launch = launch
         self.pidFile = pidFile
@@ -78,7 +80,7 @@ public actor CuaDriverEngine: Engine {
     /// thrown as `.refused`, classified once from the tool's error code.
     func callTool(
         _ name: String, _ arguments: [String: JSONValue], _ deadline: Deadline, mutationPID: Int32? = nil,
-        connected: (@Sendable () -> Bool)? = nil
+        connected: (@Sendable () -> Bool)? = nil, pixelCapture: PixelCapture? = nil
     ) async throws(EngineError) -> JSONValue {
         let started = ContinuousClock.now
         var stages = ""
@@ -104,7 +106,7 @@ public actor CuaDriverEngine: Engine {
         do {
             result = try await request(
                 "tools/call", MCP.toolCall(name, arguments: arguments), on: generation, by: operationDeadline,
-                mutationPID: mutationPID, connected: connected)
+                mutationPID: mutationPID, connected: connected, pixelCapture: pixelCapture)
         } catch .crashed where mutationPID == nil {
             throw .appUnavailable
         }
@@ -145,7 +147,7 @@ public actor CuaDriverEngine: Engine {
     /// its reply arrives: the native operation may still be in progress and must not be replayed.
     private func request(
         _ method: String, _ params: JSONValue, on generation: Generation, by deadline: Deadline,
-        mutationPID: Int32? = nil, connected: (@Sendable () -> Bool)? = nil
+        mutationPID: Int32? = nil, connected: (@Sendable () -> Bool)? = nil, pixelCapture: PixelCapture? = nil
     ) async throws(EngineError) -> JSONValue {
         lastRequestID += 1
         let id = lastRequestID
@@ -160,6 +162,10 @@ public actor CuaDriverEngine: Engine {
                 // Panel resolution and a cold handshake can suspend after the host checked the caller.
                 if let connected, !connected() {
                     continuation.resume(throwing: EngineError.refused(.callerLeft))
+                    return
+                }
+                if let pixelCapture, !pixelCapture.stillFits(windowFrame(pixelCapture.window)) {
+                    continuation.resume(throwing: EngineError.refused(.screenshotNeeded))
                     return
                 }
                 pending[id] = PendingCall(

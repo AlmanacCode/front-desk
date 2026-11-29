@@ -34,6 +34,16 @@ enum WindowList {
         return rows?.first?[kCGWindowOwnerPID] as? Int32
     }
 
+    /// The current presentation of one exact receiver. A window number can be reused by another process.
+    static func frame(of target: Window) -> Rect? {
+        let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(target.number))
+        guard let window = listed(info).first, window.number == target.number, window.pid == target.pid else {
+            return nil
+        }
+        let frame = window.bounds
+        return Rect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height)
+    }
+
     /// Whether the window exists, on screen or not.
     static func exists(_ number: Int) -> Bool {
         exists(number, ownedBy: nil) == true

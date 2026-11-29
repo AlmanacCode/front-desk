@@ -9,6 +9,13 @@ struct PixelCapture {
     let window: Window
     let width: Int
     let height: Int
+    let capturedFrame: Rect?
+
+    /// Moving the window preserves picture coordinates. Resizing it can put another control there.
+    func stillFits(_ frame: Rect?) -> Bool {
+        guard let capturedFrame, let frame, capturedFrame.width > 0, capturedFrame.height > 0 else { return false }
+        return capturedFrame.width == frame.width && capturedFrame.height == frame.height
+    }
 
     func contains(_ input: EngineInput) -> Bool {
         switch input {

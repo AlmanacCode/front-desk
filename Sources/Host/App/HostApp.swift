@@ -52,7 +52,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 hostPID: ProcessInfo.processInfo.processIdentifier,
                 home: paths.engineHome,
                 hostEnvironment: ProcessInfo.processInfo.environment),
-            pidFile: pidFile, panelProcesses: RemotePanel.drawingProcesses(for:))
+            pidFile: pidFile, windowFrame: WindowList.frame(of:), panelProcesses: RemotePanel.drawingProcesses(for:))
         self.engine = engine
         let stops = StopSwitch(file: paths.stopMarks, now: .now)
         let (protection, unreadable) = Self.protection(paths.bundleID)
