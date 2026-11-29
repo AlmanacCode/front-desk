@@ -1,0 +1,263 @@
+From: Front Desk contributors <59282751+rohans0509@users.noreply.github.com>
+Subject: [PATCH] Paint bundled agent marks beside persistent cursor labels
+
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/lib.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/lib.rs
+index 013d049..9c5ee19 100644
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/lib.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/lib.rs
+@@ -14,6 +14,7 @@
+ 
+ pub mod badge_glyphs;
+ pub mod badge_mode;
++mod presence_mark;
+ pub mod capture_exclusion;
+ pub mod capture_utils;
+ pub mod cursor_options;
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/presence_mark.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/presence_mark.rs
+new file mode 100644
+index 0000000..b318705
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/presence_mark.rs
+@@ -0,0 +1,59 @@
++// SPDX-License-Identifier: MIT
++//! The app and its cursor renderer share the same small, signed artwork.
++
++use std::collections::HashMap;
++use std::path::Path;
++use std::sync::OnceLock;
++use tiny_skia::{FilterQuality, IntSize, Pixmap, PixmapPaint, Rect, Transform};
++
++pub(crate) fn for_session(label: &str) -> Option<&'static Pixmap> {
++    static MARKS: OnceLock<HashMap<String, Pixmap>> = OnceLock::new();
++    let marks = MARKS.get_or_init(|| {
++        std::env::current_exe()
++            .ok()
++            .and_then(|path| {
++                let contents = path.parent()?.parent()?;
++                let folder = contents.join("Resources/presence-marks");
++                std::fs::read_dir(folder).ok()
++            })
++            .into_iter()
++            .flatten()
++            .flatten()
++            .filter_map(|file| {
++                let path = file.path();
++                if path.extension()?.to_str()? != "png" {
++                    return None;
++                }
++                Some((path.file_stem()?.to_str()?.to_owned(), decode(&path)?))
++            })
++            .collect()
++    });
++    let name = label.rsplit_once(' ').map_or("", |(name, _)| name);
++    marks.get(name).or_else(|| marks.get("Unknown"))
++}
++
++fn decode(path: &Path) -> Option<Pixmap> {
++    let bitmap = image::open(path).ok()?.into_rgba8();
++    let size = IntSize::from_wh(bitmap.width(), bitmap.height())?;
++    let mut rgba = bitmap.into_raw();
++    // PNG stores straight alpha. The cursor compositor expects premultiplied RGBA.
++    for pixel in rgba.chunks_exact_mut(4) {
++        let alpha = u16::from(pixel[3]);
++        for channel in &mut pixel[..3] {
++            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
++        }
++    }
++    Pixmap::from_vec(rgba, size)
++}
++
++pub(crate) fn paint(pixmap: &mut Pixmap, rect: Rect, mark: &Pixmap, opacity: f32) {
++    let transform =
++        Transform::from_scale(rect.width() / mark.width() as f32, rect.height() / mark.height() as f32)
++            .post_translate(rect.x(), rect.y());
++    let paint = PixmapPaint {
++        quality: FilterQuality::Bicubic,
++        opacity,
++        ..PixmapPaint::default()
++    };
++    pixmap.draw_pixmap(0, 0, mark.as_ref(), &paint, transform, None);
++}
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs
+index aedc0a4..a67b378 100644
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs
+@@ -695,6 +695,7 @@ impl RenderStateCore {
+     ) -> SessionBadgeInput<'_> {
+         let mut input = SessionBadgeInput {
+             label: None,
++            has_mark: false,
+             delivery: None,
+             target: None,
+             cursor,
+@@ -705,6 +706,7 @@ impl RenderStateCore {
+         };
+         if self.persistent_session_label {
+             input.label = self.shown_session_label();
++            input.has_mark = input.label.and_then(crate::presence_mark::for_session).is_some();
+             input.label_alpha = self.session_badge_alpha();
+             return input;
+         }
+@@ -1579,6 +1581,11 @@ pub fn paint_cursor_with_badge(
+             crate::session_fill_rgba(&core.cfg.cursor_id),
+             alpha_scale,
+         );
++        if let Some((rect, mark)) = layout.mark.zip(
++            core.shown_session_label().and_then(crate::presence_mark::for_session),
++        ) {
++            crate::presence_mark::paint(pm, rect, mark, alpha_scale);
++        }
+     }
+ }
+ 
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/session_badge.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/session_badge.rs
+index f66e866..3650252 100644
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/session_badge.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/session_badge.rs
+@@ -29,6 +29,8 @@ pub const BADGE_CHIP_GROUP_GAP: f32 = 7.0;
+ const FONT_BYTES: &[u8] = include_bytes!("../assets/Inter.ttf");
+ const FONT_SIZE: f32 = 11.5;
+ const HORIZONTAL_PADDING: f32 = 10.0;
++const MARK_SIDE: f32 = 18.0;
++const MARK_GAP: f32 = 6.0;
+ 
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct BadgeExtents {
+@@ -48,6 +50,7 @@ pub struct SessionBadgeLayout {
+     pub rect: Rect,
+     pub corner_radius: f32,
+     pub label: Option<BadgeLabelLayout>,
++    pub mark: Option<Rect>,
+     pub delivery_chip: Option<BadgeChip>,
+     pub target_chip: Option<BadgeChip>,
+     pub pill_alpha: f32,
+@@ -59,6 +62,7 @@ pub struct SessionBadgeLayout {
+ #[derive(Debug, Clone, Copy)]
+ pub struct SessionBadgeInput<'a> {
+     pub label: Option<&'a str>,
++    pub has_mark: bool,
+     pub delivery: Option<DeliveryModifier>,
+     pub target: Option<TargetModifier>,
+     pub cursor: (f32, f32),
+@@ -337,7 +341,13 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
+         1 => BADGE_CHIP_SIZE,
+         _ => BADGE_CHIP_SIZE * 2.0 + BADGE_CHIP_GAP,
+     } * scale;
++    let mark_width = if show_label && input.has_mark {
++        (MARK_SIDE + MARK_GAP) * scale
++    } else {
++        0.0
++    };
+     let fixed_width = HORIZONTAL_PADDING * 2.0 * scale
++        + mark_width
+         + chip_width
+         + if show_label && chip_count > 0 {
+             BADGE_CHIP_GROUP_GAP * scale
+@@ -388,8 +398,13 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
+     } else {
+         0.0
+     };
+-    let content_width = text_width + group_gap + chip_width;
++    let content_width = mark_width + text_width + group_gap + chip_width;
+     let mut cursor_x = x + ((badge_width - content_width) * 0.5).max(HORIZONTAL_PADDING * scale);
++    let side = MARK_SIDE * scale;
++    let mark = (mark_width > 0.0)
++        .then(|| Rect::from_xywh(cursor_x, y + (badge_height - side) * 0.5, side, side))
++        .flatten();
++    cursor_x += mark_width;
+     // Vertically, names centre the font's cap height so every name shares
+     // one baseline. Labels without lowercase (key combos such as ⌘A, whose
+     // symbols reach below the baseline) centre their own ink instead. Both
+@@ -441,6 +456,7 @@ pub fn session_badge_layout(input: SessionBadgeInput<'_>) -> Option<SessionBadge
+         rect,
+         corner_radius,
+         label,
++        mark,
+         delivery_chip,
+         target_chip,
+         pill_alpha: label_alpha.max(chip_alpha),
+@@ -593,6 +609,28 @@ pub fn paint_session_badge(
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_mark_reserves_space_before_the_session_name_at_both_display_scales() {
++        for scale in [1.0, 2.0] {
++            let layout = session_badge_layout(SessionBadgeInput {
++                label: Some("Agent 1"),
++                has_mark: true,
++                delivery: None,
++                target: None,
++                cursor: (120.0 * scale, 60.0 * scale),
++                backing_scale: scale,
++                label_alpha: 1.0,
++                chip_alpha: 0.0,
++                clip: Some((240.0 * scale, 120.0 * scale)),
++            })
++            .unwrap();
++            let mark = layout.mark.unwrap();
++            assert_eq!(mark.width(), MARK_SIDE * scale);
++            assert!(layout.label.unwrap().origin.0 >= mark.right());
++            assert!(mark.top() > layout.rect.top() && mark.bottom() < layout.rect.bottom());
++        }
++    }
++
+     #[test]
+     fn sanitizes_public_labels() {
+         assert_eq!(
+@@ -613,6 +651,7 @@ mod tests {
+             let mut purple = Pixmap::new(width, height).unwrap();
+             let mut hidden = Pixmap::new(width, height).unwrap();
+             let layout = session_badge_layout(SessionBadgeInput {
++                has_mark: false,
+                 label: Some("Research run"),
+                 delivery: Some(DeliveryModifier::Foreground),
+                 target: Some(TargetModifier::Browser),
+@@ -639,6 +678,7 @@ mod tests {
+             // Without chips, only the pill paints, so the session colour must
+             // tint the pill itself rather than just the chips.
+             let pill_only = session_badge_layout(SessionBadgeInput {
++                has_mark: false,
+                 label: Some("Research run"),
+                 delivery: None,
+                 target: None,
+@@ -660,6 +700,7 @@ mod tests {
+     #[test]
+     fn modifier_only_badge_is_compact_and_keeps_delivery_before_target() {
+         let layout = session_badge_layout(SessionBadgeInput {
++            has_mark: false,
+             label: None,
+             delivery: Some(DeliveryModifier::Background),
+             target: Some(TargetModifier::Pixel),
+@@ -682,6 +723,7 @@ mod tests {
+     #[test]
+     fn label_starts_at_the_leading_padding_with_no_reserved_marker() {
+         let layout = session_badge_layout(SessionBadgeInput {
++            has_mark: false,
+             label: Some("Research run"),
+             delivery: None,
+             target: None,
+@@ -737,6 +779,7 @@ mod tests {
+         for scale in [1.0f32, 2.0, 3.0] {
+             for &(text, foreground, caps) in cases {
+                 let layout = session_badge_layout(SessionBadgeInput {
++                    has_mark: false,
+                     label: Some(text),
+                     delivery: foreground.then_some(DeliveryModifier::Foreground),
+                     target: None,
+@@ -780,6 +823,7 @@ mod tests {
+         for scale in [1.0f32, 2.0] {
+             let origin_y = |text: &str| {
+                 session_badge_layout(SessionBadgeInput {
++                    has_mark: false,
+                     label: Some(text),
+                     delivery: None,
+                     target: None,
+@@ -812,6 +856,7 @@ mod tests {
+     #[test]
+     fn long_label_stays_inside_the_bounded_badge() {
+         let layout = session_badge_layout(SessionBadgeInput {
++            has_mark: false,
+             label: Some("A very long public session label"),
+             delivery: Some(DeliveryModifier::Foreground),
+             target: Some(TargetModifier::Desktop),

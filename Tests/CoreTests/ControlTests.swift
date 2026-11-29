@@ -273,12 +273,12 @@ struct ControlTests {
         _ = await run(typeX, engine: engine, sessions: sessions)
         _ = try await sessions.end(session, agent: agent, at: clock.now)
         // What the host does when it hears the release.
-        await engine.endCursor(nameTag: "Claude Code")
+        await engine.endCursor(nameTag: "Claude 1")
         let look = await run(openNotes, engine: engine, sessions: sessions)
         #expect(look.problem == nil)
         #expect(look.output.contains("text entry area"))
         #expect(await run(typeX, engine: engine, sessions: sessions).problem == nil)
-        #expect(await engine.cursors == ["Claude Code", "Claude Code"])
+        #expect(await engine.cursors == ["Claude 1", "Claude 1"])
     }
 
     @Test func aSessionInTheMiddleOfACallIsNotReleased() async throws {

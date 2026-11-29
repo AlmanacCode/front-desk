@@ -21,10 +21,10 @@ enum MenuText {
     /// Shown while Front Desk could not give the person's keyboard back to the app in front.
     static let keyboardElsewhere = "Your typing may be going to a hidden window. Click your own window."
 
-    /// "Claude Code is using Mail", or "Codex is waiting for you in Slack" while you use it.
+    /// "Claude 1 is using Mail", or "Codex 1 is waiting for you in Slack" while you use it.
     static func row(_ session: WorkingSession) -> String {
-        if let app = session.waitingIn { return "\(session.agent) is waiting for you in \(app)" }
-        return "\(session.agent) is using \(session.apps.spokenList)"
+        if let app = session.waitingIn { return "\(session.nameTag) is waiting for you in \(app)" }
+        return "\(session.nameTag) is using \(session.apps.spokenList)"
     }
 
     /// One ask in Needs you: "Codex 1 needs you to sign in to Google Chrome · asked 3 min ago".
@@ -36,7 +36,7 @@ enum MenuText {
         return ask.summary + (minutes < 1 ? "" : " · asked \(minutes) min ago")
     }
 
-    /// One line of Recently: "Claude Code · Mail · 14 actions · now", or what stopped it.
+    /// One line of Recently: "Claude 1 · Mail · 14 actions · now", or what stopped it.
     static func recent(_ row: HostModel.RecentRow, now: Date) -> String {
         let summary: String
         if row.steps.contains(.stoppedByUser) {
@@ -50,7 +50,7 @@ enum MenuText {
         } else {
             summary = row.steps.contains(.screenshot) ? "looked" : "read"
         }
-        let parts = [row.agent] + (row.app.map { [$0] } ?? []) + [summary, ago(row.latest, now: now)]
+        let parts = [row.nameTag] + (row.app.map { [$0] } ?? []) + [summary, ago(row.latest, now: now)]
         return parts.joined(separator: " · ")
     }
 

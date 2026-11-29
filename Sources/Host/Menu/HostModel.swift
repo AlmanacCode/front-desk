@@ -36,7 +36,7 @@ final class HostModel {
     /// What one agent did in one app, for Recently.
     struct RecentRow: Equatable {
         let session: SessionKey
-        let agent: String
+        let nameTag: String
         let app: String?
         /// Oldest first, at most `Limits.recentSteps`.
         var steps: [RecentStep]
@@ -80,9 +80,12 @@ final class HostModel {
     /// Adds a step to its session's row for the app, which moves to the top.
     private func record(_ entry: RecentEntry) {
         var row =
-            recent.first { $0.session == entry.session && $0.app == entry.app }
+            recent.first {
+                $0.session == entry.session && $0.app == entry.app && $0.nameTag == entry.nameTag
+                    && entry.at.timeIntervalSince($0.latest) < Timing.recentlyKept.timeInterval
+            }
             ?? RecentRow(
-                session: entry.session, agent: entry.agent, app: entry.app, steps: [], actions: 0, latest: entry.at)
+                session: entry.session, nameTag: entry.nameTag, app: entry.app, steps: [], actions: 0, latest: entry.at)
         recent.removeAll { $0.session == entry.session && $0.app == entry.app }
         row.steps = Array((row.steps + [entry.step]).suffix(Limits.recentSteps))
         row.actions += entry.step.isAction ? 1 : 0

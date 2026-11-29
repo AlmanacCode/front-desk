@@ -1,0 +1,199 @@
+From 3d217e3f692aa0f44a83109205b004b741dc4cf9 Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 04:55:25 -0800
+Subject: [PATCH] Return from activation notifications before restoring focus
+
+---
+ .../crates/platform-macos/src/focus_steal.rs  | 129 +++++++++---------
+ 1 file changed, 68 insertions(+), 61 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/focus_steal.rs b/libs/cua-driver/rust/crates/platform-macos/src/focus_steal.rs
+index 0327000..f846cfb 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/focus_steal.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/focus_steal.rs
+@@ -48,15 +48,10 @@
+ //! `OnceLock::get_or_init`, so it's safe to call from any thread without
+ //! racing on observer install.
+ //!
+-//! ## Why a fresh background `NSOperationQueue` (not `mainQueue`)
+-//!
+-//! NSWorkspace's block-based observer fires on the queue you give it. If
+-//! the queue is `nil` (Swift default) or `mainQueue`, the block runs on
+-//! the main thread — which means it requires a live main run loop.
+-//! `cua-driver call` (one-shot subcommand) and `--no-overlay` mode don't
+-//! have one, so the activation observer would never fire. A fresh
+-//! background `NSOperationQueue` sidesteps that — the block runs on the
+-//! queue's own thread regardless of run-loop state.
++//! NSWorkspace waits for its observer to return even when the observer is
++//! delivered to another queue. Restoring focus from inside that callback can
++//! stall AppKit while activation waits on the same AppKit event loop. The
++//! observer records the activation and schedules any repair separately.
+ 
+ use std::collections::HashMap;
+ use std::sync::{Arc, Mutex, OnceLock};
+@@ -393,6 +388,19 @@ impl Dispatcher {
+             .collect()
+     }
+ 
++    /// A queued repair can only undo the activation it observed.
++    fn current_matches(
++        &self,
++        activated_pid: i32,
++        front_pid: Option<i32>,
++        may_undo: impl Fn(&UndoWatch) -> bool,
++    ) -> Vec<i32> {
++        if front_pid != Some(activated_pid) {
++            return Vec::new();
++        }
++        self.snapshot_matches(activated_pid, may_undo)
++    }
++
+     /// Number of entries (for tests).
+     fn len(&self) -> usize {
+         self.entries.lock().unwrap().len()
+@@ -483,11 +491,7 @@ impl Dispatcher {
+ 
+ /// Register the NSWorkspace.didActivateApplicationNotification observer.
+ ///
+-/// The returned token and the queue are intentionally `mem::forget`-leaked
+-/// — the singleton is process-lifetime, so we never tear the observer
+-/// down. Forgetting avoids having to thread `!Send` `Retained<...>`
+-/// handles through `FocusStealPreventer` (which lives in `Arc<...>` /
+-/// `OnceLock<...>` and therefore needs to be `Send + Sync`).
++/// The retained observer and its repair queue have the singleton's lifetime.
+ fn install_observer(dispatcher: &Arc<Dispatcher>) {
+     use block2::RcBlock;
+     use objc2_foundation::NSNotification;
+@@ -496,72 +500,64 @@ fn install_observer(dispatcher: &Arc<Dispatcher>) {
+     let ws = unsafe { NSWorkspace::sharedWorkspace() };
+     let center = unsafe { ws.notificationCenter() };
+ 
+-    // Fresh background NSOperationQueue. Critical: with `nil` queue,
+-    // AppKit delivers synchronously on the posting thread (typically main);
+-    // with `mainQueue`, the block requires a running main run loop. A
+-    // fresh queue runs the block on a private background thread no matter
+-    // what run loop the binary has up.
+-    let queue = unsafe { NSOperationQueue::new() };
+-    // setMaxConcurrentOperationCount: 1 means activations are processed
+-    // serially — they're cheap so contention isn't a worry, but serial
+-    // processing keeps the restore order deterministic if two come in
+-    // back to back.
+-    unsafe { queue.setMaxConcurrentOperationCount(1) };
+-
++    let repair_queue = unsafe { NSOperationQueue::new() };
++    unsafe { repair_queue.setMaxConcurrentOperationCount(1) };
+     let dispatcher_clone = Arc::clone(dispatcher);
+     let block = RcBlock::new(move |note_ptr: NonNull<NSNotification>| {
+-        // SAFETY: AppKit gives us a borrowed NSNotification for the
+-        // duration of the block. We don't escape the reference.
+-        let note = unsafe { note_ptr.as_ref() };
+-        handle_activation(&dispatcher_clone, note);
++        // The notification and its objects are borrowed only inside the observer.
++        let Some(activated_pid) = activation_pid(unsafe { note_ptr.as_ref() }) else {
++            return;
++        };
++        note_activation(activated_pid);
++        // Observe the person's input while it still describes this activation.
++        if dispatcher_clone
++            .snapshot_matches(activated_pid, |watch| watch.decide() == Decision::Undo)
++            .is_empty()
++        {
++            return;
++        }
++
++        let dispatcher = Arc::clone(&dispatcher_clone);
++        let repair = RcBlock::new(move || {
++            let front_pid = crate::input::skylight::front_process_pid();
++            let restore_pids = dispatcher.current_matches(activated_pid, front_pid, |watch| {
++                watch.decide() == Decision::Undo
++            });
++            for pid in restore_pids {
++                // An earlier repair or another switch could have superseded this one.
++                if crate::input::skylight::front_process_pid() != Some(activated_pid) {
++                    break;
++                }
++                restore_focus(pid);
++            }
++        });
++        unsafe { repair_queue.addOperationWithBlock(&repair) };
+     });
+ 
+     let token = unsafe {
+         center.addObserverForName_object_queue_usingBlock(
+             Some(NSWorkspaceDidActivateApplicationNotification),
+             None,
+-            Some(&queue),
++            None,
+             &block,
+         )
+     };
+ 
+-    // Intentionally leak both — the observer needs to outlive any
+-    // particular `Arc<FocusStealPreventer>` and the singleton has
+-    // process lifetime.
++    // The token retains the block and its queue for the singleton's lifetime.
+     std::mem::forget(token);
+-    std::mem::forget(queue);
+ }
+ 
+-/// Match a single activation notification against the dispatcher and,
+-/// for each matching entry, re-activate the entry's `restore_to` pid.
+-///
+-/// Runs on the observer queue's background thread — safe to call
+-/// blocking system APIs.
+-fn handle_activation(dispatcher: &Arc<Dispatcher>, note: &objc2_foundation::NSNotification) {
++fn activation_pid(note: &objc2_foundation::NSNotification) -> Option<i32> {
+     use objc2::msg_send;
+     use objc2::runtime::AnyObject;
+ 
+-    let activated_pid: i32 = unsafe {
+-        let info = match note.userInfo() {
+-            Some(i) => i,
+-            None => return,
+-        };
+-        // userInfo[NSWorkspaceApplicationKey] -> NSRunningApplication*.
+-        // We go through a raw msg_send to avoid Retained generic
+-        // bookkeeping for the cross-cast.
+-        let app_ptr: *mut AnyObject = msg_send![&*info, objectForKey: NSWorkspaceApplicationKey];
+-        if app_ptr.is_null() {
+-            return;
++    unsafe {
++        let info = note.userInfo()?;
++        let app: *mut AnyObject = msg_send![&*info, objectForKey: NSWorkspaceApplicationKey];
++        if app.is_null() {
++            return None;
+         }
+-        let pid: libc::pid_t = msg_send![app_ptr, processIdentifier];
+-        pid as i32
+-    };
+-
+-    note_activation(activated_pid);
+-    let restore_pids =
+-        dispatcher.snapshot_matches(activated_pid, |watch| watch.decide() == Decision::Undo);
+-    for pid in restore_pids {
+-        restore_focus(pid);
++        Some(msg_send![app, processIdentifier])
+     }
+ }
+ 
+@@ -638,6 +634,17 @@ mod tests {
+     /// Every entry may undo; the epoch rule has its own test.
+     const ANY: fn(&UndoWatch) -> bool = |_| true;
+ 
++    #[test]
++    fn queued_repair_leaves_a_newer_foreground_switch_alone() {
++        let dispatcher = Arc::new(Dispatcher::new());
++        let _entry = dispatcher.add(Some(23), 12, "test");
++
++        assert_eq!(dispatcher.current_matches(23, Some(23), ANY), vec![12]);
++        assert!(dispatcher.current_matches(23, Some(42), ANY).is_empty());
++        assert!(dispatcher.current_matches(23, None, ANY).is_empty());
++        assert!(dispatcher.current_matches(23, Some(23), |_| false).is_empty());
++    }
++
+     /// An entry armed before a driver activation never restores: the
+     /// activation is the driver's own (bring_to_front, foreground delivery).
+     #[test]
+-- 
+2.39.5 (Apple Git-154)
+

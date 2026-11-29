@@ -24,7 +24,7 @@ public enum SessionEvent: Sendable, Equatable {
 public struct WorkingWindow: Sendable, Equatable {
     public let session: SessionKey
     public let agent: String
-    /// The name the session's agent cursor wears ("Claude Code 2").
+    /// The name the session's agent cursor wears ("Claude 2").
     public let nameTag: String
     public let app: App
     public let window: Window
@@ -41,15 +41,15 @@ public struct WorkingWindow: Sendable, Equatable {
 /// An agent that holds at least one app.
 public struct WorkingSession: Sendable, Equatable {
     public let session: SessionKey
-    public let agent: String
+    public let nameTag: String
     /// App names, in the order the session took them.
     public let apps: [String]
     /// The app whose user the agent is waiting for, while it waits.
     public let waitingIn: String?
 
-    public init(session: SessionKey, agent: String, apps: [String], waitingIn: String? = nil) {
+    public init(session: SessionKey, nameTag: String, apps: [String], waitingIn: String? = nil) {
         self.session = session
-        self.agent = agent
+        self.nameTag = nameTag
         self.apps = apps
         self.waitingIn = waitingIn
     }
@@ -58,16 +58,16 @@ public struct WorkingSession: Sendable, Equatable {
 /// One step of Recently, for one session in one app.
 public struct RecentEntry: Sendable, Equatable {
     public let session: SessionKey
-    public let agent: String
+    public let nameTag: String
     /// Nil for a step that names no app (a Stop of an agent that held none).
     public let app: String?
     public let step: RecentStep
     /// Wall-clock time, because Recently shows "3 min ago".
     public let at: Date
 
-    public init(session: SessionKey, agent: String, app: String?, step: RecentStep, at: Date) {
+    public init(session: SessionKey, nameTag: String, app: String?, step: RecentStep, at: Date) {
         self.session = session
-        self.agent = agent
+        self.nameTag = nameTag
         self.app = app
         self.step = step
         self.at = at

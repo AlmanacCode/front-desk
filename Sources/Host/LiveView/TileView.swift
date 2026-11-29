@@ -42,7 +42,7 @@ final class TileView: NSView {
     /// The question, over the card, while the agent needs the person.
     private var askView: FirstMouseHostingView<AskFaceView>?
     private let nameTagText: String
-    /// The agent's app icon on its name tag, as setup shows it; without one, its hue dot.
+    /// The agent mark on the name tag, shared with the desktop cursor.
     private let hasMark: Bool
 
     init(

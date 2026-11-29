@@ -1,0 +1,640 @@
+From 9f9d50c16c2c0a79f209e57e21978cfdcec91d6c Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 04:04:22 -0800
+Subject: [PATCH] Follow target window changes and fade released cursors
+
+---
+ .../cursor-overlay/src/presence_mark.rs       |   1 +
+ .../crates/cursor-overlay/src/render_map.rs   |  13 +-
+ .../crates/platform-macos/src/cursor/mod.rs   |   1 +
+ .../platform-macos/src/cursor/overlay.rs      | 171 +++++++++++++++---
+ .../platform-macos/src/cursor/presence.rs     | 128 +++++++++++++
+ .../platform-macos/src/cursor/surface.rs      |  28 ++-
+ .../platform-macos/src/input/skylight.rs      |  29 +++
+ 7 files changed, 331 insertions(+), 40 deletions(-)
+ create mode 100644 libs/cua-driver/rust/crates/platform-macos/src/cursor/presence.rs
+
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/presence_mark.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/presence_mark.rs
+index b318705..3a0daf0 100644
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/presence_mark.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/presence_mark.rs
+@@ -28,6 +28,7 @@ pub(crate) fn for_session(label: &str) -> Option<&'static Pixmap> {
+             })
+             .collect()
+     });
++    let label = label.strip_suffix(" ✓").unwrap_or(label);
+     let name = label.rsplit_once(' ').map_or("", |(name, _)| name);
+     marks.get(name).or_else(|| marks.get("Unknown"))
+ }
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/render_map.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/render_map.rs
+index 3476a90..f2782ba 100644
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/render_map.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/render_map.rs
+@@ -332,15 +332,22 @@ impl<S: RenderEntry, P> RenderMap<S, P> {
+ 
+     /// Remove and tombstone `key`. The `"default"` cursor is guarded.
+     pub fn remove(&mut self, key: CursorKey) -> MsgOutcome {
++        self.take_removed(key).0
++    }
++
++    /// Tombstone the live cursor immediately and return its last appearance
++    /// for adapters that animate the departure.
++    pub fn take_removed(&mut self, key: CursorKey) -> (MsgOutcome, Option<S>) {
+         if key.is_empty() || key == DEFAULT_CURSOR_KEY {
+-            return MsgOutcome::Ignored;
++            return (MsgOutcome::Ignored, None);
+         }
+-        let existed = self.cursors.shift_remove(&key).is_some();
++        let retired = self.cursors.shift_remove(&key);
+         if self.last_active.as_deref() == Some(key.as_str()) {
+             self.last_active = None;
+         }
+         self.ended.insert(key.clone());
+-        MsgOutcome::Removed { key, existed }
++        let existed = retired.is_some();
++        (MsgOutcome::Removed { key, existed }, retired)
+     }
+ 
+     /// Clear `key`'s tombstone after an explicit session revival.
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/mod.rs
+index c7c1839..cec05f2 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/mod.rs
+@@ -19,4 +19,5 @@ pub use state::{CursorRegistry, CursorState};
+ // Note: `state::CursorConfig` (the old runtime config) is intentionally not re-exported
+ // at this level to avoid conflicting with `cursor_overlay::CursorConfig` (the CLI/shared config).
+ 
++mod presence;
+ mod surface;
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+index b9d6bfc..9a20169 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+@@ -36,7 +36,9 @@ use std::sync::{Mutex, OnceLock};
+ use std::time::{Duration, Instant};
+ 
+ use super::display_layout::DisplayLayout;
++use super::presence::Presence;
+ use super::surface::{CursorFrame, CursorSurface, WindowPin};
++use crate::input::skylight::WindowNotifications;
+ use crate::windows::{WindowBounds, WindowDescription};
+ 
+ use cursor_overlay::{
+@@ -108,9 +110,10 @@ static REPIN_REQUESTED: AtomicBool = AtomicBool::new(false);
+ /// for input: the raise puts it over the normal-level overlay, and a resting
+ /// cursor's parked render loop would otherwise leave it covered.
+ pub(crate) fn request_repin() {
+-    REPIN_REQUESTED.store(true, Ordering::Release);
+-    if let Some(tx) = CMD_TX.get() {
+-        let _ = tx.try_send(OverlayMsg::Wake);
++    if !REPIN_REQUESTED.swap(true, Ordering::AcqRel) {
++        if let Some(tx) = CMD_TX.get() {
++            let _ = tx.try_send(OverlayMsg::Wake);
++        }
+     }
+ }
+ 
+@@ -434,10 +437,34 @@ type RenderMap = cursor_overlay::RenderMap<RenderState, MacScreen>;
+ 
+ /// Drain one message into the shared map, releasing a removed session's
+ /// arrival waiter.
+-fn apply_msg(map: &mut RenderMap, msg: OverlayMsg) {
+-    let outcome = map.apply_msg(msg);
+-    if let MsgOutcome::Removed { key, .. } = &outcome {
+-        arrival_cancel(key);
++fn apply_msg(
++    map: &mut RenderMap,
++    departing: &mut HashMap<CursorKey, RenderState>,
++    msg: OverlayMsg,
++    now: Instant,
++) {
++    match msg {
++        OverlayMsg::Remove(key) => {
++            let (outcome, retired) = map.take_removed(key);
++            if let MsgOutcome::Removed { key, .. } = outcome {
++                arrival_cancel(&key);
++                if let Some(mut cursor) = retired.filter(cursor_may_paint) {
++                    cursor.core.cancel_motion();
++                    cursor.core.click_age = None;
++                    cursor.core.click_t = None;
++                    if let Some(label) = &mut cursor.core.session_label {
++                        label.push_str(" ✓");
++                    }
++                    cursor.presence.release(now);
++                    departing.insert(key, cursor);
++                }
++            }
++        }
++        msg => {
++            if let MsgOutcome::Revived(key) = map.apply_msg(msg) {
++                departing.remove(&key);
++            }
++        }
+     }
+ }
+ 
+@@ -831,6 +858,7 @@ struct RenderState {
+     /// Window origin when an action supplied its screen coordinates. The
+     /// animation stays in that coordinate system when the window moves.
+     target_origin: Option<(f64, f64)>,
++    presence: Presence,
+ }
+ 
+ fn bounds_origin(bounds: &WindowBounds) -> (f64, f64) {
+@@ -852,6 +880,7 @@ impl RenderEntry for RenderState {
+         RenderState {
+             core,
+             target_origin: None,
++            presence: Presence::default(),
+         }
+     }
+ 
+@@ -889,6 +918,15 @@ impl RenderEntry for RenderState {
+         } else if matches!(&cmd, OverlayCommand::Unpin) {
+             self.target_origin = None;
+         }
++        let now = Instant::now();
++        match &cmd {
++            OverlayCommand::BeginAction { .. } => self.presence.begin_action(now),
++            OverlayCommand::EndAction(_) => self.presence.end_action(now),
++            OverlayCommand::MoveTo { .. }
++            | OverlayCommand::SnapTo { .. }
++            | OverlayCommand::ClickPulse { .. } => self.presence.activity(now),
++            _ => {}
++        }
+         let cmd = self.position_command(cmd);
+         self.core.apply_command_base(cmd, true, true)
+     }
+@@ -1011,10 +1049,10 @@ struct Scene {
+ }
+ 
+ impl Scene {
+-    fn read(map: &RenderMap) -> Self {
++    fn read<'a>(cursors: impl Iterator<Item = &'a RenderState>) -> Self {
+         let windows = crate::windows::on_screen_descriptions();
+         let mut targets = HashMap::new();
+-        for state in map.cursors.values().filter(|s| cursor_may_paint(s)) {
++        for state in cursors.filter(|s| cursor_may_paint(s)) {
+             if let Some(wid) = state.core.pinned_wid.and_then(window_id) {
+                 targets.entry(wid).or_insert_with(|| {
+                     let listed = windows.iter().find(|window| window.window_id == wid)?;
+@@ -1033,6 +1071,17 @@ impl Scene {
+ }
+ 
+ 
++extern "C" fn window_changed(
++    _: u32, data: *const c_void, len: usize, _: *mut c_void, _: u32,
++) {
++    if !data.is_null() && len >= std::mem::size_of::<u32>() {
++        let id = unsafe { data.cast::<u32>().read_unaligned() };
++        if !is_overlay_window(id) {
++            request_repin();
++        }
++    }
++}
++
+ unsafe fn run_appkit(_cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMsg>) {
+     use objc2::runtime::AnyObject;
+     use objc2::{class, msg_send};
+@@ -1057,9 +1106,10 @@ unsafe fn run_appkit(_cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMs
+         return;
+     };
+     *DISPLAY_LAYOUT.lock().unwrap() = Some(layout.clone());
++    let notifications = WindowNotifications::register(window_changed);
+     RENDER_LOOP_RUNNING.store(true, Ordering::Release);
+     std::thread::spawn(move || {
+-        render_loop(layout, rx);
++        render_loop(layout, rx, notifications);
+         RENDER_LOOP_RUNNING.store(false, Ordering::Release);
+     });
+ 
+@@ -1068,13 +1118,24 @@ unsafe fn run_appkit(_cfg: CursorConfig, rx: std::sync::mpsc::Receiver<OverlayMs
+     OVERLAY_WINDOW_IDS.lock().unwrap().clear();
+ }
+ 
+-fn render_loop(mut layout: DisplayLayout, rx: std::sync::mpsc::Receiver<OverlayMsg>) {
++fn render_loop(
++    mut layout: DisplayLayout,
++    rx: std::sync::mpsc::Receiver<OverlayMsg>,
++    notifications: Option<WindowNotifications>,
++) {
++    let notifications = notifications.as_ref();
+     const FRAME: Duration = Duration::from_millis(16);
+-    const SCENE_REFRESH: Duration = Duration::from_millis(50);
++    // Reconcile transitions that the compositor does not notify us about and
++    // discover new companion windows that have no subscription yet.
++    const SCENE_RECONCILE: Duration = Duration::from_millis(50);
+     const DISPLAY_REFRESH: Duration = Duration::from_millis(250);
+     let mut surfaces: HashMap<CursorKey, CursorSurface> = HashMap::new();
++    let mut departing = HashMap::new();
++    let mut presence_wait = None;
+     let mut scene = Scene::default();
+     let mut last_scene: Option<Instant> = None;
++    let mut subscriptions = Vec::new();
++    let mut confirm_order = false;
+     let mut last_tick = Instant::now();
+     let mut last_display_check = last_tick;
+     let mut animating = false;
+@@ -1084,12 +1145,14 @@ fn render_loop(mut layout: DisplayLayout, rx: std::sync::mpsc::Receiver<OverlayM
+         let first_msg = if animating {
+             None
+         } else {
+-            let wait = if watching {
+-                SCENE_REFRESH
++            let wait = if confirm_order {
++                FRAME
++            } else if watching {
++                SCENE_RECONCILE
+             } else {
+                 DISPLAY_REFRESH
+             };
+-            match rx.recv_timeout(wait) {
++            match rx.recv_timeout(presence_wait.map_or(wait, |delay: Duration| delay.min(wait))) {
+                 Ok(msg) => Some(msg),
+                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+@@ -1121,12 +1184,12 @@ fn render_loop(mut layout: DisplayLayout, rx: std::sync::mpsc::Receiver<OverlayM
+         };
+         let had_msg = first_msg.is_some();
+         if let Some(msg) = first_msg {
+-            apply_msg(map, msg);
++            apply_msg(map, &mut departing, msg, now);
+         }
+         let mut drained = false;
+         while let Ok(msg) = rx.try_recv() {
+             drained = true;
+-            apply_msg(map, msg);
++            apply_msg(map, &mut departing, msg, now);
+         }
+         let dirty = had_msg || drained;
+         if dirty || animating {
+@@ -1135,18 +1198,32 @@ fn render_loop(mut layout: DisplayLayout, rx: std::sync::mpsc::Receiver<OverlayM
+             }
+         }
+         let next_animating = map.needs_frame_tick();
+-        watching = map
+-            .cursors
+-            .values()
++        let mut presence_changed = false;
++        for cursor in map.cursors.values_mut().filter(|cursor| cursor.core.motion.idle_hide_ms == 0.0) {
++            let opacity = cursor.presence.opacity(now);
++            presence_changed |= opacity != cursor.core.idle_alpha;
++            cursor.core.idle_alpha = opacity;
++        }
++        departing.retain(|key, cursor| {
++            let opacity = cursor.presence.opacity(now);
++            presence_changed |= opacity != cursor.core.idle_alpha;
++            cursor.core.idle_alpha = opacity;
++            surfaces.get(key).is_some_and(CursorSurface::is_shown) && cursor_may_paint(cursor)
++        });
++        let cursors = || map.cursors.values().chain(departing.values());
++        presence_wait = cursors().filter(|cursor| cursor_may_paint(cursor) && cursor.core.motion.idle_hide_ms == 0.0)
++            .filter_map(|cursor| cursor.presence.next_frame(now, FRAME)).min();
++        watching = cursors()
+             .any(|state| state.core.pinned_wid.is_some() && cursor_may_paint(state));
+         let repin = REPIN_REQUESTED.swap(false, Ordering::AcqRel);
+         let refresh = watching
+             && (repin
+                 || refit
+                 || dirty
+-                || last_scene.is_none_or(|last| now.duration_since(last) >= SCENE_REFRESH));
++                || confirm_order
++                || last_scene.is_none_or(|last| now.duration_since(last) >= SCENE_RECONCILE));
+         if refresh {
+-            scene = Scene::read(map);
++            scene = Scene::read(cursors());
+             last_scene = Some(now);
+         } else if !watching {
+             last_scene = None;
+@@ -1157,6 +1234,7 @@ fn render_loop(mut layout: DisplayLayout, rx: std::sync::mpsc::Receiver<OverlayM
+             || refresh
+             || animating
+             || next_animating
++            || presence_changed
+             || (!watching && !surfaces.is_empty())
+         {
+             let pointer = map
+@@ -1181,14 +1259,32 @@ fn render_loop(mut layout: DisplayLayout, rx: std::sync::mpsc::Receiver<OverlayM
+                     frames.push((key.clone(), frame));
+                 }
+             }
++            departing.retain(|key, cursor| {
++                if let Some(frame) = cursor.frame(&layout, &scene) {
++                    frames.push((key.clone(), frame));
++                    true
++                } else {
++                    false
++                }
++            });
+             let stack = scene.windows.as_slice();
++            let mut ids: Vec<_> = scene.targets.keys().copied().filter(|_| watching).collect();
++            ids.sort_unstable();
+             drop(guard);
+-            surfaces = super::surface::on_appkit(move || {
++            (surfaces, subscriptions, confirm_order) = super::surface::on_appkit(move || {
++                if ids != subscriptions {
++                    if let Some(notifications) = notifications {
++                        if notifications.replace(&ids) {
++                            subscriptions = ids;
++                        }
++                    }
++                }
+                 let mut current = HashMap::new();
++                let mut ordered = false;
+                 for (key, frame) in frames {
+                     let surface = surfaces.remove(&key).or_else(CursorSurface::new);
+                     if let Some(mut surface) = surface {
+-                        surface.present(frame, stack, refresh);
++                        ordered |= surface.present(frame, stack, refresh);
+                         current.insert(key, surface);
+                     }
+                 }
+@@ -1196,7 +1292,9 @@ fn render_loop(mut layout: DisplayLayout, rx: std::sync::mpsc::Receiver<OverlayM
+                 *OVERLAY_WINDOW_IDS.lock().unwrap() =
+                     current.values().map(CursorSurface::id).collect();
+                 note_overlay_frame(current.values().any(CursorSurface::is_shown));
+-                current
++                // Give AppKit one run-loop turn to commit a new order. If
++                // still blocked, wait for the next scene change.
++                (current, subscriptions, ordered && !confirm_order)
+             });
+         }
+ 
+@@ -1908,11 +2006,26 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn removal_through_the_adapter_removes_the_cursor() {
++    fn release_tombstones_the_live_cursor_and_only_revival_cancels_its_fade() {
+         let mut map = empty_map();
+-        placed(&mut map, "sessA");
+-        apply_msg(&mut map, OverlayMsg::Remove("sessA".to_owned()));
+-        assert!(!map.cursors.contains_key("sessA"));
++        let mut departing = HashMap::new();
++        let key = "sessA".to_owned();
++        let now = Instant::now();
++        placed(&mut map, &key).core.session_label = Some("Codex 1".into());
++        apply_msg(&mut map, &mut departing, OverlayMsg::Remove(key.clone()), now);
++        assert!(!map.cursors.contains_key(&key));
++        assert!(map.cursor_mut(&key).is_none());
++        assert_eq!(departing[&key].core.session_label.as_deref(), Some("Codex 1 ✓"));
++
++        let midway = now + Duration::from_millis(820);
++        let before_retry = departing[&key].presence.opacity(midway);
++        assert!(before_retry > 0.0 && before_retry < 1.0);
++        apply_msg(&mut map, &mut departing, OverlayMsg::Remove(key.clone()), midway);
++        assert_eq!(departing[&key].presence.opacity(midway), before_retry);
++
++        apply_msg(&mut map, &mut departing, OverlayMsg::Revive(key.clone()), midway);
++        assert!(departing.is_empty());
++        assert!(!map.cursor_mut(&key).unwrap().core.placed);
+     }
+ 
+     #[test]
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/presence.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/presence.rs
+new file mode 100644
+index 0000000..38e867f
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/presence.rs
+@@ -0,0 +1,128 @@
++// SPDX-License-Identifier: MIT
++
++use std::time::{Duration, Instant};
++
++const DIM_AFTER: Duration = Duration::from_secs(20);
++const DIM_DURATION: Duration = Duration::from_millis(400);
++const RESTING_OPACITY: f64 = 0.6;
++const FAREWELL_HOLD: Duration = Duration::from_millis(600);
++const FAREWELL_FADE: Duration = Duration::from_millis(440);
++
++#[derive(Default)]
++pub(super) struct Presence {
++    acting: bool,
++    last_activity: Option<Instant>,
++    released: Option<(Instant, f64)>,
++}
++
++impl Presence {
++    pub fn begin_action(&mut self, now: Instant) {
++        self.acting = true;
++        self.activity(now);
++    }
++
++    pub fn end_action(&mut self, now: Instant) {
++        self.acting = false;
++        self.activity(now);
++    }
++
++    pub fn activity(&mut self, now: Instant) {
++        self.last_activity = Some(now);
++    }
++
++    pub fn release(&mut self, now: Instant) {
++        if self.released.is_none() {
++            self.released = Some((now, self.opacity(now)));
++        }
++    }
++
++    pub fn opacity(&self, now: Instant) -> f64 {
++        if let Some((at, opacity)) = self.released {
++            return opacity
++                * (1.0
++                    - ease(
++                        now.saturating_duration_since(at),
++                        FAREWELL_HOLD,
++                        FAREWELL_FADE,
++                    ));
++        }
++        if self.acting {
++            return 1.0;
++        }
++        self.last_activity.map_or(1.0, |at| {
++            1.0 - (1.0 - RESTING_OPACITY)
++                * ease(now.saturating_duration_since(at), DIM_AFTER, DIM_DURATION)
++        })
++    }
++
++    /// Wake only when an animation can change pixels or retirement becomes due.
++    pub fn next_frame(&self, now: Instant, frame: Duration) -> Option<Duration> {
++        if let Some((at, _)) = self.released {
++            return next_frame(now, at + FAREWELL_HOLD, FAREWELL_FADE, frame);
++        }
++        if self.acting {
++            return None;
++        }
++        next_frame(now, self.last_activity? + DIM_AFTER, DIM_DURATION, frame)
++    }
++}
++
++fn ease(elapsed: Duration, delay: Duration, duration: Duration) -> f64 {
++    let t = (elapsed.saturating_sub(delay).as_secs_f64() / duration.as_secs_f64()).min(1.0);
++    t * t * (3.0 - 2.0 * t)
++}
++
++fn next_frame(
++    now: Instant,
++    start: Instant,
++    duration: Duration,
++    frame: Duration,
++) -> Option<Duration> {
++    if now < start {
++        Some(start - now)
++    } else {
++        let remaining = (start + duration).saturating_duration_since(now);
++        (!remaining.is_zero()).then_some(frame.min(remaining))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    const FRAME: Duration = Duration::from_millis(16);
++
++    #[test]
++    fn time_spent_inside_a_command_does_not_dim_its_cursor() {
++        let started = Instant::now();
++        let finished = started + Duration::from_secs(30);
++        let mut presence = Presence::default();
++        presence.begin_action(started);
++        assert_eq!(presence.opacity(finished), 1.0);
++        assert_eq!(presence.next_frame(finished, FRAME), None);
++        presence.end_action(finished);
++        assert_eq!(presence.next_frame(finished, FRAME), Some(DIM_AFTER));
++        assert_eq!(presence.opacity(finished + DIM_AFTER), 1.0);
++        let dimmed = finished + DIM_AFTER + DIM_DURATION;
++        assert_eq!(presence.opacity(dimmed), RESTING_OPACITY);
++        assert_eq!(presence.next_frame(dimmed, FRAME), None);
++        presence.begin_action(dimmed);
++        assert_eq!(presence.opacity(dimmed), 1.0);
++    }
++
++    #[test]
++    fn release_holds_then_fades_from_the_current_opacity_once() {
++        let started = Instant::now();
++        let mut presence = Presence::default();
++        presence.activity(started);
++        let released = started + DIM_AFTER + DIM_DURATION;
++        presence.release(released);
++        assert_eq!(presence.next_frame(released, FRAME), Some(FAREWELL_HOLD));
++        assert_eq!(presence.opacity(released + FAREWELL_HOLD), RESTING_OPACITY);
++        let midpoint = released + FAREWELL_HOLD + FAREWELL_FADE / 2;
++        presence.release(midpoint);
++        assert_eq!(presence.opacity(midpoint), RESTING_OPACITY / 2.0);
++        let gone = released + FAREWELL_HOLD + FAREWELL_FADE;
++        assert_eq!(presence.opacity(gone), 0.0);
++        assert_eq!(presence.next_frame(gone, FRAME), None);
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
+index 2389859..c1cfe6f 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
+@@ -104,7 +104,7 @@ impl CursorSurface {
+         mut frame: CursorFrame,
+         stack: &[WindowDescription],
+         refresh: bool,
+-    ) {
++    ) -> bool {
+         let window = self.window as *mut AnyObject;
+         let layer = self.layer as *mut AnyObject;
+         let rect = NSRect::new(
+@@ -131,15 +131,14 @@ impl CursorSurface {
+                 // returned to its run loop. Keep the surface clear until an
+                 // on-screen snapshot confirms it. Alpha zero would exclude it
+                 // from that snapshot on some versions of macOS.
+-                let _: () = msg_send![layer, setContents: ptr::null::<AnyObject>()];
++                self.clear();
+                 let _: () = msg_send![window, setLevel: i64::from(pin.level)];
+                 let _: () = msg_send![window, orderWindow: position relativeTo: i64::from(relative_to)];
+                 self.pin = Some(pin);
+-                self.shown = false;
+-                return;
++                return true;
+             }
+             if !self.shown && !refresh {
+-                return;
++                return false;
+             }
+             if let Some((target_pid, between)) = stack_gap(self.id, pin, stack) {
+                 for window in between.iter().filter(|w| w.pid == target_pid && w.alpha > 0.0) {
+@@ -149,7 +148,7 @@ impl CursorSurface {
+ 
+             let Some(image) = super::overlay::pixmap_to_cgimage(&frame.pixels) else {
+                 self.hide();
+-                return;
++                return false;
+             };
+             let content_rect = NSRect::new(NSPoint::new(0.0, 0.0), rect.size);
+             let _: () = msg_send![class!(CATransaction), begin];
+@@ -161,13 +160,26 @@ impl CursorSurface {
+             CGImageRelease(image as *mut c_void);
+         }
+         self.shown = true;
++        false
++    }
++
++    unsafe fn clear(&mut self) {
++        let layer = self.layer as *mut AnyObject;
++        // Stage Manager may hold an ordered-out surface during its transition.
++        // Commit transparent contents before giving up the window.
++        let _: () = msg_send![class!(CATransaction), begin];
++        let _: () = msg_send![class!(CATransaction), setDisableActions: true];
++        let _: () = msg_send![layer, setContents: ptr::null::<AnyObject>()];
++        let _: () = msg_send![class!(CATransaction), commit];
++        let _: () = msg_send![class!(CATransaction), flush];
++        self.shown = false;
+     }
+ 
+     unsafe fn hide(&mut self) {
++        self.clear();
+         let window = self.window as *mut AnyObject;
++        let _: () = msg_send![window, setAlphaValue: 0.0f64];
+         let _: () = msg_send![window, orderOut: ptr::null::<AnyObject>()];
+-        self.shown = false;
+-        self.pin = None;
+     }
+ }
+ 
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
+index ad49c10..2c85a82 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs
+@@ -994,6 +994,35 @@ fn get_window_bounds_fn() -> Option<GetWindowBoundsFn> {
+     })
+ }
+ 
++/// WindowServer subscriptions are replaced as one set on this connection.
++pub(crate) struct WindowNotifications {
++    connection: u32,
++    subscribe: unsafe extern "C" fn(u32, *const u32, i32) -> i32,
++}
++
++type WindowNotify = extern "C" fn(u32, *const c_void, usize, *mut c_void, u32);
++
++impl WindowNotifications {
++    /// Call on the main thread once, after AppKit opens its connection.
++    pub(crate) fn register(callback: WindowNotify) -> Option<Self> {
++        type Register = unsafe extern "C" fn(u32, WindowNotify, u32, *mut c_void) -> i32;
++        let connection = main_connection_id()?;
++        let register: Register = unsafe { as_fn(find_sym(b"SLSRegisterConnectionNotifyProc\0")?) };
++        let subscribe = unsafe { as_fn(find_sym(b"SLSRequestNotificationsForWindows\0")?) };
++        // Window closed, moved, resized, reordered, changed level, unhidden and hidden.
++        let mut registered = false;
++        for event in [804, 806, 807, 808, 811, 815, 816] {
++            registered |= unsafe { register(connection, callback, event, std::ptr::null_mut()) } == 0;
++        }
++        registered.then_some(Self { connection, subscribe })
++    }
++
++    pub(crate) fn replace(&self, ids: &[u32]) -> bool {
++        let count = i32::try_from(ids.len()).expect("window ID count fits in i32");
++        unsafe { (self.subscribe)(self.connection, ids.as_ptr(), count) == 0 }
++    }
++}
++
+ /// The window's own frame in global points, whatever WindowServer draws it
+ /// as. `CGWindowListCopyWindowInfo` reports the presented frame instead: for
+ /// a window in the Stage Manager strip, its thumbnail. `None` when the SPI is
+-- 
+2.39.5 (Apple Git-154)
+
