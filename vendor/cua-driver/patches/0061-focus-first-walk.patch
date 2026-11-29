@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 05:24:51 -0800
+Subject: [PATCH] Walk the focused branch of a native window first
+
+A read stops at its node or time budget wherever it is. Finder's column
+view spent the whole budget on its first columns and never reached the
+one holding the files, so a search for a file there matched nothing. A
+native container now walks the child holding the app's focused element
+first; rows keep their tree order, so that branch also comes first in
+the output. Web content keeps the page's order.
+---
+ .../rust/crates/platform-macos/src/ax/tree.rs | 87 ++++++++++++++++++-
+ 1 file changed, 85 insertions(+), 2 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+index 1e98b46..6fbe8ee 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+@@ -409,6 +409,7 @@ fn walk_tree_with_web_content(
+         }
+         set_messaging_timeout(app_elem);
+         let keys = ReadKeys::begin(pid);
++        let _focus = FocusChain::begin(app_elem);
+ 
+         // A window-scoped walk of an app that is still launching waits, within
+         // the caller's budget, for the app to answer AX (see `super::launch`).
+@@ -789,7 +790,7 @@ unsafe fn walk_element(
+         // Still recurse — children may be interesting. Layout containers
+         // collapse, so children inherit the parent's depth AND the same
+         // parent_index (no actionable node was emitted here).
+-        let children = attrs.children();
++        let children = focus_first(attrs.children(), in_web_content);
+         drop(attrs);
+         let shares = SiblingShares::reserve(budget, in_web_content, children.len());
+         for (position, child) in children.into_iter().enumerate() {
+@@ -1045,7 +1046,7 @@ unsafe fn walk_element(
+         return;
+     }
+ 
+-    let children = attrs.children();
++    let children = focus_first(attrs.children(), in_web_content);
+     drop(attrs);
+     let shares = SiblingShares::reserve(budget, in_web_content, children.len());
+     for (position, child) in children.into_iter().enumerate() {
+@@ -1283,6 +1284,88 @@ fn format_node_line(node: &AXNode) -> String {
+     parts
+ }
+ 
++/// Most ancestors held for the focused element: deeper than any window an
++/// agent reads, and a bound if an app reports an AXParent loop.
++const MAX_FOCUS_CHAIN: usize = 64;
++
++thread_local! {
++    /// The focused element of the app being walked and its ancestors, each
++    /// retained, while [`FocusChain`] is alive on this thread.
++    static FOCUS_CHAIN: std::cell::RefCell<Vec<AXUIElementRef>> =
++        const { std::cell::RefCell::new(Vec::new()) };
++}
++
++/// The app's focused element and its ancestors, for the walk in progress. A
++/// native container walks the child that holds the focus first, so a read
++/// that runs out of time or nodes still has the part the person is looking
++/// at: Finder's column view spent the whole budget on its first columns and
++/// never reached the one holding the files. Rows keep their `tree_order`, so
++/// that branch also comes first in the output. Web content keeps the page's
++/// order.
++struct FocusChain {
++    owns: bool,
++}
++
++impl FocusChain {
++    unsafe fn begin(app: AXUIElementRef) -> Self {
++        if FOCUS_CHAIN.with(|chain| !chain.borrow().is_empty()) {
++            return Self { owns: false };
++        }
++        let mut chain = Vec::new();
++        let mut current = copy_element_attr(app, "AXFocusedUIElement");
++        while let Some(element) = current {
++            if chain.len() >= MAX_FOCUS_CHAIN {
++                CFRelease(element as CFTypeRef);
++                break;
++            }
++            set_messaging_timeout(element);
++            current = copy_element_attr(element, "AXParent");
++            chain.push(element);
++        }
++        FOCUS_CHAIN.with(|held| *held.borrow_mut() = chain);
++        Self { owns: true }
++    }
++
++    /// Whether `element` is the focused element or one of its ancestors.
++    unsafe fn holds(element: AXUIElementRef) -> bool {
++        FOCUS_CHAIN.with(|chain| {
++            chain
++                .borrow()
++                .iter()
++                .any(|&held| CFEqual(held as CFTypeRef, element as CFTypeRef) != 0)
++        })
++    }
++}
++
++impl Drop for FocusChain {
++    fn drop(&mut self) {
++        if !self.owns {
++            return;
++        }
++        FOCUS_CHAIN.with(|chain| {
++            for element in chain.borrow_mut().drain(..) {
++                unsafe { CFRelease(element as CFTypeRef) };
++            }
++        });
++    }
++}
++
++/// Moves the child holding the focus to the front of a native container's
++/// children (see [`FocusChain`]); web content and single children are left.
++unsafe fn focus_first(
++    mut children: Vec<AXUIElementRef>,
++    in_web_content: bool,
++) -> Vec<AXUIElementRef> {
++    if in_web_content || children.len() < 2 {
++        return children;
++    }
++    if let Some(position) = children.iter().position(|&child| FocusChain::holds(child)) {
++        let child = children.remove(position);
++        children.insert(0, child);
++    }
++    children
++}
++
+ thread_local! {
+     static MENUS_COLLAPSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+ }
+-- 
+2.39.5 (Apple Git-154)
+

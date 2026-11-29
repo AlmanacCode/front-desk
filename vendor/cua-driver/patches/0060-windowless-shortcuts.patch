@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 05:24:51 -0800
+Subject: [PATCH] Let a shortcut reach an app with no window open
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The pid-only window guard refused every hotkey for an app with no window
+(window_target_not_found) before the hotkey tool's own windowless path,
+which runs the menu item a combo is the key equivalent of, could run. ⌘N
+in TextEdit with its last document closed therefore did nothing. The
+guard now hands such a call to the hotkey tool when Accessibility lists
+no window for the app.
+---
+ .../cua-driver-core/src/window_target.rs      | 51 +++++++++++++++++++
+ .../crates/platform-macos/src/tools/mod.rs    | 20 ++++++--
+ 2 files changed, 68 insertions(+), 3 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/cua-driver-core/src/window_target.rs b/libs/cua-driver/rust/crates/cua-driver-core/src/window_target.rs
+index 89a9c1b..c6cf5b9 100644
+--- a/libs/cua-driver/rust/crates/cua-driver-core/src/window_target.rs
++++ b/libs/cua-driver/rust/crates/cua-driver-core/src/window_target.rs
+@@ -81,6 +81,10 @@ pub type TokenPidResolver = Arc<dyn Fn(&Value) -> TokenOwner + Send + Sync + 'st
+ /// `window_target_not_found` message. Runs on a blocking thread.
+ pub type PidNotFoundNote = Arc<dyn Fn(i64) -> Option<String> + Send + Sync + 'static>;
+ 
++/// `pid` -> whether the app has no window open at all, so a pid-only call is
++/// for its menu bar (a menu shortcut) and the tool decides what it can do.
++pub type PidWindowlessCheck = Arc<dyn Fn(i64) -> bool + Send + Sync + 'static>;
++
+ /// Desktop-frame `x`/`y` of an action, when the call carries them.
+ fn desktop_frame_point(args: &Value) -> Option<(f64, f64)> {
+     let frame_is_desktop = args.get("coordinate_frame").and_then(Value::as_str) == Some("desktop")
+@@ -104,6 +108,7 @@ pub struct PidOnlyWindowTargetGuard {
+     snapshot_resolver: Option<SnapshotWindowResolver>,
+     token_pid_resolver: Option<TokenPidResolver>,
+     not_found_note: Option<PidNotFoundNote>,
++    windowless: Option<PidWindowlessCheck>,
+ }
+ 
+ impl PidOnlyWindowTargetGuard {
+@@ -116,9 +121,18 @@ impl PidOnlyWindowTargetGuard {
+             snapshot_resolver: None,
+             token_pid_resolver: None,
+             not_found_note: None,
++            windowless: None,
+         }
+     }
+ 
++    /// Hand a pid-only call for an app with no window open to the tool
++    /// itself instead of refusing it: the tool runs what the app's menu bar
++    /// takes (a menu shortcut runs its item) and refuses the rest.
++    pub fn with_windowless_passthrough(mut self, check: PidWindowlessCheck) -> Self {
++        self.windowless = Some(check);
++        self
++    }
++
+     /// Add what the platform knows about why a pid has no window to the
+     /// `window_target_not_found` message.
+     pub fn with_not_found_note(mut self, note: PidNotFoundNote) -> Self {
+@@ -250,6 +264,14 @@ impl Tool for PidOnlyWindowTargetGuard {
+         };
+         match resolve_pid_window_target(candidates) {
+             PidWindowTargetResolution::NotFound => {
++                if let Some(check) = self.windowless.clone() {
++                    let windowless = tokio::task::spawn_blocking(move || check(pid))
++                        .await
++                        .unwrap_or(false);
++                    if windowless {
++                        return self.inner.invoke(args).await;
++                    }
++                }
+                 let mut message = format!("No eligible top-level windows found for pid {pid}.");
+                 if let Some(note) = self.not_found_note.clone() {
+                     let note = tokio::task::spawn_blocking(move || note(pid))
+@@ -540,6 +562,35 @@ mod tests {
+         assert_eq!(structured["candidates"][1]["window_id"], 8);
+     }
+ 
++    #[tokio::test]
++    async fn a_windowless_app_reaches_the_tool_only_with_the_passthrough() {
++        let calls = Arc::new(AtomicUsize::new(0));
++        let refused = PidOnlyWindowTargetGuard::new(
++            Box::new(EchoTool {
++                calls: calls.clone(),
++            }),
++            Arc::new(|_| vec![]),
++        )
++        .with_windowless_passthrough(Arc::new(|_| false));
++        let result = refused.invoke(serde_json::json!({"pid": 42})).await;
++        assert_eq!(calls.load(Ordering::SeqCst), 0);
++        assert_eq!(
++            result.structured_content.expect("structured")["code"],
++            "window_target_not_found"
++        );
++
++        let passed = PidOnlyWindowTargetGuard::new(
++            Box::new(EchoTool {
++                calls: calls.clone(),
++            }),
++            Arc::new(|_| vec![]),
++        )
++        .with_windowless_passthrough(Arc::new(|pid| pid == 42));
++        let result = passed.invoke(serde_json::json!({"pid": 42})).await;
++        assert_eq!(calls.load(Ordering::SeqCst), 1);
++        assert!(result.structured_content.expect("echo")["window_id"].is_null());
++    }
++
+     #[tokio::test]
+     async fn unique_pid_target_is_promoted_to_explicit_window_id() {
+         let calls = Arc::new(AtomicUsize::new(0));
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+index 08a819b..f27e012 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/mod.rs
+@@ -234,6 +234,14 @@ mod pid_window_target_tests {
+     }
+ }
+ 
++/// Whether the app has no window open at all (Accessibility lists none), so a
++/// pid-only shortcut is for its menu bar.
++fn pid_has_no_window(pid: i64) -> bool {
++    i32::try_from(pid).is_ok_and(|pid| {
++        crate::ax::bindings::ax_window_ids_of_pid(pid).is_some_and(|ids| ids.is_empty())
++    })
++}
++
+ /// The window a pid-only keyboard action means when several visible windows
+ /// remain: the app's key window (`AXFocusedWindow`), which is where AppKit
+ /// sends process-scoped key events anyway. `None` leaves the call refused.
+@@ -1525,9 +1533,15 @@ pub fn register_all(
+         press_key::PressKeyTool::new(state.clone()),
+         &pid_window_candidates,
+     ));
+-    registry.register(pid_keyboard_guarded(
+-        hotkey::HotkeyTool::new(state.clone()),
+-        &pid_window_candidates,
++    // A shortcut to an app with no window open reaches the hotkey tool, which
++    // runs the menu item it is the key equivalent of (File > New) or refuses.
++    registry.register(Box::new(
++        PidOnlyWindowTargetGuard::new(
++            Box::new(hotkey::HotkeyTool::new(state.clone())),
++            pid_window_candidates.clone(),
++        )
++        .with_fallback_resolver(Arc::new(pid_focused_window))
++        .with_windowless_passthrough(Arc::new(pid_has_no_window)),
+     ));
+     registry.register(pid_window_guarded(
+         set_value::SetValueTool::new(state.clone()),
+-- 
+2.39.5 (Apple Git-154)
+
