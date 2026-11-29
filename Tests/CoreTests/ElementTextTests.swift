@@ -74,6 +74,12 @@ struct ElementTextTests {
         #expect(ElementText.clean("a\u{1B}b\u{7}c\u{9B}d\u{202E}e") == #"a\u{1b}b\u{7}c\u{9b}d\u{202e}e"#)
     }
 
+    @Test func ordinaryUnicodeSurvivesBesideEscapedControls() {
+        let label = "Réglages 日本語 खाता 👩🏽‍💻 e\u{301}"
+        #expect(Array(ElementText.clean(label).utf8) == Array(label.utf8))
+        #expect(ElementText.clean(label + "\u{2028}\u{2029}\u{2069}") == label + #"\n\n\u{2069}"#)
+    }
+
     @Test func longValuesAreCutByTheCaller() {
         let element = Element(role: "AXTextArea", roleDescription: "text entry area", title: "Body", value: "long")
         #expect(ElementText.line(element, cut: { "\($0)…" }) == "text entry area Body, Value: long…")

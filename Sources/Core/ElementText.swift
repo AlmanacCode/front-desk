@@ -118,9 +118,14 @@ public enum ElementText {
 
     /// Escapes what would break a line (`\n`, `\r`, `\t`, `\`) and neutralises instruction tags.
     public static func clean(_ text: String) -> String {
-        // Most role names, labels and action names already fit on one line. Restrict this
-        // shortcut to printable ASCII so fullwidth tags and Unicode controls take the normal path.
-        if text.utf8.allSatisfy({ (0x20...0x7E).contains($0) && $0 != 0x3C && $0 != 0x5C }) { return text }
+        // Ordinary labels in any language can pass through without rebuilding the string.
+        let needsEscaping = text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0...0x1F, 0x3C, 0x5C, 0x7F...0x9F, 0x2028...0x202E, 0x2066...0x2069, 0xFF1C: true
+            default: false
+            }
+        }
+        guard needsEscaping else { return text }
         var escaped = ""
         escaped.reserveCapacity(text.count)
         // Neutralised first, so a tag split by a line break or a tab is caught before escaping hides it.
