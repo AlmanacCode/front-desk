@@ -14,7 +14,8 @@ Every change a user or an agent can notice, newest first. The format is
 - Front Desk now reports an unknown outcome when it cannot see a change after clicking web content.
 - Front Desk recognizes when you take over an app while Secure Input is active.
 - The agent cursor and mini-player stay with the agent while it works, including between actions.
-- After a refused browser menu-bar command, Chrome may ignore a background click on a page menu.
+- Some Chrome page menus still need the browser in front, including toolbar dropdowns that
+  Chrome exposes as empty groups when closed.
 
 ## [0.1.0] - Unreleased
 
