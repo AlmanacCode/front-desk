@@ -183,7 +183,9 @@ snapshot() {
 target_window() {
   fd app "$target_app"
   fd window "${1:-Alpha}"
-  contains "Window \"${1:-Alpha}\""
+  # Selecting the app can already print this window. Selecting it again returns a diff.
+  grep -Fq -e "Window \"${1:-Alpha}\"" -e "window \"${1:-Alpha}\"" "$out" ||
+    fail "output missing selected window '${1:-Alpha}'"
 }
 prompt_for() {
   [[ ${FD_SCENARIO_ASSISTED:-0} == 1 && -t 0 ]] ||

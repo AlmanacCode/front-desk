@@ -239,8 +239,16 @@ final class Fixture: NSObject, NSApplicationDelegate {
         if mode == "rows" { pads["Alpha"]?.showRows() }
         if mode == "large" { addLargeTree() }
         if mode == "swiftui", let pad = pads["Alpha"] {
+            var presses = 0
             let hosting = NSHostingView(rootView: FixtureToggleView { [self] selected in
+                presses += 1
+                update("swiftui-presses", String(presses))
                 update("swiftui-selected", String(selected))
+                if FileManager.default.fileExists(atPath: directory.appendingPathComponent("open-sibling").path) {
+                    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1
+                    update("swiftui-front", String(front))
+                    add("Gamma")
+                }
             })
             hosting.frame = NSRect(x: 30, y: 90, width: 480, height: 220)
             pad.window.contentView?.addSubview(hosting)
