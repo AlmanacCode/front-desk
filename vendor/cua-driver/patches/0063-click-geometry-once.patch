@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 20:42:19 +0530
+Subject: [PATCH] Use the observed click rectangle for the cursor and its
+ center
+
+---
+ .../crates/platform-macos/src/ax/bindings.rs  | 63 ++++++-------------
+ .../crates/platform-macos/src/tools/click.rs  | 11 ++--
+ 2 files changed, 22 insertions(+), 52 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
+index b9a141b..538b99e 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs
+@@ -424,53 +424,26 @@ pub unsafe fn copy_action_names(element: AXUIElementRef) -> Vec<String> {
+ ///
+ /// `element` must be a valid, live `AXUIElementRef` for the duration of the call.
+ pub unsafe fn element_screen_center(element: AXUIElementRef) -> Option<(f64, f64)> {
+-    // AXPosition → CGPoint
+-    let pos_attr = CFStr::new("AXPosition");
+-    let mut pos_ref: CFTypeRef = std::ptr::null();
+-    let err = AXUIElementCopyAttributeValue(element, pos_attr.as_concrete_TypeRef(), &mut pos_ref);
+-    if err != kAXErrorSuccess || pos_ref.is_null() {
+-        return None;
+-    }
+-    #[repr(C)]
+-    struct CGPoint {
+-        x: f64,
+-        y: f64,
+-    }
+-    let mut pos = CGPoint { x: 0.0, y: 0.0 };
+-    let ok = AXValueGetValue(
+-        pos_ref as AXValueRef,
+-        kAXValueCGPointType,
+-        &mut pos as *mut _ as *mut std::ffi::c_void,
+-    );
+-    CFRelease(pos_ref);
+-    if !ok {
+-        return None;
+-    }
++    element_screen_rect(element).and_then(screen_rect_center)
++}
+ 
+-    // AXSize → CGSize
+-    let sz_attr = CFStr::new("AXSize");
+-    let mut sz_ref: CFTypeRef = std::ptr::null();
+-    let err2 = AXUIElementCopyAttributeValue(element, sz_attr.as_concrete_TypeRef(), &mut sz_ref);
+-    if err2 != kAXErrorSuccess || sz_ref.is_null() {
+-        return None;
+-    }
+-    #[repr(C)]
+-    struct CGSize {
+-        w: f64,
+-        h: f64,
+-    }
+-    let mut sz = CGSize { w: 0.0, h: 0.0 };
+-    let ok2 = AXValueGetValue(
+-        sz_ref as AXValueRef,
+-        kAXValueCGSizeType,
+-        &mut sz as *mut _ as *mut std::ffi::c_void,
+-    );
+-    CFRelease(sz_ref);
+-    if !ok2 || sz.w < 1.0 || sz.h < 1.0 {
+-        return None;
+-    }
++pub(crate) fn screen_rect_center([x, y, width, height]: [f64; 4]) -> Option<(f64, f64)> {
++    let center = (x + width / 2.0, y + height / 2.0);
++    (width >= 1.0 && height >= 1.0 && center.0.is_finite() && center.1.is_finite())
++        .then_some(center)
++}
++
++#[cfg(test)]
++mod screen_rect_tests {
++    use super::screen_rect_center;
+ 
+-    Some((pos.x + sz.w / 2.0, pos.y + sz.h / 2.0))
++    #[test]
++    fn center_accepts_negative_origins_and_requires_a_usable_extent() {
++        assert_eq!(screen_rect_center([-40.0, 2.0, 20.0, 1.0]), Some((-30.0, 2.5)));
++        assert_eq!(screen_rect_center([0.0, 0.0, 0.5, 1.0]), None);
++        assert_eq!(screen_rect_center([0.0, f64::NAN, 1.0, 1.0]), None);
++        assert_eq!(screen_rect_center([0.0, 0.0, f64::INFINITY, 1.0]), None);
++    }
+ }
+ 
+ /// Read the on-screen bounding rect of an AX element.
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+index d8792c1..24f3756 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -1047,15 +1047,12 @@ impl ClickTool {
+             let center_guard = element_guard.clone();
+             // The element's screen rect rides along on the glide so motion
+             // styles can time by target size and highlight the target.
+-            let (center, target_rect) = tokio::task::spawn_blocking(move || unsafe {
+-                let el = center_guard.as_ptr() as AXUIElementRef;
+-                (
+-                    crate::ax::bindings::element_screen_center(el),
+-                    element_screen_rect(el),
+-                )
++            let target_rect = tokio::task::spawn_blocking(move || unsafe {
++                element_screen_rect(center_guard.as_ptr() as AXUIElementRef)
+             })
+             .await
+-            .unwrap_or((None, None));
++            .unwrap_or(None);
++            let center = target_rect.and_then(crate::ax::bindings::screen_rect_center);
+ 
+             // Surface 5: button=middle on the AX path has no AX equivalent.
+             // Fall back to a pixel middle-click at the element's screen-space center
