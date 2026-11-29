@@ -8,8 +8,15 @@ public import Wire
 /// keyboard, and opening apps. Never the clipboard: nothing an agent does borrows it.
 /// The host fills it with its own Accessibility and AppKit code; tests fill it with fixed answers.
 public struct MacAccess: Sendable {
-    /// The app's focused element and the user's selection, read at the moment of an output.
+    /// The app's focused element, its value and the user's selection for checking input.
     public var focus: @Sendable (_ window: Window) async -> FocusReading
+    private let readSelection: (@Sendable (Window) async -> FocusReading)?
+
+    /// A printed selection only needs the focus location, selected text and selected controls.
+    func selection(in window: Window) async -> FocusReading {
+        await (readSelection ?? focus)(window)
+    }
+
     /// The app's focused window (its key window, even in the background), to know which window an
     /// action left in front.
     public var focusedWindow: @Sendable (_ pid: Int32) async -> Int?
@@ -79,6 +86,7 @@ public struct MacAccess: Sendable {
 
     public init(
         focus: @escaping @Sendable (Window) async -> FocusReading,
+        selection: (@Sendable (Window) async -> FocusReading)? = nil,
         focusedWindow: @escaping @Sendable (Int32) async -> Int?,
         watchSettle: @escaping @Sendable (Destination, Set<Int>, Deadline) async throws(EngineError) -> SettleWait,
         keyboard: Keyboard,
@@ -99,6 +107,7 @@ public struct MacAccess: Sendable {
         onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] },
         screenProblem: @escaping @Sendable () async -> Problem? = { nil }
     ) {
+        self.readSelection = selection
         self.focus = focus
         self.focusedWindow = focusedWindow
         self.watchSettle = watchSettle

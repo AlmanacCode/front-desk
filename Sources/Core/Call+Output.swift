@@ -92,7 +92,7 @@ extension Call {
             guard let window = listed.first(where: { $0.onScreen && $0.window.number == number })?.window
             else { throw EngineError.deliveryUnconfirmed }
             let result = try await read(window, app: focus.app, &run, by: limit)
-            let selection = await mac.focus(window)
+            let selection = await mac.selection(in: window)
             guard result.window == window, lastUserInput(focus).map({ $0.at >= sentAt }) != true else {
                 throw EngineError.deliveryUnconfirmed
             }
@@ -200,7 +200,7 @@ extension Call {
         if let observation {
             selection = observation.focus
         } else {
-            selection = exactWindow ? .none : await mac.focus(window)
+            selection = exactWindow ? .none : await mac.selection(in: window)
         }
         if let trailer = StateText.trailer(revision, focus: selection) {
             body.append(trailer)

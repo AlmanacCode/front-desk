@@ -10,7 +10,8 @@ enum HostMac {
     @MainActor
     static func access(tap: UserActivityTap, keeper: KeyboardKeeper, opening: AppOpening) -> MacAccess {
         var access = MacAccess(
-            focus: { await AppReader.focus($0) },
+            focus: { await AppReader.focus($0, includingValue: true) },
+            selection: { await AppReader.focus($0, includingValue: false) },
             focusedWindow: { await AppReader.focusedWindow($0) },
             watchSettle: { destination, siblings, deadline throws(EngineError) in
                 guard

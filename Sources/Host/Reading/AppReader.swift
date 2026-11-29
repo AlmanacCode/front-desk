@@ -12,7 +12,7 @@ import Wire
 /// they run on a concurrent queue with a deadline per observation, never on the main thread
 /// or the cooperative pool.
 enum AppReader {
-    static func focus(_ target: Window) async -> FocusReading {
+    static func focus(_ target: Window, includingValue: Bool) async -> FocusReading {
         await onQueue {
             let read = Read()
             let app = application(target.pid)
@@ -23,7 +23,7 @@ enum AppReader {
             let roleAndFrame = read.roleAndFrame(focused)
             let textRoles = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
             let value: String? =
-                roleAndFrame.map { textRoles.contains($0.role) } == true
+                includingValue && roleAndFrame.map { textRoles.contains($0.role) } == true
                 ? read.attribute(focused, kAXValueAttribute) : nil
             let selectedText: String? = read.attribute(focused, kAXSelectedTextAttribute)
             let selected: [AXUIElement] =
