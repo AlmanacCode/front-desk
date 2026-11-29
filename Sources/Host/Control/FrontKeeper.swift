@@ -11,10 +11,10 @@ import Core
 /// app started on an agent's click. The window server lets an app the person has used take the
 /// front whenever it asks, so nothing outside the app can stop it. What can be done is to put the
 /// person's app back before they notice: the moment such an app comes forward without a click or
-/// key press of theirs, `KeyboardKeeper` gives them the front and keyboard back as for any input
-/// that took the keyboard, so a call in flight ends with `keyboard_returned` and that app's keys
-/// are refused from then on. Waiting for the app to settle first, as a call's own keyboard check
-/// does, left the person's app behind for up to 2 s.
+/// key press of theirs, `KeyboardKeeper` gives them the front and keyboard back, counted as for any
+/// input that took the keyboard, so a call in flight ends with `keyboard_returned` and that app's
+/// keys are refused from then on. Waiting for the app to settle first, as a call's own keyboard
+/// check does, left the person's app behind for up to 2 s.
 ///
 /// The agents' doing: an app an agent sent input to recently (`KeyboardKeeper` keeps those), an app
 /// Front Desk opened, or an app that started within `Timing.launchWatch` while an agent was at
@@ -90,8 +90,8 @@ final class FrontKeeper {
         Log.ui.error(
             "An app an agent used came to the front by itself; giving the user's app the front back")
         let keyboard = keyboard
-        let to = KeyboardFocus(front: person.processIdentifier)
-        Task { _ = await keyboard.giveBack(to: to, .input) }
+        let to = person.processIdentifier
+        Task { _ = await keyboard.takeFrontBack(to: to, from: pid) }
     }
 
     enum Response: Equatable {

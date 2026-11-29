@@ -80,6 +80,17 @@ struct KeyboardKeeperTests {
         #expect(last.map { ContinuousClock.now - $0 < .seconds(1) } == true)
     }
 
+    @Test func anAppThatCameForwardGivesThePersonTheFrontBackFirst() async {
+        let mac = Mac()
+        mac.state.withLock { $0.focus = KeyboardFocus(front: 7, holder: 7, focusedElement: 7, window: 20) }
+        let keeper = mac.keeper()
+        #expect(await keeper.takeFrontBack(to: 1, from: 7))
+        let snapshot = mac.snapshot
+        #expect(snapshot.activations == [1])
+        #expect(snapshot.reports == [KeyboardKeeper.Report(why: .input, returned: true, from: [7])])
+        #expect(await keeper.now().lastReturn == .input)
+    }
+
     @Test func anUnreadHolderIsNeverReportedAsYours() async {
         let mac = Mac()
         let keeper = mac.keeper()

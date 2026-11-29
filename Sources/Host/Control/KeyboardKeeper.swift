@@ -135,6 +135,25 @@ final class KeyboardKeeper: Sendable {
         return returned
     }
 
+    /// An app came to the front by itself after an agent's input (`FrontKeeper`): the person's app
+    /// takes the front and keyboard back at once, before anything is read, because the app that came
+    /// forward may be too busy (finishing its launch) to answer a reading for up to a second. The
+    /// return is counted like any other, so a call in flight ends with `keyboard_returned`.
+    func takeFrontBack(to person: Int32, from taker: Int32) async -> Bool {
+        count(.input)
+        senses.activate(person)
+        var returned = await settled(on: person, until: .now + Timing.keyboardGiveBack / 4)
+        if !returned {
+            await senses.throughEngine(person, nil)
+            returned = await settled(on: person, until: .now + Timing.keyboardGiveBack)
+        }
+        Log.ui.notice(
+            "Gave the user's app the front back from process \(taker, privacy: .public): \(returned ? "back" : "still elsewhere", privacy: .public)"
+        )
+        onReport(Report(why: .input, returned: returned, from: [taker]))
+        return returned
+    }
+
     /// The person pressed a key (`typing`) or clicked, and the event goes to `target`. Runs on the
     /// activity tap's thread: it only looks at the state and queues the work.
     func personActed(typing: Bool, target: Int32) {
