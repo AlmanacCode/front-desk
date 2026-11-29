@@ -1,0 +1,205 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 06:31:52 -0800
+Subject: [PATCH] Refuse Chromium New Tab commands behind the foreground app
+
+---
+ .../crates/platform-macos/src/tools/click.rs  | 45 +++++++++++++++++++
+ .../crates/platform-macos/src/tools/hotkey.rs |  8 ++++
+ .../platform-macos/src/tools/invoke_menu.rs   | 25 +++++++++++
+ .../src/tools/menu_equivalent.rs              | 26 +++++++++++
+ 4 files changed, 104 insertions(+)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+index 1a39fd2..9b8336d 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -319,6 +319,15 @@ fn is_toggle_press(ax_action: &str, role: &str, advertised: &[String]) -> bool {
+ /// drops the coordinates, so a canvas, a caret placement or a pointer handler
+ /// never sees the click (#5484). The routed pixel click reaches what is drawn
+ /// there, or refuses on a toolkit that cannot take it.
++unsafe fn is_new_tab_button(pid: i32, window: u32, element: AXUIElementRef) -> bool {
++    copy_string_attr(element, "AXRole").as_deref() == Some("AXButton")
++        && ["AXTitle", "AXDescription", "AXHelp"].iter().any(|attribute| {
++            copy_string_attr(element, attribute)
++                .is_some_and(|title| super::menu_equivalent::is_new_tab_title(&title))
++        })
++        && !super::type_text::target_in_web_area(pid, Some((element as usize, None)), Some(window))
++}
++
+ fn hit_test_acts_on(
+     focus_only: bool,
+     in_web_content: impl FnOnce() -> bool,
+@@ -1003,6 +1012,21 @@ impl ClickTool {
+                 action.clone()
+             };
+ 
++            if !delivery_mode.is_foreground()
++                && effective_action == "press"
++                && super::menu_equivalent::new_tab_needs_front(pid)
++            {
++                let guard = element_guard.clone();
++                if tokio::task::spawn_blocking(move || unsafe {
++                    is_new_tab_button(pid, wid, guard.as_ptr() as AXUIElementRef)
++                })
++                .await
++                .unwrap_or_default()
++                {
++                    return super::invoke_menu::new_tab_unavailable();
++                }
++            }
++
+             // A background press or show-menu on a Chromium <select> would
+             // open its menu and raise the browser window (CUA-1795): steer to
+             // set_value before anything is sent.
+@@ -1706,6 +1730,27 @@ impl ClickTool {
+             }
+             // Animate the visual cursor to the click point and wait for it to
+             // arrive — mirrors Swift's `AgentCursor.shared.animateAndWait(to:)`.
++            if let Some(tab_wid) = window_id.filter(|_| {
++                !delivery_mode.is_foreground()
++                    && button_str == "left"
++                    && super::menu_equivalent::new_tab_needs_front(pid)
++            }) {
++                let new_tab = tokio::task::spawn_blocking(move || unsafe {
++                    let Some(element) = element_at_screen_position(pid, screen_x, screen_y) else {
++                        return false;
++                    };
++                    let matches = crate::ax::exact_target::element_window_id(element)
++                        .is_some_and(|window| window.is(tab_wid))
++                        && is_new_tab_button(pid, tab_wid, element);
++                    CFRelease(element as _);
++                    matches
++                })
++                .await
++                .unwrap_or_default();
++                if new_tab {
++                    return super::invoke_menu::new_tab_unavailable();
++                }
++            }
+             // A background pixel click on a Chromium <select> would open its
+             // menu and raise the browser window (CUA-1795).
+             if let Some(select_wid) = window_id.filter(|_| !delivery_mode.is_foreground()) {
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
+index 5ad1d5c..28e0f98 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/hotkey.rs
+@@ -368,6 +368,14 @@ impl Tool for HotkeyTool {
+             );
+         }
+ 
++        if !fg
++            && super::menu_equivalent::Combo::parse(&modifiers, &key)
++                .is_some_and(|combo| combo.opens_new_tab())
++            && super::menu_equivalent::new_tab_needs_front(pid)
++        {
++            return super::invoke_menu::new_tab_unavailable();
++        }
++
+         // ── Menu key equivalents in a background app ──
+         // Background key events reach a window's views but never its app's
+         // menu key equivalents, so a background cmd+s to TextEdit saved
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+index beb234e..6f3775f 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/invoke_menu.rs
+@@ -533,6 +533,13 @@ pub(super) fn background_unavailable(reason: String) -> ToolResult {
+     structured_refusal("background_unavailable", message)
+ }
+ 
++pub(super) fn new_tab_unavailable() -> ToolResult {
++    structured_refusal("background_unavailable", NEW_TAB_NEEDS_FRONT.into())
++}
++
++const NEW_TAB_NEEDS_FRONT: &str =
++    "The browser can take the foreground when opening a tab. No tab was opened.";
++
+ fn structured_refusal(code: &str, message: String) -> ToolResult {
+     ToolResult::error(message.clone()).with_structured(serde_json::json!({
+         "status": "refused",
+@@ -786,6 +793,15 @@ unsafe fn invoke_path_in_background(
+         ));
+     }
+     set_messaging_timeout(app);
++    if path.last().is_some_and(|title| super::menu_equivalent::is_new_tab_title(title))
++        && super::menu_equivalent::new_tab_needs_front(pid)
++    {
++        CFRelease(app as CFTypeRef);
++        return Err(BackgroundPressError::Disabled {
++            message: NEW_TAB_NEEDS_FRONT.into(),
++            is_save: false,
++        });
++    }
+     let mut focus_before_rebind = None;
+     if let Err(error) = require_menu_context(app, pid, window_id) {
+         let rebound = matches!(error, BackgroundPressError::UnboundWindow { .. })
+@@ -856,6 +872,15 @@ unsafe fn invoke_path_in_background(
+                 is_save: false,
+             });
+         }
++        if super::menu_equivalent::Combo::from_menu_item(target)
++            .is_some_and(|combo| combo.opens_new_tab())
++            && super::menu_equivalent::new_tab_needs_front(pid)
++        {
++            return Err(BackgroundPressError::Disabled {
++                message: NEW_TAB_NEEDS_FRONT.into(),
++                is_save: false,
++            });
++        }
+         // Preserve enablement priming for an already-bound document. The
+         // context check above prevents this from switching to a sibling after
+         // resolving that sibling's menu; the check below revalidates dispatch.
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/menu_equivalent.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/menu_equivalent.rs
+index ed9d217..db32516 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/menu_equivalent.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/menu_equivalent.rs
+@@ -74,6 +74,10 @@ impl Combo {
+         self.character == "N" && !self.option && !self.control
+     }
+ 
++    pub(super) fn opens_new_tab(&self) -> bool {
++        self.character == "T" && !self.option && !self.control && !self.shift
++    }
++
+     pub(super) unsafe fn from_menu_item(item: AXUIElementRef) -> Option<Self> {
+         let character = copy_string_attr(item, "AXMenuItemCmdChar")?.to_uppercase();
+         let modifiers = copy_number_attr(item, "AXMenuItemCmdModifiers").unwrap_or(0.0) as i64;
+@@ -103,6 +107,17 @@ pub(super) fn chrome_window_needs_front(pid: i32) -> bool {
+         && crate::apps::bundle_id_for_pid(pid).as_deref() == Some("com.google.Chrome")
+ }
+ 
++/// The browser can bring its window forward when it creates a tab.
++pub(super) fn new_tab_needs_front(pid: i32) -> bool {
++    crate::input::skylight::front_process_pid() != Some(pid)
++        && crate::apps::bundle_id_for_pid(pid)
++            .is_some_and(|id| super::type_text::is_chromium_identity(&id))
++}
++
++pub(super) fn is_new_tab_title(title: &str) -> bool {
++    title.trim().eq_ignore_ascii_case("New Tab")
++}
++
+ /// A menu item found for a combo.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub(super) struct MenuMatch {
+@@ -111,6 +126,17 @@ pub(super) struct MenuMatch {
+     pub enabled: bool,
+ }
+ 
++#[test]
++fn only_command_t_is_the_new_tab_shortcut() {
++    let command = vec!["super".to_owned()];
++    assert!(Combo::parse(&command, "t").unwrap().opens_new_tab());
++    assert!(!Combo::parse(&command, "n").unwrap().opens_new_tab());
++    for other in ["shift", "option", "ctrl"] {
++        let modifiers = [command[0].clone(), other.to_owned()];
++        assert!(!Combo::parse(&modifiers, "t").unwrap().opens_new_tab());
++    }
++}
++
+ /// Find the item in `pid`'s menu bar whose key equivalent is `combo`. An
+ /// enabled match wins over a disabled one with the same equivalent. The
+ /// Apple menu is skipped: its commands belong to the system.
+-- 
+2.39.5 (Apple Git-154)
+
