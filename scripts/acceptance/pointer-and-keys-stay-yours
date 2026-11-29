@@ -354,7 +354,7 @@ if person_in_front I; then
 fi
 
 # J. The agent copies in its app: the person's clipboard is exactly as it was, and the agent's
-#    paste puts in what it copied.
+#    paste puts in what it copied, never the person's clipboard.
 if person_in_front J; then
   begin
   fd set "$id_text" "copy me" > /dev/null 2>&1
@@ -366,18 +366,17 @@ if person_in_front J; then
 exec > "$1" 2>&1
 fd() { env -u T3CODE_THREAD_ID -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=acceptance-pointer-keys computer "$@"; }
 fd menu "Edit > Copy"
-fd window "Echo Pad Two" > /dev/null
-id=$(fd state --full | grep -m1 "Description: Second text" | awk '{print $1}')
-fd click "$id" > /dev/null
+fd set "$2" "pasted: "
+fd click "$2" > /dev/null
+fd key End
 fd key cmd+v
 STEPS
   chmod +x "$work/copy-paste"
-  verdict=$("$helpers" clip-guard --person "the person's own copy" "$work/copy-paste" "$log/copy-paste.log")
+  verdict=$("$helpers" clip-guard --person "the person's own copy" "$work/copy-paste" "$log/copy-paste.log" "$id_text")
   echo "  J: $verdict; $(grep -E 'copied|error' "$log/copy-paste.log" | cut -c1-160 | tr '\n' ' ')"
   [[ $verdict == *changed=0* ]] || fail J "the agent's copy and paste changed the person's clipboard"
-  [[ $(last_text echo.log two) == *"copy me"* ]] || fail J "Echo Pad Two holds \"$(last_text echo.log two)\""
-  [[ $(last_text echo.log two) != *"person's own copy"* ]] || fail J "the agent's paste put in the person's clipboard"
-  fd window "Echo Pad" > /dev/null 2>&1
+  [[ $(last_text echo.log main) == *"pasted: copy me"* ]] || fail J "Echo Pad holds \"$(last_text echo.log main)\""
+  [[ $(last_text echo.log main) != *"person's own copy"* ]] || fail J "the agent's paste put in the person's clipboard"
   passed "J the agent's copy and paste leave the person's clipboard alone"
 fi
 
