@@ -14,6 +14,8 @@ Every change a user or an agent can notice, newest first. The format is
 - The display stays on while an agent works in an app, so an unattended Mac no longer locks
   part way through a task. `computer doctor` says whether it is being kept on.
 - Apps in your own Applications folder can be opened by name while they are not running.
+- `app` waits up to 4 s for the first window of an app it just opened, and says the app is still
+  opening instead of suggesting File > New when none has appeared yet.
 - An element ID from before Front Desk restarted is refused with how to read the app again.
 
 ## [0.1.1]

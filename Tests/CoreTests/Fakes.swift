@@ -47,6 +47,8 @@ actor ScriptedEngine: Engine {
     func failing(at index: Int, with error: EngineError) { failure = (index, error) }
     /// Notes quit: like the adapter, every read, listing and input names the app gone.
     var quit = false
+    var firstWindowAfterReads: Int?
+    func drawingFirstWindow(afterReads reads: Int?) { firstWindowAfterReads = reads }
     var quitsOnNextInput = false
     func quitting() { quit = true }
     func quittingDuringNextInput() { quitsOnNextInput = true }
@@ -67,6 +69,8 @@ actor ScriptedEngine: Engine {
     func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing] {
         if quit { throw .refused(.appGone) }
         windowReads += 1
+        // A launched app draws its first window only after a few looks.
+        if let drawsAfter = firstWindowAfterReads, windowReads <= drawsAfter { return [] }
         let listed = listedTitle.map { Window(pid: window.pid, number: window.number, title: $0, frame: window.frame) }
         let main =
             mainClosed || mainUnlisted

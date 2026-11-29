@@ -102,7 +102,8 @@ extension Call {
             if commit { run.state.instructed.insert(bundleID) }
         }
         guard let revision else {
-            parts.append(StateText.noWindow(app: focus.app.name))
+            let opening = run.opening.contains(focus.app.pid)
+            parts.append(opening ? StateText.opening(app: focus.app.name) : StateText.noWindow(app: focus.app.name))
             return parts.joined(separator: "\n")
         }
         var started = clock.now()
