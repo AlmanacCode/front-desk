@@ -44,7 +44,8 @@ case .success(let invocation):
     case .end:
         exit(await End(output: output, shell: shell, deadline: deadline, session: session).run())
     case .run(let lines):
-        exit(await Run(output: output, shell: shell, deadline: deadline, session: session, lines: lines).run())
+        let budget = Timing.waitBudget(lines).map { Deadline(fromNow: $0) } ?? deadline
+        exit(await Run(output: output, shell: shell, deadline: budget, session: session, lines: lines).run())
     case .evaluate(let code):
         exit(await Script(output: output, shell: shell, session: session).evaluate(code, deadline: deadline))
     case .mcp:

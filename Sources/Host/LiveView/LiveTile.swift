@@ -17,6 +17,9 @@ final class LiveTile {
     /// Where the card's bottom-left corner is, on its way to its place in the stack.
     var spring: TileSpring
     private(set) var cardSize: CGSize
+    /// The ask face it shows, while its agent needs the person.
+    private(set) var asking: AskFace?
+    private var ownSize: CGSize?
     private var stream: WindowStream?
     /// When the window went off screen; a picture after this shows it after all.
     private var awaySince: ContinuousClock.Instant?
@@ -32,6 +35,7 @@ final class LiveTile {
         session = working.session
         self.working = working
         cardSize = Self.cardSize(for: ownSize)
+        self.ownSize = ownSize
         spring = TileSpring(position: origin)
         let icon = NSRunningApplication(processIdentifier: working.app.pid)?.icon
         view = TileView(
@@ -57,13 +61,10 @@ final class LiveTile {
 
     /// The agent moved on to another window, or the window changed shape.
     func update(_ working: WorkingWindow, ownSize: CGSize?) {
-        let size = Self.cardSize(for: ownSize)
+        self.ownSize = ownSize
         let moved = working.window != self.working.window
         self.working = working
-        if size != cardSize {
-            cardSize = size
-            panel.setFrame(Self.panelFrame(origin: spring.position, size: size), display: true)
-        }
+        resize()
         if moved {
             stream?.want(nil)
             stream = nil
@@ -71,6 +72,28 @@ final class LiveTile {
             view.showPlaceholder(nil)
             startStream()
         }
+    }
+
+    /// The card's size: the window's shape, or the ask face's while it asks.
+    private func resize() {
+        let size = asking == nil ? Self.cardSize(for: ownSize) : CGSize(width: Self.width, height: AskFace.height)
+        guard size != cardSize else { return }
+        cardSize = size
+        panel.setFrame(Self.panelFrame(origin: spring.position, size: size), display: true)
+    }
+
+    /// Shows the ask face, or the picture again with nil. No picture is taken while it asks: the
+    /// face covers it, and the person may be typing a password in that window.
+    func ask(_ face: AskFace?, actions: AskFace.Actions) {
+        guard face != asking else { return }
+        asking = face
+        if let face {
+            capture(front: nil)
+            view.showAsk(face, actions: actions)
+        } else {
+            view.hideAsk()
+        }
+        resize()
     }
 
     private func startStream() {
@@ -81,6 +104,7 @@ final class LiveTile {
     /// How often the tile's picture changes: the front tile often, the others now and then, and
     /// none at all (nil) when the tile is not showing or the agent is done.
     func capture(front: Bool?) {
+        let front = asking == nil ? front : nil
         stream?.want(front.map { $0 ? Timing.liveViewFrontFrame : Timing.liveViewBackFrame })
     }
 

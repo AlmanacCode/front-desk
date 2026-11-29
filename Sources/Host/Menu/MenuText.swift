@@ -27,6 +27,15 @@ enum MenuText {
         return "\(session.agent) is using \(session.apps.spokenList)"
     }
 
+    /// One ask in Needs you: "Codex 1 needs you to sign in to Google Chrome · asked 3 min ago".
+    static func ask(_ ask: Ask, now: ContinuousClock.Instant = .now) -> String {
+        if ask.isPersonsTurn {
+            return "Your turn: \(ask.summary.replacingOccurrences(of: " needs you", with: " asked you"))"
+        }
+        let minutes = Int((now - ask.openedAt).components.seconds / 60)
+        return ask.summary + (minutes < 1 ? "" : " · asked \(minutes) min ago")
+    }
+
     /// One line of Recently: "Claude Code · Mail · 14 actions · now", or what stopped it.
     static func recent(_ row: HostModel.RecentRow, now: Date) -> String {
         let summary: String
@@ -71,6 +80,8 @@ enum MenuText {
         case .cutOff: return "Cut off, may have run"
         case .mayNotHaveRun: return "May not have finished"
         case .keyboardReturned: return "Gave your keyboard back"
+        case .personDid(let reason):
+            return reason == .signIn ? "You signed in to \(app)" : "You did a step in \(app)"
         }
     }
 

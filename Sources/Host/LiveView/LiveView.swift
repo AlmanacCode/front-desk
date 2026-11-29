@@ -19,6 +19,11 @@ import Wire
 @MainActor
 final class LiveView: NSObject {
     private let stop: (SessionKey) -> Void
+    /// The buttons of an ask face; the asks themselves come from `AskDesk`.
+    var askActions = AskFace.Actions(primary: { _ in }, notNow: { _ in }, done: { _ in }, stay: { _ in })
+    /// The faces of agents that need the person, by session. Their tiles show whatever the window's
+    /// sight and the screen access, in front of the others: an ask needs no picture.
+    private var asking: [SessionKey: AskFace] = [:]
     private var agents: [SessionKey: Followed] = [:]
     /// The agents in the order they last acted, the latest first.
     private var recency: [SessionKey] = []
@@ -109,9 +114,30 @@ final class LiveView: NSObject {
             }
         case .happened(let entry) where entry.step == .stoppedByUser:
             stopped(entry.session, at: now)
-        case .happened, .released:
+        case .happened, .released, .asks:
             return
         }
+    }
+
+    /// The agents that need the person now, each with the window its ask is about, oldest first.
+    func show(asks: [(face: AskFace, working: WorkingWindow)]) {
+        let now = ContinuousClock.now
+        let before = Set(asking.keys)
+        asking = [:]
+        for (face, working) in asks {
+            asking[working.session] = face
+            // An agent that asked before it acted has no tile to put the face on yet.
+            if agents[working.session] == nil {
+                agents[working.session] = Followed(working: working, sightSince: now)
+            }
+        }
+        // Asking tiles stand in front, the oldest ask first.
+        for (_, working) in asks.reversed() where !before.contains(working.session) {
+            recency.removeAll { $0 == working.session }
+            recency.insert(working.session, at: 0)
+        }
+        if timer == nil, !asking.isEmpty { startLooking() }
+        reconcile()
     }
 
     /// The agent let go of its apps: a tile on screen shows its check for a moment, then goes.
@@ -237,6 +263,7 @@ final class LiveView: NSObject {
     // Tiles.
 
     private func shows(_ key: SessionKey) -> Bool {
+        if asking[key] != nil { return agents[key] != nil }
         guard canSee, let followed = agents[key] else { return false }
         switch followed.phase {
         case .working: return followed.previewStarted && !followed.hiddenByUser
@@ -255,7 +282,9 @@ final class LiveView: NSObject {
     }
 
     private func reconcile() {
-        let wanted = screenAccess ? Array(recency.filter { shows($0) }.prefix(StackLayout.visibleTiles)) : []
+        let asked = recency.filter { asking[$0] != nil && shows($0) }
+        let others = screenAccess ? recency.filter { asking[$0] == nil && shows($0) } : []
+        let wanted = Array((asked + others).prefix(StackLayout.visibleTiles))
         for key in tiles.keys where !wanted.contains(key) {
             retireTile(key)
         }
@@ -284,6 +313,9 @@ final class LiveView: NSObject {
         }
         for (index, key) in stack.enumerated() {
             guard let tile = tiles[key], let followed = agents[key] else { continue }
+            let size = tile.cardSize
+            tile.ask(asking[key], actions: askActions)
+            if tile.cardSize != size { animate() }
             let captures =
                 followed.phase == .working && !(followed.sight == .away && followed.place == .dock)
                 && tile.panel.isVisible
@@ -372,6 +404,9 @@ final class LiveView: NSObject {
     /// agent waits for them as it does whenever they use its app. A click on a tile behind brings
     /// that tile to the front.
     private func clicked(_ key: SessionKey) {
+        // An asking tile answers only through its buttons: a stray click must not open the window
+        // without the person's turn starting.
+        if asking[key] != nil { return }
         guard stack.first == key else {
             recency.removeAll { $0 == key }
             recency.insert(key, at: 0)

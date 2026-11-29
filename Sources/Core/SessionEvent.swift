@@ -15,6 +15,9 @@ public enum SessionEvent: Sendable, Equatable {
     /// A call of the session showed the agent this window, which it is working in now. The live
     /// view puts the session's tile on it and brings that tile to the front.
     case workingIn(WorkingWindow)
+    /// Every ask, open or just resolved, after any change: the tiles and the menu show the open
+    /// ones, and the host hands the person back once one in their hands is done.
+    case asks([Ask])
 }
 
 /// The window a session is working in, as its latest call left it.
@@ -98,13 +101,15 @@ public enum RecentStep: Sendable, Equatable {
     /// An input took the person's keyboard, or the person took the Mac back, and Front Desk gave
     /// them their keyboard back.
     case keyboardReturned
+    /// The person did what the agent asked them for: signed in, or did the step.
+    case personDid(AskReason)
 
     /// Whether the step changed something in the app, as opposed to reading or a note.
     public var isAction: Bool {
         switch self {
         case .clicked, .typed, .pasted, .pressed, .set, .scrolled, .dragged, .selected, .chose, .menu: true
         case .read, .screenshot, .waited, .keptOut, .stoppedByUser, .cutOff, .mayNotHaveRun,
-            .keyboardReturned:
+            .keyboardReturned, .personDid:
             false
         }
     }

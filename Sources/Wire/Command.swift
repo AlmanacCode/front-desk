@@ -36,12 +36,28 @@ public enum Command: Sendable, Equatable, Codable {
     case action(id: ElementID, name: String)
     /// `menu <item> > <item> …`: a menu bar item of the current app.
     case menu(path: [String])
+    /// `wait [ask] [--for duration]`: waits for the person to answer the session's open ask, then
+    /// prints what changed. `seconds` is how long the agent's shell lets it wait, when it says.
+    case wait(ask: String?, seconds: Int?)
+    /// `ask <reason> [--until-gone id] <words>`: asks the person to do a step in the current window
+    /// and waits like `wait`. Done once the element `untilGone` names is gone, when one is given.
+    case ask(reason: AskReason, untilGone: ElementID?, words: String)
 
     /// Whether the command changes the app, as opposed to reading it.
     public var acts: Bool {
         switch self {
-        case .app, .apps, .window, .state, .find, .screenshot: false
+        case .app, .apps, .window, .state, .find, .screenshot, .wait, .ask: false
         case .click, .set, .type, .paste, .key, .scroll, .drag, .select, .action, .menu: true
+        }
+    }
+}
+
+extension Command {
+    /// `wait` and `ask` stand alone: a call that waits for the person holds no batch around it.
+    public var waitsForPerson: Bool {
+        switch self {
+        case .wait, .ask: true
+        default: false
         }
     }
 }

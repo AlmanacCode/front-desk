@@ -20,6 +20,9 @@ actor ScriptedEngine: Engine {
     private var sheet: Element?
 
     func showingSheet(onInput index: Int, _ element: Element) { pendingSheet = (index, element) }
+    /// A password field in the window, as a sign-in page shows one; false takes it away again.
+    var password = false
+    func showingPassword(_ shown: Bool) { password = shown }
     /// Every input that reached the app.
     var inputs: [EngineInput] = []
     /// The window server's titles; nil leaves the window's own.
@@ -130,7 +133,14 @@ actor ScriptedEngine: Engine {
         let root = Element(
             role: "AXWindow", identity: ElementIdentity("window"), locator: ElementLocator("window"),
             roleDescription: "standard window", title: "Notes", actions: ["AXRaise"],
-            children: [body, done, label] + [sheet].compactMap { $0 })
+            children: [body, done, label] + [sheet].compactMap { $0 }
+                + (password
+                    ? [
+                        Element(
+                            role: "AXTextField", identity: ElementIdentity("password"),
+                            locator: ElementLocator("password"), subrole: "AXSecureTextField",
+                            roleDescription: "secure text field", description: "Password", settable: true)
+                    ] : []))
         // Another window of the app reads as a plain window of its own.
         guard window.number == self.window.number else {
             // A window that closed is refused, as the real engine refuses it.

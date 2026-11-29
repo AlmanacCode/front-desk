@@ -9,6 +9,7 @@ extension Call {
     func act(
         _ command: Command, line: Int?, _ run: inout Progress, keyboardTarget: ElementID? = nil
     ) async throws -> RecentStep? {
+        try refusePasswordField(command, keyboardTarget: keyboardTarget, run)
         switch command {
         case .click(.element(let id), let click):
             let (focus, node) = try await target(id, line: line, &run)
@@ -99,7 +100,7 @@ extension Call {
                 throw CallError.menuNotFound(app: focus.app.name, path: path)
             }
             return .menu(path)
-        case .app, .apps, .window, .state, .find, .screenshot:
+        case .app, .apps, .window, .state, .find, .screenshot, .wait, .ask:
             return nil
         }
     }

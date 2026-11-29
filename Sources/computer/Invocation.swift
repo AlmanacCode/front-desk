@@ -78,7 +78,9 @@ struct Invocation: Equatable {
 
     /// Commands whose last argument is free text, where `--json` may be the text itself.
     private static func takesText(_ verb: String?) -> Bool {
-        verb.map { ["set", "type", "paste", "find", "action", "app", "window", "menu", "select", "js"].contains($0) }
+        verb.map {
+            ["set", "type", "paste", "find", "action", "app", "window", "menu", "select", "ask", "js"].contains($0)
+        }
             == true
     }
 

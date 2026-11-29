@@ -16,6 +16,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     struct Actions {
         let stop: @MainActor (SessionKey) -> Void
+        /// The person answered an ask from the menu: its primary button, or Not now.
+        var answer: @MainActor (_ ask: String, _ yes: Bool) -> Void = { _, _ in }
+        /// They are done with an ask in their hands.
+        var done: @MainActor (_ ask: String) -> Void = { _ in }
         let stopAll: @MainActor () -> Void
         /// Opens setup at the switches that are off.
         let fix: @MainActor () -> Void
@@ -91,6 +95,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             menu.addItem(entry("Turn On Screen Access…", #selector(enableScreen)))
         }
         if model.keyboardElsewhere { menu.addItem(label(MenuText.keyboardElsewhere)) }
+        addAsks(to: menu)
         // With one agent the header already says what it is doing.
         for session in model.working {
             let row = entry(model.working.count > 1 ? MenuText.row(session) : "Stop", #selector(stop(_:)))
@@ -128,6 +133,47 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(entry("Copy a report", #selector(copyReport)))
         menu.addItem(.separator())
         menu.addItem(entry("Quit Front Desk", #selector(quit), key: "q"))
+    }
+
+    /// Needs you: each open ask, with its buttons, answerable from the keyboard (⌃⌘C opens the menu).
+    private func addAsks(to menu: NSMenu) {
+        guard !model.asks.isEmpty else { return }
+        menu.addItem(.separator())
+        menu.addItem(label("Needs you"))
+        for ask in model.asks {
+            let row = label(MenuText.ask(ask))
+            row.image = AgentIcons.menuImage(for: ask.agent)
+            menu.addItem(row)
+            if ask.isPersonsTurn {
+                menu.addItem(askEntry("Done", ask, #selector(askDone(_:))))
+            } else {
+                menu.addItem(askEntry(ask.primary, ask, #selector(askYes(_:))))
+                menu.addItem(askEntry("Not now", ask, #selector(askNo(_:))))
+            }
+        }
+        menu.addItem(.separator())
+    }
+
+    private func askEntry(_ title: String, _ ask: Ask, _ action: Selector) -> NSMenuItem {
+        let item = entry(title, action)
+        item.indentationLevel = 1
+        item.representedObject = ask.id
+        return item
+    }
+
+    @objc private func askYes(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        actions.answer(id, true)
+    }
+
+    @objc private func askNo(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        actions.answer(id, false)
+    }
+
+    @objc private func askDone(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        actions.done(id)
     }
 
     private func entry(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {

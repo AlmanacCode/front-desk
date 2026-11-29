@@ -38,9 +38,15 @@ public enum CallError: Error, Sendable, Equatable {
     /// to show it. Only the user shows it.
     case appHidden(app: String, line: Int?)
     case deadlineReached(shell: AgentShell, ran: Int, total: Int)
+    /// `wait` or `ask` in a batch, from a client that skipped the CLI's own check.
+    case standsAlone(verb: String)
 
     public var problem: Problem {
         switch self {
+        case .standsAlone(let verb):
+            Problem(
+                .invalidCommand,
+                detail: "`\(verb)` can't be a line in a batch, so nothing ran. Run `computer \(verb)` on its own.")
         case .screenAccessOff: .screenAccessOff
         case .appNotFound(let name):
             Problem(

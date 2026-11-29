@@ -33,6 +33,8 @@ enum CommandParser {
             case "action":
                 idAndText(rest, "action", example: "computer action 7 Raise").map { .action(id: $0, name: $1) }
             case "menu": menu(rest)
+            case "wait": wait(rest)
+            case "ask": ask(rest)
             case "end", "doctor", "setup":
                 .failure(
                     invalid("`\(verb)` can't be a line in a batch, so nothing ran. Run `computer \(verb)` on its own."))
@@ -61,6 +63,11 @@ enum CommandParser {
         }
         guard !lines.isEmpty else {
             return .failure(invalid("The batch has no commands, so nothing ran. Send one command per line."))
+        }
+        if lines.count > 1, let alone = lines.first(where: { $0.command.waitsForPerson }) {
+            let verb = split(alone.text).0
+            return .failure(
+                invalid("`\(verb)` can't be a line in a batch, so nothing ran. Run `computer \(verb)` on its own."))
         }
         return .success(lines)
     }
@@ -231,6 +238,68 @@ enum CommandParser {
         return .success(.menu(path: path))
     }
 
+    /// `wait [ask] [--for 30m]`: the ask is optional (the session has one at a time); the duration is
+    /// a whole number of seconds, or of minutes or hours with `m` or `h`.
+    private static func wait(_ rest: String) -> Result<Command, Problem> {
+        var words = words(rest)
+        var ask: String?
+        var seconds: Int?
+        while !words.isEmpty {
+            let word = words.removeFirst()
+            if word == "--for" {
+                guard let value = words.first.flatMap(duration), (1...maximumWait).contains(value) else {
+                    return .failure(
+                        invalid("`--for` takes a duration up to 2h, such as 90s or 30m, so nothing ran."))
+                }
+                words.removeFirst()
+                seconds = value
+            } else if ask == nil, !word.hasPrefix("-") {
+                ask = word
+            } else {
+                return .failure(invalid("`wait` takes an ask and --for <duration>, not “\(word)”, so nothing ran."))
+            }
+        }
+        return .success(.wait(ask: ask, seconds: seconds))
+    }
+
+    /// `ask <reason> [--until-gone <id>] <words for the person>`.
+    private static func ask(_ rest: String) -> Result<Command, Problem> {
+        let example = "computer ask sign-in --until-gone 91 Google wants your password before it opens the budget."
+        let reasons = AskReason.agentReasons.map(\.rawValue)
+        var (reasonWord, text) = split(rest)
+        guard let reason = AskReason(rawValue: reasonWord), AskReason.agentReasons.contains(reason) else {
+            return .failure(
+                invalid(
+                    "`ask` starts with a reason (\(reasons.joined(separator: ", "))), not “\(reasonWord)”, so "
+                        + "nothing ran. Example: \(example)"))
+        }
+        var untilGone: ElementID?
+        if text.hasPrefix("--until-gone ") {
+            let (_, after) = split(text)
+            let (idWord, words) = split(after)
+            guard let id = elementID(idWord) else {
+                return .failure(invalid("`--until-gone` takes an element ID, not “\(idWord)”, so nothing ran."))
+            }
+            untilGone = id
+            text = words
+        }
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return .failure(missing("ask", example: example))
+        }
+        return .success(.ask(reason: reason, untilGone: untilGone, words: unescape(text)))
+    }
+
+    /// Seconds in `90`, `90s`, `30m` or `2h`.
+    private static func duration(_ word: String) -> Int? {
+        let unit = word.last.flatMap { ["s": 1, "m": 60, "h": 3_600][String($0)] }
+        let number = unit == nil ? word : String(word.dropLast())
+        guard !number.isEmpty, number.allSatisfy(\.isASCII), let value = Int(number), value > 0 else { return nil }
+        return value * (unit ?? 1)
+    }
+
+    /// `wait --for` waits at most two hours: an ask lives an hour, and a longer wait is a stuck shell.
+    private static let maximumWait = 7_200
+
     /// A batch line asks for at most this many pages in one scroll.
     private static let maximumPages = 50
 
@@ -295,7 +364,7 @@ enum CommandParser {
     private static func unknownCommand(_ verb: String) -> Problem {
         let known = [
             "app", "apps", "window", "state", "find", "screenshot", "click", "set", "type", "paste", "key", "scroll",
-            "drag", "select", "action", "menu", "end", "doctor",
+            "drag", "select", "action", "menu", "wait", "ask", "end", "doctor",
         ]
         let suggestion = suggestions[verb.lowercased()] ?? known.first { $0 == verb.lowercased() }
         var detail = "Unknown command “\(verb)”, so nothing ran."
