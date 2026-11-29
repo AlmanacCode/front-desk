@@ -196,7 +196,9 @@ struct CallTests {
             role: "AXPopUpButton", identity: ElementIdentity("category"), locator: ElementLocator("category"),
             title: "Category")
         func item(_ title: String) -> Element {
-            Element(role: "AXMenuItem", identity: ElementIdentity(title), locator: ElementLocator(title), title: title)
+            Element(
+                role: "AXMenuItem", identity: ElementIdentity(title), locator: ElementLocator(title), title: title,
+                actions: ["AXPick"])
         }
         let menu = Element(
             role: "AXMenu", identity: ElementIdentity("menu"), children: [item("Travel"), item("Office supplies…")])
@@ -214,11 +216,9 @@ struct CallTests {
         #expect(reply.ran == [choose.text])
         let inputs = await engine.inputs
         #expect(inputs.count == 3)
-        let clicked = inputs.dropFirst().map { input -> ElementLocator? in
-            if case .clickElement(let locator, _) = input { return locator }
-            return nil
-        }
-        #expect(clicked == [ElementLocator("category"), ElementLocator("Office supplies…")])
+        // The opener is clicked; the item is picked from the read that showed it.
+        #expect(inputs.dropFirst().first == .clickElement(ElementLocator("category"), Click()))
+        #expect(inputs.last == .press(ElementLocator("Office supplies…"), action: "AXPick"))
 
         let missing = await call(
             [line("menu 5 > Food", .menu(path: ["5", "Food"]))], engine: engine, sessions: sessions

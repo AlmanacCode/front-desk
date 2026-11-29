@@ -34,12 +34,19 @@ extension Call {
                 throw CallError.menuItemMissing(
                     app: focus.app.name, opener: opener, path: chosen, item: title, items: items.map(\.title))
             }
-            let (itemFocus, _) = try await target(item.id, line: line, &run, for: .element(item.id, writes: false))
-            try await observing(
-                itemFocus, &run, target: (item.id, line), effect: .click,
-                step: "choosing “\(ElementText.clean(title))”",
-                input: { .clickElement(try locator($0, item.id), Click()) })
+            // Pressed from the read that showed it, with no other read between: a page's pop-up can
+            // close a moment after it opens, and its items' tokens are only good while it is open.
+            let node = revision.element(item.id)
+            let press: EngineInput =
+                if let node, let pick = ElementText.action(named: "Pick", on: node.element) {
+                    .press(try locator(node, item.id), action: pick)
+                } else {
+                    .clickElement(try locator(node, item.id), Click())
+                }
+            try await deliver(press, SessionState.Focus(app: focus.app, window: window), &run)
             chosen.append(title)
+            // A submenu, or the next level of a path, is read once the item has opened it.
+            if chosen.count < path.count { _ = try await look(&run, exactWindow: false) }
         }
     }
 

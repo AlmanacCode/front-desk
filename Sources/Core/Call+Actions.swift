@@ -402,7 +402,7 @@ extension Call {
     /// the next read sees the effect. The input goes to the app where it is: Front Desk never
     /// brings an app forward, so one the app takes only in front is refused with `needs_front`.
     @discardableResult
-    private func deliver(
+    func deliver(
         _ input: EngineInput, _ focus: SessionState.Focus, _ run: inout Progress,
         settable: ElementID? = nil, yielded: Bool = false
     ) async throws -> Delivery {
