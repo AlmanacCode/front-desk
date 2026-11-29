@@ -42,6 +42,7 @@ actor ScriptedEngine: Engine {
     private var deferredTitle: String?
     private var deferTitleOnInput = false
     var windowReads = 0
+    var treeReads = 0
     var lastReadBudget = Duration.zero
     var launched: [App] = []
     var cursors: [String] = []
@@ -129,6 +130,7 @@ actor ScriptedEngine: Engine {
     }
 
     func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
+        treeReads += 1
         lastReadBudget = deadline.remaining
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
         if quit { throw .refused(.appGone) }
