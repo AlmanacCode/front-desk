@@ -121,11 +121,17 @@ public struct AccessibilityWindows: Sendable, Equatable {
     /// helper windows (a caret indicator, a hidden "Window"), which are no window of the app's.
     /// Empty when Accessibility listed none.
     public var windows: Set<Int>
+    /// Each window's own frame. With Stage Manager on, the window server lists a window in its
+    /// strip at the size of its small picture there; Accessibility keeps the window's own.
+    public var frames: [Int: Rect]
 
-    public init(titles: [Int: String] = [:], owners: [Int: Int] = [:], windows: Set<Int> = []) {
+    public init(
+        titles: [Int: String] = [:], owners: [Int: Int] = [:], windows: Set<Int> = [], frames: [Int: Rect] = [:]
+    ) {
         self.titles = titles
         self.owners = owners
         self.windows = windows
+        self.frames = frames
     }
 }
 

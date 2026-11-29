@@ -241,7 +241,7 @@ public struct AppFinder: Sendable {
         }
         return AppWindows(
             all: titled + omitted.sorted { $0.window.number < $1.window.number },
-            owners: accessible.owners, accessible: accessible.windows)
+            owners: accessible.owners, accessible: accessible.windows, frames: accessible.frames)
     }
 
     /// An app's listed windows, with what Accessibility says about their sheets.
@@ -251,17 +251,20 @@ public struct AppFinder: Sendable {
         let owners: [Int: Int]
         /// The windows Accessibility lists; empty when it listed none.
         let accessible: Set<Int>
+        /// Each window's own frame, where Accessibility gives it.
+        var frames: [Int: Rect] = [:]
 
         /// The windows an agent picks from: the app's own windows, where Accessibility lists them,
         /// not helper windows too small to be one, and not a sheet whose owner is listed: it shows
         /// in that owner. Accessibility leaves out a window on another desktop, so a titled one the
-        /// window server lists off screen stays in.
+        /// window server lists off screen stays in. A window's size is its own: a narrow window in
+        /// Stage Manager's strip (Calculator) is listed at the size of its picture there.
         var listings: [WindowListing] {
             let numbers = Set(all.map(\.window.number))
             return all.filter { listing in
                 let number = listing.window.number
                 if let owner = owners[number], numbers.contains(owner) { return false }
-                if let frame = listing.window.frame,
+                if let frame = frames[number] ?? listing.window.frame,
                     frame.width < Limits.windowMinimumWidth || frame.height < Limits.windowMinimumHeight
                 {
                     return false

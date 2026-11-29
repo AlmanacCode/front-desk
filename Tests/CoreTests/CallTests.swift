@@ -408,6 +408,24 @@ struct CallTests {
         #expect(windows.listings.map(\.window.number) == [71])
     }
 
+    /// Calculator opened behind the person's app, with Stage Manager on: the window server listed
+    /// its 232 × 321 window at the 50 × 107 size of its picture in the strip, and the agent was told
+    /// Calculator had no open window. A window's own size decides; a helper stays out at its own.
+    @Test func aNarrowWindowInStageManagersStripIsStillOneToPick() {
+        let strip = WindowListing(
+            window: Window(pid: 7, number: 70, title: "", frame: Rect(x: 15, y: 703, width: 50, height: 107)),
+            zIndex: 1, onScreen: true)
+        let helper = WindowListing(
+            window: Window(pid: 7, number: 76, title: "Window", frame: Rect(x: 0, y: 703, width: 89, height: 97)),
+            zIndex: 2, onScreen: true)
+        let windows = AppFinder.AppWindows(
+            all: [strip, helper], owners: [:], accessible: [70, 76],
+            frames: [
+                70: Rect(x: 263, y: 107, width: 232, height: 321), 76: Rect(x: 100, y: 100, width: 20, height: 20),
+            ])
+        #expect(windows.listings.map(\.window.number) == [70])
+    }
+
     @Test func withoutScreenRecordingWindowsAreFoundByTheirAccessibilityTitles() async throws {
         let engine = ScriptedEngine()
         // The window server's titles are empty without Screen Recording.

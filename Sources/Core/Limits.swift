@@ -4,8 +4,9 @@
 /// Every count the host enforces, each with what it protects.
 public enum Limits {
     /// 60 × 40 points: a smaller window is a helper, not a window of the app's: the 52 × 20 point
-    /// window-sharing button macOS adds to a window being captured, a caret indicator. Stage
-    /// Manager's thumbnails of windows in the background (about 84 × 100) are larger.
+    /// window-sharing button macOS adds to a window being captured, a caret indicator. It is the
+    /// window's own size: Stage Manager's picture of a narrow window in its strip is smaller
+    /// (Calculator's is about 50 × 107).
     public static let windowMinimumWidth = 60.0
     public static let windowMinimumHeight = 40.0
 
