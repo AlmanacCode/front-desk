@@ -1,0 +1,268 @@
+From a96722af13bcd4b83f1801b466433b04d5c3728b Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:00:11 +0530
+Subject: [PATCH] Calibrate accessibility frame reads per window walk
+
+---
+ .../crates/platform-macos/src/ax/batch.rs     | 116 ++++++++++++++++--
+ .../rust/crates/platform-macos/src/ax/tree.rs |  12 +-
+ 2 files changed, 117 insertions(+), 11 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs
+index edef765..8481ef4 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs
+@@ -72,8 +72,6 @@ impl NodeAttr {
+         NodeAttr::Help,
+         NodeAttr::Enabled,
+         NodeAttr::Selected,
+-        NodeAttr::Position,
+-        NodeAttr::Size,
+         NodeAttr::ValueDescription,
+         NodeAttr::MinValue,
+         NodeAttr::MaxValue,
+@@ -81,6 +79,8 @@ impl NodeAttr {
+         NodeAttr::RoleDescription,
+         NodeAttr::Focused,
+         NodeAttr::Children,
++        NodeAttr::Position,
++        NodeAttr::Size,
+     ];
+ 
+     pub(crate) fn name(self) -> &'static str {
+@@ -119,6 +119,40 @@ thread_local! {
+     static ATTRIBUTE_NAMES: CFArray<CFString> = CFArray::from_CFTypes(
+         &NodeAttr::ALL.map(|attr| CFString::new(attr.name())),
+     );
++    // Geometry occupies the final slot(s), so the common fields retain their indexes.
++    static FRAME_NAMES: CFArray<CFString> = {
++        let mut names: Vec<_> = NodeAttr::ALL.iter().take_while(|a| **a != NodeAttr::Position)
++            .map(|a| CFString::new(a.name())).collect();
++        names.push(CFString::new("AXFrame"));
++        CFArray::from_CFTypes(&names)
++    };
++}
++
++/// Calibrate once per walk; windows from another app or a later walk start afresh.
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub(crate) enum FrameRead {
++    Check,
++    Direct,
++    PositionAndSize,
++}
++
++impl FrameRead {
++    fn select(
++        &mut self,
++        direct: Option<[f64; 4]>,
++        pair: impl FnOnce() -> Option<[f64; 4]>,
++    ) -> Option<[f64; 4]> {
++        if *self == Self::Direct && direct.is_some() {
++            return direct;
++        }
++        let legacy = pair();
++        *self = if direct.is_some() && direct == legacy {
++            Self::Direct
++        } else {
++            Self::PositionAndSize
++        };
++        legacy
++    }
+ }
+ 
+ /// One node's attributes: a single batched reply, or the element itself when
+@@ -152,6 +186,20 @@ impl NodeAttributes {
+         }
+     }
+ 
++    pub(crate) unsafe fn read_for_walk(element: AXUIElementRef, frames: &mut FrameRead) -> Self {
++        if *frames == FrameRead::PositionAndSize {
++            return Self::read(element);
++        }
++        match FRAME_NAMES.with(|names| copy_multiple(element, names)) {
++            Reply::Values(values) => Self::Batch(values),
++            Reply::Unanswered => Self::Unanswered,
++            Reply::Refused => {
++                *frames = FrameRead::PositionAndSize;
++                Self::read(element)
++            }
++        }
++    }
++
+     /// Whether the attributes came back in one batched reply, so reading one
+     /// more of them costs no further round trip to the application.
+     pub(crate) fn is_batch(&self) -> bool {
+@@ -255,6 +303,36 @@ impl NodeAttributes {
+         }
+     }
+ 
++    pub(crate) unsafe fn walk_rect(
++        &self,
++        element: AXUIElementRef,
++        mode: &mut FrameRead,
++    ) -> Option<[f64; 4]> {
++        if *mode == FrameRead::PositionAndSize || !self.is_batch() {
++            return self.screen_rect();
++        }
++        // FRAME_NAMES puts the CGRect in the slot used for position by the legacy batch.
++        // An AX timeout is never a reason to issue another request to this element.
++        if self.error_at(NodeAttr::Position) == Some(AX_ERROR_CANNOT_COMPLETE) {
++            *mode = FrameRead::PositionAndSize;
++            return None;
++        }
++        let mut rect = [0.0_f64; 4];
++        let direct = self.raw(NodeAttr::Position).and_then(|raw| {
++            (CFGetTypeID(raw) == AXValueGetTypeID()
++                && AXValueGetValue(
++                    raw as AXValueRef,
++                    kAXValueCGRectType,
++                    rect.as_mut_ptr().cast(),
++                )
++                && rect.iter().all(|x| x.is_finite())
++                && rect[2] >= 1.0
++                && rect[3] >= 1.0)
++                .then_some(rect)
++        });
++        mode.select(direct, || element_screen_rect(element))
++    }
++
+     unsafe fn ax_value(&self, attr: NodeAttr, kind: AXValueType, out: &mut [f64; 2]) -> bool {
+         let Some(value) = self.raw(attr) else {
+             return false;
+@@ -266,22 +344,24 @@ impl NodeAttributes {
+     /// Whether the batched read of `attr` came back as an error other than
+     /// "no such attribute" or "no value": the application failed to answer it.
+     pub(crate) unsafe fn read_failed(&self, attr: NodeAttr) -> bool {
++        self.error_at(attr).is_some_and(is_failed_read)
++    }
++
++    unsafe fn error_at(&self, attr: NodeAttr) -> Option<AXError> {
+         const AX_VALUE_AX_ERROR_TYPE: AXValueType = 5;
+-        let Some(value) = self.raw(attr) else {
+-            return false;
+-        };
++        let value = self.raw(attr)?;
+         if CFGetTypeID(value) != AXValueGetTypeID()
+             || AXValueGetType(value as AXValueRef) != AX_VALUE_AX_ERROR_TYPE
+         {
+-            return false;
++            return None;
+         }
+         let mut error: AXError = kAXErrorSuccess;
+         AXValueGetValue(
+             value as AXValueRef,
+             AX_VALUE_AX_ERROR_TYPE,
+             (&mut error as *mut AXError).cast(),
+-        );
+-        is_failed_read(error)
++        )
++        .then_some(error)
+     }
+ 
+     /// [`copy_children`]: every child element, retained; release each.
+@@ -406,6 +486,26 @@ fn is_failed_read(error: AXError) -> bool {
+ mod tests {
+     use super::NodeAttr;
+ 
++    #[test]
++    fn direct_frames_must_agree_and_missing_frames_restore_the_pair() {
++        use super::FrameRead;
++        let original = Some([-300.0, 20.0, 40.5, 80.0]);
++        let other = Some([100.0, 100.0, 12.0, 15.0]);
++        let mut mode = FrameRead::Check;
++        assert_eq!(mode.select(other, || original), original);
++        assert!(mode == FrameRead::PositionAndSize);
++
++        mode = FrameRead::Check;
++        assert_eq!(mode.select(original, || original), original);
++        assert!(mode == FrameRead::Direct);
++        assert_eq!(
++            mode.select(other, || panic!("unnecessary pair read")),
++            other
++        );
++        assert_eq!(mode.select(None, || original), original);
++        assert!(mode == FrameRead::PositionAndSize);
++    }
++
+     #[test]
+     fn only_an_unanswered_attribute_is_a_failed_read() {
+         use super::super::bindings::*;
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+index 6fbe8ee..1407c31 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/tree.rs
+@@ -14,7 +14,7 @@
+ //! - AXStaticText with no title/value is omitted.
+ //! - Tree is walked depth-first; element_index is assigned in DFS order.
+ 
+-use super::batch::{copy_string_attrs, NodeAttr, NodeAttributes};
++use super::batch::{copy_string_attrs, FrameRead, NodeAttr, NodeAttributes};
+ use super::bindings::*;
+ use super::element_keys::ReadKeys;
+ use super::launch::{is_still_launching, LaunchStep, LaunchWait};
+@@ -386,6 +386,7 @@ fn walk_tree_with_web_content(
+     let mut lines: Vec<(usize, String)> = Vec::new(); // (depth, line)
+     let mut index_counter = 0usize;
+     let mut depth_truncated = false;
++    let mut frames = FrameRead::Check;
+     let mut window_scope: Option<WindowScope> = None;
+     let mut ax_enumeration: Option<AXEnumerationSummary> = None;
+ 
+@@ -498,6 +499,7 @@ fn walk_tree_with_web_content(
+                 &mut depth_truncated,
+                 max_depth,
+                 include_web_content,
++                &mut frames,
+             );
+         }
+ 
+@@ -736,6 +738,7 @@ unsafe fn walk_element(
+     depth_truncated: &mut bool,
+     max_depth: usize,
+     include_web_content: bool,
++    frames: &mut FrameRead,
+ ) {
+     if walk_depth > max_depth {
+         *depth_truncated = true;
+@@ -753,7 +756,7 @@ unsafe fn walk_element(
+ 
+     // One round trip for every attribute this node can need (see
+     // `super::batch`); the reads below only convert the reply.
+-    let attrs = NodeAttributes::read(element);
++    let attrs = NodeAttributes::read_for_walk(element, frames);
+     let role = attrs
+         .string(NodeAttr::Role)
+         .unwrap_or_else(|| "AXUnknown".into());
+@@ -810,6 +813,7 @@ unsafe fn walk_element(
+                 depth_truncated,
+                 max_depth,
+                 include_web_content,
++                frames,
+             );
+             CFRelease(child as CFTypeRef);
+         }
+@@ -887,6 +891,7 @@ unsafe fn walk_element(
+                 depth_truncated,
+                 max_depth,
+                 include_web_content,
++                frames,
+             );
+             CFRelease(child as CFTypeRef);
+         }
+@@ -897,7 +902,7 @@ unsafe fn walk_element(
+     // The row prints this element's own attributes (a collapsed container
+     // emits no row), so the row is keyed by this element.
+     let element_key = keys.key_for(element as CFTypeRef);
+-    let frame = attrs.screen_rect();
++    let frame = attrs.walk_rect(element, frames);
+     // AXRoleDescription and AXFocused ride in the batched reply, so they cost
+     // nothing there; without a batch, only actionable rows pay a round trip.
+     let read_extra = is_actionable || attrs.is_batch();
+@@ -1066,6 +1071,7 @@ unsafe fn walk_element(
+             depth_truncated,
+             max_depth,
+             include_web_content,
++            frames,
+         );
+         CFRelease(child as CFTypeRef);
+     }

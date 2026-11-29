@@ -1,0 +1,66 @@
+From 4def1ccf7661d35f03627d2421e5f339a59d33ae Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 20:40:55 +0530
+Subject: [PATCH] Recheck changing window children before admitting a press
+
+---
+ .../platform-macos/src/ax/exact_target.rs     | 38 +++++++++++++++++--
+ 1 file changed, 35 insertions(+), 3 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
+index cc75d58..9afa83b 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
+@@ -531,10 +531,25 @@ fn blocked_by_sheet<E>(
+         let current = ancestry.last()?;
+         let current_role = role(current)?;
+         if matches!(current_role.as_str(), "AXWindow" | "AXSheet") {
+-            for child in children(current)? {
+-                if role(&child)? == "AXSheet" && !ancestry.iter().any(|a| same(a, &child)) {
+-                    return Some(true);
++            let mut listed = children(current)?;
++            for attempt in 0..2 {
++                for child in &listed {
++                    if role(child)? == "AXSheet" && !ancestry.iter().any(|a| same(a, child)) {
++                        return Some(true);
++                    }
+                 }
++                // A sheet can attach while its owner's other child roles are being read.
++                // Reuse the newer list for one retry, including equal-length replacements.
++                let latest = children(current)?;
++                if latest.len() == listed.len()
++                    && latest.iter().zip(&listed).all(|(a, b)| same(a, b))
++                {
++                    break;
++                }
++                if attempt == 1 {
++                    return None;
++                }
++                listed = latest;
+             }
+         }
+         if matches!(current_role.as_str(), "AXWindow" | "AXApplication") {
+@@ -1024,6 +1039,23 @@ mod tests {
+         assert_eq!(blocked(&tree, 3), Some(false));
+     }
+ 
++    #[test]
++    fn a_sheet_replacing_a_sibling_during_the_role_scan_blocks_the_press() {
++        let scanned = std::cell::Cell::new(false);
++        let blocked = super::blocked_by_sheet(
++            1,
++            |&i| {
++                if i == 2 { scanned.set(true); }
++                Some(["AXWindow", "AXButton", "AXGroup", "AXSheet"][i].to_owned())
++            },
++            |&i| (i != 0).then_some(0),
++            |_, _| false,
++            |_| Some(vec![1, if scanned.get() { 3 } else { 2 }]),
++            |a, b| a == b,
++        );
++        assert_eq!(blocked, Some(true));
++    }
++
+     #[test]
+     fn a_window_without_a_sheet_blocks_nothing() {
+         let tree = [
