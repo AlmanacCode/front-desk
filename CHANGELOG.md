@@ -17,6 +17,7 @@ Every change a user or an agent can notice, newest first. The format is
 - `app` waits up to 4 s for the first window of an app it just opened, and says the app is still
   opening instead of suggesting File > New when none has appeared yet.
 - An element ID from before Front Desk restarted is refused with how to read the app again.
+- Supported Chrome toolbar dropdowns open on the first click in a background window.
 
 ## [0.1.1]
 
