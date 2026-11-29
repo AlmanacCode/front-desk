@@ -156,12 +156,16 @@ enum AppReader {
             guard let windows: [AXUIElement] = read.attribute(application(pid), kAXWindowsAttribute)
             else { return AccessibilityWindows() }
             var found = AccessibilityWindows()
-            for window in windows where read.hasTime {
-                guard let own = read.id(window) else { continue }
-                found.windows.insert(own)
+            // Collect window identities before a slow child or title can exhaust the shared budget.
+            // The caller uses these IDs to filter out helper windows.
+            let identified = windows.compactMap { window in read.id(window).map { (window, $0) } }
+            found.windows = Set(identified.map { $0.1 })
+            for (window, own) in identified where read.hasTime {
                 if let title: String = read.attribute(window, kAXTitleAttribute), !title.isEmpty {
                     found.titles[own] = title
                 }
+            }
+            for (window, own) in identified where read.hasTime {
                 let children: [AXUIElement] = read.attribute(window, kAXChildrenAttribute) ?? []
                 if found.titles[own] == nil, children.count == 1,
                     (read.attribute(window, kAXSubroleAttribute) as String?) == kAXDialogSubrole,
@@ -171,8 +175,10 @@ enum AppReader {
                     continue
                 }
                 for child in children where read.hasTime {
-                    guard (read.attribute(child, kAXRoleAttribute) as String?) == kAXSheetRole else { continue }
-                    if let sheet = read.id(child), sheet != own { found.owners[sheet] = own }
+                    guard let sheet = read.id(child), sheet != own,
+                        (read.attribute(child, kAXRoleAttribute) as String?) == kAXSheetRole
+                    else { continue }
+                    found.owners[sheet] = own
                 }
             }
             return found

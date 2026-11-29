@@ -57,6 +57,14 @@ final class RepeatedButton: NSButton {
     override func accessibilityChildren() -> [Any]? { [self] }
 }
 
+// A custom accessibility provider can spend most of a window-listing deadline on child roles.
+final class SlowRoleButton: NSButton {
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        Thread.sleep(forTimeInterval: 0.014)
+        return super.accessibilityRole()
+    }
+}
+
 final class Pad: NSObject {
     let window: NSWindow
     let text = NSTextView(frame: NSRect(x: 20, y: 90, width: 520, height: 270))
@@ -353,6 +361,13 @@ final class Fixture: NSObject, NSApplicationDelegate {
     func perform(_ command: String) {
         guard let pad = pads["Alpha"] else { return }
         switch command {
+        case "slow-child-roles":
+            for window in pads.values {
+                for index in 1...95 {
+                    let row = SlowRoleButton(title: "Slow role sample " + String(index), target: nil, action: nil)
+                    window.window.contentView?.addSubview(row)
+                }
+            }
         case "focus": focus("Alpha")
         case "focus-beta": focus("Beta")
         case "close-alpha": pad.window.close()
