@@ -32,10 +32,10 @@ actor ScriptedEngine: Engine {
     func advertisePress() { buttonActions = ["AXPress"] }
 
     func clearTextFocus() { textHasFocus = false }
-    private var pendingSheet: (index: Int, element: Element)?
+    private var pendingSheets: [Int: Element] = [:]
     private var sheet: Element?
 
-    func showingSheet(onInput index: Int, _ element: Element) { pendingSheet = (index, element) }
+    func showingSheet(onInput index: Int, _ element: Element) { pendingSheets[index] = element }
     /// A password field in the window, as a sign-in page shows one; false takes it away again.
     var password = false
     func showingPassword(_ shown: Bool) { password = shown }
@@ -215,10 +215,7 @@ actor ScriptedEngine: Engine {
             duringNextInput = nil
             during()
         }
-        if let pendingSheet, pendingSheet.index == inputs.count {
-            sheet = pendingSheet.element
-            self.pendingSheet = nil
-        }
+        if let next = pendingSheets.removeValue(forKey: inputs.count) { sheet = next }
         let result = failure.flatMap { $0.index == inputs.count ? $0.error : nil }
         switch result {
         case nil, .effectUnverified, .verifyOpenedWindow: break

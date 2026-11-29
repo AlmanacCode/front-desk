@@ -42,13 +42,15 @@ extension Call {
             run.acted = true
             _ = try await look(&run, exactWindow: false)
         }
+        var previous = before
+        var parent = opener
         var chosen: [String] = []
         for title in path {
             guard let window = run.state.current?.window, let revision = run.state.revisions[window] else {
                 throw CallError.menuItemMissing(
                     app: focus.app.name, opener: opener, path: chosen, item: title, items: [])
             }
-            let items = Self.menuItems(in: revision, since: before)
+            let items = Self.menuItems(in: revision, under: parent, since: previous, first: chosen.isEmpty)
             guard let item = Self.item(titled: title, in: items) else {
                 throw CallError.menuItemMissing(
                     app: focus.app.name, opener: opener, path: chosen, item: title,
@@ -72,7 +74,11 @@ extension Call {
             }
             chosen.append(title)
             // A submenu, or the next level of a path, is read once the item has opened it.
-            if chosen.count < path.count { _ = try await look(&run, exactWindow: false) }
+            if chosen.count < path.count {
+                previous = revision
+                parent = item.id
+                _ = try await look(&run, exactWindow: false)
+            }
         }
     }
 
@@ -82,18 +88,33 @@ extension Call {
         let enabled: Bool
     }
 
-    /// The menu items the window shows, those the opener's click added first: a page can keep
-    /// other menus in its tree.
-    static func menuItems(in revision: Revision, since before: Revision?) -> [MenuItem] {
-        let all = revision.lines.compactMap { line -> MenuItem? in
-            guard let element = revision.element(line.id)?.element, element.role == "AXMenuItem",
-                let title = [element.title, element.description, element.value].compactMap({ $0 })
-                    .first(where: { !$0.isEmpty })
-            else { return nil }
-            return MenuItem(id: line.id, title: title, enabled: element.enabled != false)
+    /// A submenu can be nested under the pressed item or published as a separate new menu.
+    /// Its parent menu can remain visible and offer an unrelated choice with the same title.
+    private static func menuItems(
+        in revision: Revision, under parent: ElementID, since previous: Revision?, first: Bool
+    ) -> [MenuItem] {
+        func choices(_ nodes: [Revision.Rendered], into items: inout [MenuItem]) {
+            for node in nodes {
+                let element = node.element
+                if element.role == "AXMenuItem" {
+                    if let title = [element.title, element.description, element.value].compactMap({ $0 })
+                        .first(where: { !$0.isEmpty })
+                    {
+                        items.append(MenuItem(id: node.id, title: title, enabled: element.enabled != false))
+                    }
+                } else {
+                    choices(node.children, into: &items)
+                }
+            }
         }
-        let added = all.filter { before?.element($0.id) == nil }
-        return added.isEmpty ? all : added
+        var items: [MenuItem] = []
+        if let node = revision.element(parent) {
+            choices(node.children, into: &items)
+            if !items.isEmpty { return items }
+        }
+        choices(revision.roots, into: &items)
+        let added = items.filter { previous?.contains($0.id) != true }
+        return first && added.isEmpty ? items : added
     }
 
     /// The one item with this title: exactly, else ignoring case and a trailing ellipsis.
