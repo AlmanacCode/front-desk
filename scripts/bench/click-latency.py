@@ -4,6 +4,8 @@
 """Worker for click-latency. The launcher owns the fixture, session, and cleanup."""
 
 import json
+import os
+import re
 from pathlib import Path
 import statistics
 import subprocess
@@ -48,7 +50,9 @@ def benchmark(server, app, directory):
             raise RuntimeError(f"Click {i} did not reach Alpha exactly once inside the measured interval")
         if front <= 0 or front == pid:
             raise RuntimeError(f"Click {i} lacked a confirmed background receiver")
-        if f"Confirmed stamp {i}" not in output:
+        if (directory / "foreground").read_text() != "no":
+            raise RuntimeError(f"Fixture came to the foreground before click {i} finished")
+        if not re.search(rf"Confirmed stamp {i}(?![0-9])", output):
             raise RuntimeError(f"Click {i} was missing from the returned state")
         samples.append(dict(target=target, effect_ms=(received - start) / 1e6,
                             confirmation_ms=(end - received) / 1e6, total_ms=(end - start) / 1e6))
@@ -58,7 +62,8 @@ def benchmark(server, app, directory):
         timings = [sample for sample in measured if sample["target"] == target]
         medians[target] = {key: statistics.median(sample[key] for sample in timings)
                            for key in ("effect_ms", "confirmation_ms", "total_ms")}
-    return dict(medians=medians, warmup=samples[:4], samples=measured)
+    return dict(rows=int(os.environ["FRONT_DESK_BENCH_ROWS"]), became_foreground=False,
+                medians=medians, warmup=samples[:4], samples=measured)
 
 
 if __name__ == "__main__":

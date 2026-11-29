@@ -42,7 +42,8 @@ scripts/bench/click-latency --live "$(command -v computer)" > /tmp/front-desk-cl
 ```
 
 Add `--large` before `--live` to exercise a window with 1,400 additional controls
-and an initially empty text field.
+and an initially empty text field. Use `--rows N` for a specific number of additional
+controls. The benchmark fails if the fixture reports becoming active at any point.
 
 The benchmark creates two disposable background windows and clicks a button in
 Alpha through one MCP connection. It alternates element IDs and screenshot

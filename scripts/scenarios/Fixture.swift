@@ -213,9 +213,18 @@ final class Fixture: NSObject, NSApplicationDelegate {
             if event.keyCode == 80 { return nil } // Consume the synthetic F19 typing probe without a beep.
             return event
         }
+        if mode == "click-benchmark" {
+            // A window-targeted event can mark AppKit active locally while another process stays in front.
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(workspaceActivated(_:)),
+                name: NSWorkspace.didActivateApplicationNotification, object: nil)
+            update("foreground", NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() ? "yes" : "no")
+        }
         add("Alpha")
         if mode == "click-benchmark" {
-            if ProcessInfo.processInfo.environment["FRONT_DESK_BENCH_LARGE"] == "1" { addLargeTree() }
+            if let rows = Int(ProcessInfo.processInfo.environment["FRONT_DESK_BENCH_ROWS"] ?? ""), rows > 0 {
+                addLargeTree(rows: rows)
+            }
             add("Beta")
             if let pad = pads["Alpha"] {
                 let frame = pad.window.frame
@@ -265,6 +274,14 @@ final class Fixture: NSObject, NSApplicationDelegate {
 
     func applicationDidBecomeActive(_ notification: Notification) { activations += 1 }
 
+    @objc func workspaceActivated(_ notification: Notification) {
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+            app.processIdentifier == getpid()
+        {
+            update("foreground", "yes")
+        }
+    }
+
     @objc func newSample() { add("Gamma"); focus("Gamma", activate: false) }
 
     func add(_ name: String, order: Bool = true) {
@@ -290,10 +307,10 @@ final class Fixture: NSObject, NSApplicationDelegate {
         parent.addSubview(NSButton(title: "Deep sentinel", target: nil, action: nil))
     }
 
-    func addLargeTree() {
+    func addLargeTree(rows: Int = 1_400) {
         guard let pad = pads["Alpha"] else { return }
         let list = NSView(frame: NSRect(x: 0, y: 90, width: 560, height: 280))
-        for index in 1...1_400 {
+        for index in 1...rows {
             let row = NSButton(title: "Bulk fixture row \(index)", target: nil, action: nil)
             row.frame = NSRect(x: 20, y: 20 + index % 20 * 10, width: 300, height: 18)
             list.addSubview(row)
