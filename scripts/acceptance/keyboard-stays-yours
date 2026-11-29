@@ -97,7 +97,14 @@ cleanup() {
 trap cleanup EXIT
 
 clip_before=$("$helpers" clip)
-open -g "$work/Save Pad.app"
+# With Stage Manager on, a window an app shows while it is behind goes to the strip, where only
+# element actions reach it. The Save pad comes forward once here, before any case, so its window
+# is on stage; the person's app then opens on another display (see TypingTarget).
+if [[ $(defaults read com.apple.WindowManager GloballyEnabled 2> /dev/null) == 1 ]]; then
+  open "$work/Save Pad.app"
+else
+  open -g "$work/Save Pad.app"
+fi
 open -g "$work/Note Pad.app"
 sleep 3
 open "$work/Typing Target.app"
@@ -112,6 +119,10 @@ note_pid=$(pgrep -f "$work/Note Pad.app" | head -1)
 fd() { env -u T3CODE_THREAD_ID -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=acceptance-keyboard computer "$@"; }
 
 field() { sed -n "s/.*$1=\([^ ]*\).*/\1/p"; }
+
+# A step that needs the app in front does not run: Front Desk asks the person to do it
+# ([waiting_for_person], exit 75) and nothing comes forward until they choose to.
+asks_for_front() { [[ $1 -eq 75 && $2 == *waiting_for_person* ]]; }
 
 # The front, watched for the whole run.
 "$helpers" watch-front "$work/front.log" &
@@ -221,11 +232,11 @@ if person_in_front A; then
   case_start
   out=$(fd key End 2>&1); status=$?
   echo "  A: $out" | head -3
-  [[ $status -eq 77 && $out == *needs_front* ]] || fail A "expected needs_front (exit 77): exit $status: $out"
+  asks_for_front "$status" "$out" || fail A "expected an Ask for the front (exit 75): exit $status: $out"
   front_unchanged A
   person_types "abc" A
   invariant A
-  pass "A a key into a remote Save panel is refused (needs_front), nothing comes forward"
+  pass "A a key into a remote Save panel does not run (the person is asked), nothing comes forward"
 fi
 
 # B. The person types in their app all along while the agent fills the panel's name field by its
@@ -264,9 +275,9 @@ if person_in_front C; then
   case_start
   name_before_c=$("$helpers" savename "$pad_pid")
   out=$(fd type hello 2>&1); status=$?; echo "  C: $out" | head -2
-  [[ $status -eq 77 && $out == *needs_front* ]] || fail C "type: expected needs_front: exit $status: $out"
+  asks_for_front "$status" "$out" || fail C "type: expected an Ask for the front: exit $status: $out"
   out=$(fd paste "more text" 2>&1); status=$?; echo "  C: $out" | head -2
-  [[ $status -eq 77 && $out == *needs_front* ]] || fail C "paste: expected needs_front: exit $status: $out"
+  asks_for_front "$status" "$out" || fail C "paste: expected an Ask for the front: exit $status: $out"
   name_now=$("$helpers" savename "$pad_pid")
   [[ $name_now == "$name_before_c" ]] || fail C "the name field changed: \"$name_before_c\" -> \"$name_now\""
   out=$(fd click "$save_id" 2>&1); status=$?; echo "  C: $out" | head -2
@@ -276,7 +287,7 @@ if person_in_front C; then
   front_unchanged C
   person_types "def" C
   invariant C
-  pass "C untargeted text is refused (needs_front); Save by ID never takes the front"
+  pass "C untargeted text does not run (the person is asked); Save by ID never takes the front"
 fi
 
 # D. A paste into an ordinary text view behind (nothing drawn by another process): an exact

@@ -14,6 +14,6 @@ elapsed=$((SECONDS - start_time))
 kill -KILL "$target_pid"
 equals "$target/Alpha.presses" 0
 fd app "$person_app"
-contains 'Window "Alpha"'
+shows_window Alpha
 keyboard_is_mine
 evidence="hung fixture refused in ${elapsed}s; another app was readable"

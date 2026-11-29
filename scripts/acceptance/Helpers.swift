@@ -59,6 +59,15 @@ final class TypingTarget: NSObject, NSApplicationDelegate {
         field.name = "person"
         window.contentView?.addSubview(field)
         addPersonExtras(to: window, text: field)
+        // With Stage Manager on, the person's app comes forward on a display of its own: Stage
+        // Manager keeps one stage per display, so the Save pad stays on stage on the first one.
+        let screens = NSScreen.screens
+        if UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") == true,
+            screens.count > 1
+        {
+            let area = screens[1].visibleFrame
+            window.setFrameOrigin(NSPoint(x: area.minX + 200, y: area.minY + 200))
+        }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(field)
         self.window = window

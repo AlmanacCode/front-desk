@@ -7,7 +7,7 @@ snapshot baseline
 restore_instruction="re-enable Screen Recording for the disposable Front Desk install"
 prompt_for "Turn off Screen Recording for the disposable Front Desk install. Relaunch only if macOS requires it, then return here."
 fd app "$target_app"
-contains 'Window "Alpha"'
+shows_window Alpha
 id "Stamp Alpha"
 fd click "$found"
 within is_value "$target/Alpha.presses" 1
