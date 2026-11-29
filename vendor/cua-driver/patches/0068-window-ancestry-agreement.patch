@@ -1,0 +1,87 @@
+From 0551b0e4a1de60d3a92d8972c498b2fd75099e8b Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 19:01:44 +0530
+Subject: [PATCH] Skip sibling role reads when both paths identify the same
+ window
+
+---
+ .../platform-macos/src/ax/exact_target.rs     | 47 +++++++++++++++----
+ 1 file changed, 39 insertions(+), 8 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs b/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
+index 9829e22..cc75d58 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs
+@@ -52,18 +52,28 @@ const MAX_MENU_SEARCH_NODES: usize = 4096;
+ /// `element` must be a valid `AXUIElementRef` for the duration of the call.
+ pub unsafe fn element_window_id(element: AXUIElementRef) -> Option<AxWindowId> {
+     if let Some(window) = copy_element_attr(element, "AXWindow") {
+-        let mut window_id = owning_window_id(window);
+-        if has_sheet(window) {
+-            window_id = nearest_window_ancestor(element).or(window_id);
+-        }
++        let reported = owning_window_id(window);
++        let ancestor = nearest_window_ancestor(element);
++        let resolved = resolve_reported_window(reported, ancestor, || has_sheet(window));
+         CFRelease(window as CFTypeRef);
+-        if window_id.is_some() {
+-            return window_id;
+-        }
++        return resolved;
+     }
+     nearest_window_ancestor(element)
+ }
+ 
++/// Only disagreement can make a sheet change which window the element answers to.
++/// Ordinary AppKit windows may expose thousands of direct children.
++fn resolve_reported_window(
++    reported: Option<AxWindowId>,
++    ancestor: Option<AxWindowId>,
++    has_sheet: impl FnOnce() -> bool,
++) -> Option<AxWindowId> {
++    match (reported, ancestor) {
++        (Some(reported), Some(ancestor)) if reported != ancestor && has_sheet() => Some(ancestor),
++        _ => reported.or(ancestor),
++    }
++}
++
+ /// Whether one of `window`'s children is an `AXSheet`.
+ ///
+ /// # Safety
+@@ -771,7 +781,8 @@ pub fn gather_background_facts(
+ mod tests {
+     use super::{
+         count_competing_keyboard_destinations, detached_menu, parentless_menu,
+-        resolve_owning_window, subtree_contains, AxWindowId, AxWindowRecord, WindowServerRow,
++        resolve_owning_window, resolve_reported_window, subtree_contains, AxWindowId,
++        AxWindowRecord, WindowServerRow,
+     };
+ 
+     /// A fake AX node: (role, AXParent index, CGWindowID).
+@@ -791,6 +802,26 @@ mod tests {
+         ids(tree, start).map(|window| window.root)
+     }
+ 
++    #[test]
++    fn agreeing_window_evidence_never_scans_siblings() {
++        let window = Some(AxWindowId::window(7));
++        let sheet = Some(AxWindowId { own: 8, root: 7 });
++        for (reported, ancestor, expected) in [
++            (None, None, None),
++            (None, sheet, sheet),
++            (window, None, window),
++            (window, window, window),
++            (sheet, sheet, sheet),
++        ] {
++            assert_eq!(
++                resolve_reported_window(reported, ancestor, || panic!("unused")),
++                expected
++            );
++        }
++        assert_eq!(resolve_reported_window(window, sheet, || true), sheet);
++        assert_eq!(resolve_reported_window(window, sheet, || false), window);
++    }
++
+     #[test]
+     fn menu_bar_item_is_proven_only_through_the_app_menu_bar() {
+         use super::element_ancestry;
