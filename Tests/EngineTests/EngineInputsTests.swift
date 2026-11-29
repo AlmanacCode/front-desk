@@ -25,6 +25,14 @@ struct EngineInputsTests {
         EngineInputs.call(for: input, to: .window(window), pixels: pixels ?? window)
     }
 
+    @Test func dragsBudgetTravelForTheDistance() {
+        let start = ScreenshotPoint(x: 0, y: 0)
+        for (distance, time) in [(120.0, 120.0), (600.0, 300.0), (2000.0, 500.0)] {
+            let (_, arguments) = call(.drag(from: start, to: ScreenshotPoint(x: 0, y: distance)))
+            #expect(arguments["duration_ms"] == .number(time))
+        }
+    }
+
     @Test func dragSuccessRequiresConfirmationFromTheReceiver() {
         let posted = JSONValue.object([
             "structuredContent": .object(["effect": .string("unverifiable"), "verified": .bool(false)])
