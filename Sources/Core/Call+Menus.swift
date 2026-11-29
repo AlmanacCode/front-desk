@@ -39,6 +39,10 @@ extension Call {
         try await observing(
             focus, &run, target: (opener, line), effect: .click, step: Self.clicking(node.element, id: opener),
             input: { .clickElement(try locator($0, opener), Click()) })
+        if run.finalObservation == nil {
+            run.acted = true
+            _ = try await look(&run, exactWindow: false)
+        }
         var chosen: [String] = []
         for title in path {
             guard let window = run.state.current?.window, let revision = run.state.revisions[window] else {
