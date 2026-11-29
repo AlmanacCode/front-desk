@@ -114,7 +114,7 @@ final class LiveView: NSObject {
             }
         case .happened(let entry) where entry.step == .stoppedByUser:
             stopped(entry.session, at: now)
-        case .happened, .released, .asks:
+        case .happened, .released, .asks, .yieldedToPerson:
             return
         }
     }

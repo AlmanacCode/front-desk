@@ -85,8 +85,14 @@ public enum KeyboardVerdict: Sendable, Equatable {
         before: KeyboardFocus, after: KeyboardFocus, targets: Set<Int32>, personActed: Bool, personClicked: Bool
     ) -> KeyboardVerdict {
         if after.returns > before.returns { return .returnedMeanwhile(after.lastReturn ?? .input) }
-        guard let was = before.owner, let now = after.owner, now != was else { return .kept }
+        guard let was = before.owner, let now = after.owner else { return .kept }
         if after.front != before.front && personActed { return .movedByPerson }
+        if was == now {
+            guard after.front == now, before.front == now, targets.contains(now),
+                let previous = before.window, let current = after.window, previous != current
+            else { return .kept }
+            return personClicked ? .movedByPerson : .taken(by: now)
+        }
         let input = targets.contains(now) || after.ownerApp.map(targets.contains) == true
         guard input, !personClicked else { return .movedByPerson }
         return .taken(by: now)

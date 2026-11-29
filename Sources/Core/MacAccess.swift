@@ -30,6 +30,9 @@ public struct MacAccess: Sendable {
     /// The user's last click, scroll or key press in the app with this pid, as the activity tap saw
     /// it; never Front Desk's own input.
     public var lastUserInput: @Sendable (_ pid: Int32) -> UserInput?
+    /// When available the activity witness distinguishes input to sibling windows.
+    public var lastUserInputInWindow: (@Sendable (_ window: Window) -> UserInput?)?
+    public var frontmostApp: @Sendable () -> Int32?
     /// The user's last click, scroll or key press in any app, never Front Desk's own.
     public var lastUserInputAnywhere: @Sendable () -> UserInput?
     /// How long since the Mac's hardware last sent input (mouse, trackpad, keyboard), from before
@@ -93,7 +96,9 @@ public struct MacAccess: Sendable {
         screenProblem: @escaping @Sendable () async -> Problem? = { nil },
         clipboard: Clipboard = .untouched,
         personIdle: @escaping @Sendable () -> Duration? = { nil },
-        unapprovedLaunchPath: @escaping @Sendable (App) async -> String? = { _ in nil }
+        unapprovedLaunchPath: @escaping @Sendable (App) async -> String? = { _ in nil },
+        lastUserInputInWindow: (@Sendable (Window) -> UserInput?)? = nil,
+        frontmostApp: @escaping @Sendable () -> Int32? = { nil }
     ) {
         self.unapprovedLaunchPath = unapprovedLaunchPath
         self.focus = focus
@@ -104,6 +109,8 @@ public struct MacAccess: Sendable {
         self.macState = macState
         self.screenProblem = screenProblem
         self.lastUserInput = lastUserInput
+        self.lastUserInputInWindow = lastUserInputInWindow
+        self.frontmostApp = frontmostApp
         self.lastUserInputAnywhere = lastUserInputAnywhere
         self.windows = windows
         self.runningApps = runningApps

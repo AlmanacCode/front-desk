@@ -7,9 +7,13 @@ description: Computer use on this Mac. See and operate apps (read a window, clic
 
 `computer` prints an app's window as text and acts on it. Your clicks and typing go to that app
 without moving the user's pointer or bringing the app to the front, so the user can keep working
-in other apps. If they start using the same app, `computer` waits for them.
+in other apps and in other windows. The person keeps their own window and keyboard.
 
 If the `computer` command is not found, tell the user that Front Desk is not installed.
+
+Use `computer window <title>` when sharing an app. If `window_in_use` names another agent,
+choose another window. When the person has the app in front, window-local actions such as
+`set` can still run in a sibling window, and keystrokes wait for the keyboard.
 
 ## The loop
 

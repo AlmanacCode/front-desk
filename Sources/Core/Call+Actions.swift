@@ -19,8 +19,19 @@ extension Call {
                 throw CallError.needsFront(app: focus.app.name, line: line)
             }
             try await observing(
-                focus, &run, target: (id, line), effect: .click, step: Self.clicking(node.element, id: id),
-                input: { .clickElement(try locator($0, id), click) })
+                focus, &run, target: (id, line), effect: .click, step: Self.clicking(node.element, id: id)
+            ) { refreshed in
+                let locator = try locator(refreshed, id)
+                if let window = focus.window, await mac.pointsMiss(window) == .minimized {
+                    guard click.button == .left, click.count == 1, click.modifiers.isEmpty,
+                        refreshed?.element.actions.contains("AXPress") == true
+                    else { throw CallError.appHidden(app: focus.app.name, line: line) }
+                    // The fallback click route can restore a minimized window. Only send an AX
+                    // press when this exact control offers it.
+                    return .press(locator, action: "AXPress")
+                }
+                return .clickElement(locator, click)
+            }
             return .clicked(label: Self.label(node.element), button: click.button, count: click.count)
         case .click(.point(let point), let click):
             try await observing(
@@ -167,7 +178,7 @@ extension Call {
         let app =
             run.state.apps[window.pid]
             ?? App(pid: window.pid, name: run.state.revisions[window]?.appName ?? "the app")
-        try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
+        try await sessions.acquire(app, window: window, for: session, agent: agent, at: clock.now())
         let focus = SessionState.Focus(app: app, window: window)
         run.state.current = focus
         try await clearToAct(focus, &run, for: kind)
@@ -199,7 +210,7 @@ extension Call {
         }
         if kind == .point { try await checkPlacement(.point, focus) }
         if kind == .keyboard || kind == .menu { try await checkPlacement(.keyboard, focus) }
-        try await sessions.acquire(focus.app, for: session, agent: agent, at: clock.now())
+        try await sessions.acquire(focus.app, window: focus.window, for: session, agent: agent, at: clock.now())
         try await clearToAct(focus, &run, for: kind)
         return focus
     }
@@ -227,7 +238,7 @@ extension Call {
     /// happened (the engine's own uncertainty, a crash, a timeout) is `outcome_unknown`.
     func observing(
         _ focus: SessionState.Focus, _ run: inout Progress, target: (id: ElementID, line: Int?)? = nil,
-        effect: ExpectedEffect, step: String, input: (Revision.Rendered?) throws -> EngineInput
+        effect: ExpectedEffect, step: String, input: (Revision.Rendered?) async throws -> EngineInput
     ) async throws {
         let window = try focus.openWindow()
         try await clearToAct(focus, &run, for: nil)
@@ -255,7 +266,7 @@ extension Call {
         if let target, node == nil {
             throw CallError.elementGone(id: target.id, app: focus.app.name, line: target.line)
         }
-        let action = try input(node)
+        let action = try await input(node)
         let evidence: ClickEvidence
         switch action {
         case .clickElement(_, let click):
@@ -308,7 +319,7 @@ extension Call {
             }
             if Self.confirms(
                 effect, evidence: evidence, before: before, after: after,
-                focusedBefore: focusedBefore, focusedAfter: focusedAfter)
+                focusedBefore: focusedBefore, focusedAfter: focusedAfter, target: target?.0)
             {
                 return
             }
@@ -334,7 +345,7 @@ extension Call {
         settable: ElementID? = nil, yielded: Bool = false
     ) async throws -> Delivery {
         // An app with no window open takes only what its menu bar takes.
-        var started = clock.now()
+        let started = clock.now()
         if focus.window == nil, !input.reachesAppWithoutWindow { throw CallError.windowNotOpen(app: focus.app.name) }
         if focus.window == nil { run.windowlessInput.insert(focus.app.pid) }
         // A hidden app is never shown for an agent: only what Accessibility does in place runs.
@@ -358,11 +369,32 @@ extension Call {
             try await checkPlacement(.keyboard, focus)
         }
         try await checkTarget(focus)
-        if !yielded { try await clearToAct(focus, &run, for: nil) }
+        if !yielded { try await clearToAct(focus, &run, for: nil, input: input) }
+        let queued = try await sessions.beginInput(
+            focus, input: input, session: session, agent: agent,
+            deadline: deadline, clock: clock,
+            lastWindowOutput: focus.window.flatMap { run.state.lastWindowOutput[$0] })
+        let delivery: Delivery
+        do {
+            if queued, !connected() { throw EngineError.appUnavailable }
+            delivery = try await dispatch(input, focus, &run, settable: settable, started: started)
+        } catch {
+            await sessions.finishInput(
+                focus, input: input, session: session, changedAt: Self.maySend(error) ? clock.now() : nil)
+            throw error
+        }
+        await sessions.finishInput(focus, input: input, session: session, changedAt: clock.now())
+        return delivery
+    }
+
+    private func dispatch(
+        _ input: EngineInput, _ focus: SessionState.Focus, _ run: inout Progress,
+        settable: ElementID?, started: ContinuousClock.Instant
+    ) async throws -> Delivery {
         await sessions.workingIn(session, focus: focus)
         let tag = await label(&run)
         run.trace.add("checks", since: started, now: clock.now())
-        started = clock.now()
+        var started = clock.now()
         if !run.state.cursorShown {
             do {
                 try await engine.startCursor(nameTag: tag, deadline: engineDeadline)
@@ -463,7 +495,7 @@ extension Call {
         if await sessions.isPaused(session, at: clock.now()) {
             throw SessionError.userActing(app: focus.app.name, typing: true)
         }
-        try checkForNewUserInput(focus, run)
+        try await checkForNewUserInput(focus, run, input: input)
         do {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
         } catch .refused(.needsForeground) {

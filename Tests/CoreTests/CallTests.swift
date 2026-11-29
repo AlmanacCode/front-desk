@@ -13,8 +13,10 @@ struct CallTests {
 
     private func call(
         _ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions,
-        deadline: Deadline = Deadline(fromNow: .seconds(30)), mac: MacAccess = .calm()
+        deadline: Deadline = Deadline(fromNow: .seconds(30)), mac: MacAccess = .calm(),
+        peer: (SessionKey, Agent)? = nil
     ) -> Call {
+        let (session, agent) = peer ?? (self.session, self.agent)
         return Call(
             session: session, agent: agent,
             request: RunRequest(session: session, shell: .claudeCode, deadline: deadline, lines: lines),
@@ -61,6 +63,43 @@ struct CallTests {
         let shot = await call([line("screenshot", .screenshot(file: nil))], engine: engine, sessions: sessions).run()
         #expect(shot.problem?.type == .screenshotTitleRedacted)
         #expect(shot.screenshot == nil)
+    }
+
+    @Test func aBackgroundTextAppendCanBeConfirmedWithoutReadableFocus() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        await engine.clearTextFocus()
+        await engine.failing(at: 0, with: .effectUnverified)
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        var mac = MacAccess.calm()
+        mac.focus = { _ in .none }
+        let typed = line("type and eggs", .type(text: " and eggs"))
+        let reply = await call([typed], engine: engine, sessions: sessions, mac: mac).run()
+        #expect(reply.problem == nil)
+        #expect(reply.output.contains("Milk and eggs"))
+        #expect(await engine.inputs == [.type(" and eggs")])
+    }
+
+    @Test func aPeerEditAfterAnObservationRequiresFreshState() async throws {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let peer = (
+            SessionKey("codex:b"), Agent(name: "Codex", process: ProcessIdentity(pid: 200, startMicroseconds: 1))
+        )
+        let open = line("app Notes", .app(name: "Notes"))
+        let select = line("window Notes", .window(title: "Notes"))
+        let edit = line("set 1 Tea", .set(id: ElementID(1), text: "Tea"))
+        #expect(await call([open, select], engine: engine, sessions: sessions).run().problem == nil)
+        #expect(await call([open], engine: engine, sessions: sessions, peer: peer).run().problem == nil)
+        #expect(await call([edit], engine: engine, sessions: sessions).run().problem == nil)
+        _ = try await sessions.end(session, agent: agent, at: .now)
+
+        let refused = await call([edit], engine: engine, sessions: sessions, peer: peer).run()
+        #expect(refused.problem?.type == .appChanged)
+        #expect(refused.output.contains("Tea"))
+        #expect(await engine.inputs.count == 1)
+        #expect(await call([edit], engine: engine, sessions: sessions, peer: peer).run().problem == nil)
+        #expect(await engine.inputs.count == 2)
     }
 
     /// Calculator's × changes nothing on screen. The click was delivered: the agent gets the state

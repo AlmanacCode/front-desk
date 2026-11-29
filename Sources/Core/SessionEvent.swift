@@ -18,6 +18,8 @@ public enum SessionEvent: Sendable, Equatable {
     /// Every ask, open or just resolved, after any change: the tiles and the menu show the open
     /// ones, and the host hands the person back once one in their hands is done.
     case asks([Ask])
+    /// An input yielded to the person in this exact held window.
+    case yieldedToPerson(WorkingWindow)
 }
 
 /// The window a session is working in, as its latest call left it.

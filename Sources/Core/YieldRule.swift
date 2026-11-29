@@ -9,11 +9,14 @@ public struct UserInput: Sendable, Equatable {
 
     /// A hardware timestamp has no receiving app.
     public let appKnown: Bool
+    /// The receiving window number, when the system reported one and its owner matched.
+    public let window: Int?
 
-    public init(at: ContinuousClock.Instant, typing: Bool, appKnown: Bool = true) {
+    public init(at: ContinuousClock.Instant, typing: Bool, appKnown: Bool = true, window: Int? = nil) {
         self.at = at
         self.typing = typing
         self.appKnown = appKnown
+        self.window = window
     }
 }
 

@@ -57,6 +57,10 @@ struct KeyboardTests {
         // while the person was typing.
         let panel = KeyboardFocus(front: 1, holder: 51, window: 10, ownerApp: notesPID)
         #expect(verdict(person, person) == .kept)
+        let userNotes = KeyboardFocus(front: notesPID, holder: notesPID, window: 70)
+        let sibling = KeyboardFocus(front: notesPID, holder: notesPID, window: 71)
+        #expect(verdict(userNotes, sibling) == .taken(by: notesPID))
+        #expect(verdict(userNotes, sibling, acted: true, clicked: true) == .movedByPerson)
         #expect(verdict(person, panel, acted: true) == .taken(by: 51))
         #expect(verdict(person, KeyboardFocus(front: 1, holder: notesPID)) == .taken(by: notesPID))
         // Notes activated itself in answer to the input.

@@ -147,6 +147,7 @@ extension Call {
         run.trace.add("focus", since: started, now: clock.now())
         parts.append(body.joined(separator: "\n"))
         if commit {
+            run.state.lastWindowOutput[window] = readStarted
             run.state.baselines[window] = StateText.Baseline(
                 revision, focused: StateText.focusedElement(in: revision, focus: selection), view: view)
             run.state.seen.formUnion(showEveryChild ? revision.lines.map(\.id) : view.lines.map(\.id))
@@ -179,7 +180,8 @@ extension Call {
     ) async throws -> (SessionState.Focus, Revision?) {
         guard var focus = run.state.current else { throw CallError.appNotChosen }
         let finder = AppFinder(engine: engine, mac: mac)
-        if !exactWindow, run.acted || focus.window == nil {
+        let staysInWindow = if exactWindow { true } else { await sessions.sharesApp(focus.app, for: session) }
+        if !staysInWindow, run.acted || focus.window == nil {
             let finding = clock.now()
             let before = run.windowsBefore[focus.app.pid]
             // With only the already-resolved window on screen, there's no visible
@@ -216,7 +218,10 @@ extension Call {
             if mac.windowExists(window) != false {
                 throw EngineError.appUnavailable
             }
-            if exactWindow {
+            if staysInWindow {
+                throw EngineError.refused(.windowGone)
+            }
+            if await sessions.sharesApp(focus.app, for: session) {
                 throw EngineError.refused(.windowGone)
             }
             focus = moved(focus, to: try await finder.frontWindow(of: focus.app, deadline: deadline), &run)

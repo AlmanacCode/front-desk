@@ -123,7 +123,7 @@ public struct Call: Sendable {
         let agentSaw: [Window: StateText.Baseline]
         /// When this call looked at each app, by pid, because it had changed since the agent's
         /// last output; the user's input before then is accounted for.
-        var looked: [Int32: ContinuousClock.Instant] = [:]
+        var looked: [Destination: ContinuousClock.Instant] = [:]
         /// The read that look made, which the input that follows uses as its "before".
         var freshRead: Revision?
         /// What changed in each app before the call's first input to it, said with its state.
@@ -190,7 +190,6 @@ public struct Call: Sendable {
                     }
                 })
             run.trace.add("app-lookup", since: finding, now: clock.now())
-            try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
             let picking = clock.now()
             var window = selected
             if window == nil { window = try await finder.frontWindow(of: app, deadline: deadline) }
@@ -200,6 +199,8 @@ public struct Call: Sendable {
                 if window == nil { run.opening.insert(app.pid) }
             }
             run.trace.add("window-selection", since: picking, now: clock.now())
+            try await sessions.acquire(
+                app, window: window, observing: window != nil, for: session, agent: agent, at: clock.now())
             run.state.apps[app.pid] = app
             run.state.current = SessionState.Focus(app: app, window: window)
             run.printState = true
@@ -216,7 +217,7 @@ public struct Call: Sendable {
             ) {
                 [sessions] in await !sessions.isProtected($0)
             }
-            try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
+            try await sessions.acquire(app, window: window, for: session, agent: agent, at: clock.now())
             run.state.apps[app.pid] = app
             run.state.current = SessionState.Focus(app: app, window: window)
             run.appSelectionPending = true

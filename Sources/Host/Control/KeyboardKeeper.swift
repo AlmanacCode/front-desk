@@ -117,14 +117,16 @@ final class KeyboardKeeper: Sendable {
         guard let person = to.front else { return false }
         let taken = await now()
         if why != .input { count(why) }
-        var returned = false
+        var returned = taken.front == person && taken.isWithFront && (to.window == nil || taken.window == to.window)
         let deadline = ContinuousClock.now + Timing.keyboardGiveBack
         // Activation answers within a frame or two when it works at all; the engine gets the rest.
-        await onQueue { [senses] in senses.activate(person) }
-        returned = await settled(on: person, until: .now + Timing.keyboardGiveBack / 4)
+        if taken.front != person || !taken.isWithFront {
+            await onQueue { [senses] in senses.activate(person) }
+            returned = await settled(on: person, window: to.window, until: .now + Timing.keyboardGiveBack / 4)
+        }
         if !returned {
             await senses.throughEngine(person, to.window)
-            returned = await settled(on: person, until: deadline)
+            returned = await settled(on: person, window: to.window, until: deadline)
         }
         var from = Set([taken.holder, taken.focusedElement].compactMap { $0 }).subtracting([person])
         from.formUnion(from.compactMap(senses.responsible))
@@ -142,10 +144,10 @@ final class KeyboardKeeper: Sendable {
     func takeFrontBack(to person: Int32, from taker: Int32) async -> Bool {
         count(.input)
         senses.activate(person)
-        var returned = await settled(on: person, until: .now + Timing.keyboardGiveBack / 4)
+        var returned = await settled(on: person, window: nil, until: .now + Timing.keyboardGiveBack / 4)
         if !returned {
             await senses.throughEngine(person, nil)
-            returned = await settled(on: person, until: .now + Timing.keyboardGiveBack)
+            returned = await settled(on: person, window: nil, until: .now + Timing.keyboardGiveBack)
         }
         Log.ui.notice(
             "Gave the user's app the front back from process \(taker, privacy: .public): \(returned ? "back" : "still elsewhere", privacy: .public)"
@@ -218,7 +220,7 @@ final class KeyboardKeeper: Sendable {
         }
     }
 
-    private func settled(on person: Int32, until deadline: ContinuousClock.Instant) async -> Bool {
+    private func settled(on person: Int32, window: Int?, until deadline: ContinuousClock.Instant) async -> Bool {
         while true {
             do {
                 try await Task.sleep(for: Timing.keyboardSettle)
@@ -226,7 +228,7 @@ final class KeyboardKeeper: Sendable {
                 return false
             }
             let focus = await onQueue(senses.read)
-            if focus.front == person && focus.isWithFront { return true }
+            if focus.front == person && focus.isWithFront && (window == nil || focus.window == window) { return true }
             if ContinuousClock.now >= deadline { return false }
         }
     }

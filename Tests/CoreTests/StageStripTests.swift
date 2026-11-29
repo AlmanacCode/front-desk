@@ -30,6 +30,32 @@ struct StageStripTests {
         ).run()
     }
 
+    @Test func anExactAccessibilityTitleCanSelectASmallThumbnail() async throws {
+        let engine = ScriptedEngine()
+        let small = Window(
+            pid: 7, number: 74, title: "Small", frame: Rect(x: 0, y: 0, width: 34, height: 25))
+        await engine.listingAlso([WindowListing(window: small, zIndex: 5, onScreen: true)])
+        var mac = MacAccess.calm()
+        mac.windows = { _ in AccessibilityWindows(titles: [70: "Notes", 74: "Small"], windows: [70, 74]) }
+        let finder = AppFinder(engine: engine, mac: mac)
+        let deadline = Deadline(fromNow: .seconds(5))
+        #expect(try await finder.windows(of: 7, deadline: deadline).map(\.window.number) == [70])
+        #expect(try await finder.window(titled: "Small", of: engine.notes, deadline: deadline).window == small)
+    }
+
+    @Test func aMinimizedClickUsesOnlyTheAdvertisedAccessibilityPress() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        _ = await run("app Notes", .app(name: "Notes"), engine, sessions, placement: .minimized)
+        let click = Command.click(target: .element(id: ElementID(2)), options: Click())
+        let refused = await run("click 2", click, engine, sessions, placement: .minimized)
+        #expect(refused.problem?.type == .windowNotVisible)
+        #expect(await engine.inputs.isEmpty)
+        await engine.advertisePress()
+        #expect(await run("click 2", click, engine, sessions, placement: .minimized).problem == nil)
+        #expect(await engine.inputs == [.press(ElementLocator("done"), action: "AXPress")])
+    }
+
     @Test(arguments: [PointsMiss.stageStrip, .minimized, .notOnScreen, .unresolved])
     func pixelInputToADisplacedWindowIsRefusedWithNothingSent(placement: PointsMiss) async {
         let engine = ScriptedEngine()

@@ -26,6 +26,12 @@ actor ScriptedEngine: Engine {
     /// The app changed by itself, as a timer or a new message would.
     func labelChanges(to text: String) { label = text }
     func moving(to frame: Rect) { self.frame = frame }
+    private var textHasFocus = true
+    private var buttonActions: [String] = []
+
+    func advertisePress() { buttonActions = ["AXPress"] }
+
+    func clearTextFocus() { textHasFocus = false }
     private var pendingSheet: (index: Int, element: Element)?
     private var sheet: Element?
 
@@ -137,10 +143,10 @@ actor ScriptedEngine: Engine {
         if mainClosed, window.number == self.window.number { throw .refused(.windowGone) }
         let body = Element(
             role: "AXTextArea", identity: ElementIdentity("body"), locator: ElementLocator("body"),
-            roleDescription: "text entry area", value: value, settable: true, focused: true)
+            roleDescription: "text entry area", value: value, settable: true, focused: textHasFocus)
         let done = Element(
             role: "AXButton", identity: ElementIdentity("done"), locator: ElementLocator("done"),
-            roleDescription: "button", title: "Done")
+            roleDescription: "button", title: "Done", actions: buttonActions)
         let label = Element(
             role: "AXStaticText", identity: ElementIdentity("label"), roleDescription: "text", value: label)
         let root = Element(

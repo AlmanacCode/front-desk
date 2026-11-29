@@ -24,9 +24,39 @@ public actor Sessions {
     /// Whether an app's process still runs. A session cannot be working in an app that quit, and
     /// the same app opened again is a new process the session takes anew.
     private let running: @Sendable (Int32) -> Bool
-    /// Which session holds each app, by the app's pid. One at a time: two agents typing into one
-    /// window would corrupt both their tasks.
-    private var holders: [Int32: SessionKey] = [:]
+    /// A nil window reserves the app and its menu when no document is open.
+    private struct Hold: Hashable {
+        let app: Int32
+        let window: Window?
+        let observation: Bool
+
+        init(app: Int32, window: Window?, observation: Bool = false) {
+            self.app = app
+            self.window = window
+            self.observation = observation
+        }
+
+        func overlaps(_ other: Hold) -> Bool {
+            if observation || other.observation { return false }
+            if let window, let target = other.window { return window == target }
+            return app == other.app
+        }
+    }
+
+    /// Keyboard and menu commands take turns in the app. Other input takes a turn in its window.
+    private struct InputTurn {
+        var owner: SessionKey
+        var active: Hold?
+        var waiting: [CheckedContinuation<Void, Never>] = []
+    }
+    private var inputTurns: [Destination: InputTurn] = [:]
+    /// The latest input completion in a window, or in the app as a whole for menu commands.
+    /// A read-only observer needs a fresh tree before it acts on a window a peer changed.
+    private struct InputStamp {
+        let owner: SessionKey
+        let at: ContinuousClock.Instant
+    }
+    private var lastInputs: [Hold: InputStamp] = [:]
     /// The moments agents need the person (`Sessions+Asks.swift`).
     var asks: Asks
 
@@ -36,8 +66,8 @@ public actor Sessions {
     private struct Record {
         var agent: Agent
         var apps: [App] = []
-        /// The processes that used each held app, by the app's pid.
-        var users: [Int32: Set<ProcessIdentity>] = [:]
+        /// The calling processes that use each held destination.
+        var users: [Hold: Set<ProcessIdentity>] = [:]
         /// Each calling process's current app and window, so one caller's `app` never redirects
         /// another's `type`.
         var focus: [ProcessIdentity: SessionState.Focus] = [:]
@@ -76,23 +106,112 @@ public actor Sessions {
         (events, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
     }
 
-    /// Takes `app` for the session, or refuses: `app_protected` for an app agents are kept out of,
-    /// `app_in_use` while another session holds it.
+    /// Holds a window, or the app menu when there is no window. Selecting a default window
+    /// may show it read-only when a different session already holds it.
     public func acquire(
-        _ app: App, for session: SessionKey, agent: Agent, at now: ContinuousClock.Instant
+        _ app: App, window: Window? = nil, observing: Bool = false,
+        for session: SessionKey, agent: Agent, at now: ContinuousClock.Instant
     ) throws(SessionError) {
         try begin(session, agent: agent, at: now)
         try check(app, for: session)
-        if let holder = holders[app.pid], holder != session, let record = records[holder] {
-            throw .appInUse(app: app.name, holder: record.agent.name)
-        }
         // A command can still name an app that quit; it hears `app_quit`, and nothing is held.
         guard running(app.pid) else { return }
-        records[session]?.users[app.pid, default: []].insert(agent.process)
-        guard holders[app.pid] != session else { return }
-        holders[app.pid] = session
+        let hold = Hold(app: app.pid, window: observing ? nil : window, observation: observing)
+        if !observing, let error = conflict(hold, app: app, session: session) { throw error }
+        records[session]?.users[hold, default: []].insert(agent.process)
+        if window != nil, !observing {
+            let menu = Hold(app: app.pid, window: nil)
+            records[session]?.users[menu]?.remove(agent.process)
+            if records[session]?.users[menu]?.isEmpty == true { records[session]?.users[menu] = nil }
+        }
+        guard records[session]?.apps.contains(where: { $0.pid == app.pid }) == false else { return }
         records[session]?.apps.append(app)
         publishWorking()
+    }
+
+    func sharesApp(_ app: App, for session: SessionKey) -> Bool {
+        records.contains { key, record in
+            key != session && record.users.keys.contains { $0.app == app.pid && !$0.observation }
+        }
+    }
+
+    private func conflict(_ hold: Hold, app: App, session: SessionKey) -> SessionError? {
+        let exclusive = inputTurns.values.compactMap { turn in
+            turn.owner != session && turn.active?.overlaps(hold) == true ? turn.owner : nil
+        }.min { $0.rawValue < $1.rawValue }
+        let holder =
+            exclusive
+            ?? records.keys.filter { key in
+                key != session && records[key]?.users.keys.contains(where: { $0.overlaps(hold) }) == true
+            }.min { $0.rawValue < $1.rawValue }
+        guard let holder, let record = records[holder] else { return nil }
+        return .windowInUse(
+            app: app.name, holder: record.state.nameTag ?? record.agent.name, window: hold.window?.title)
+    }
+
+    /// Takes a turn per app before preparing or sending any input. Ownership is checked after
+    /// waiting, since Stop or end may have released the window during the wait.
+    func beginInput(
+        _ focus: SessionState.Focus, input: EngineInput, session: SessionKey, agent: Agent,
+        deadline: Deadline, clock: CallClock, lastWindowOutput: ContinuousClock.Instant? = nil
+    ) async throws -> Bool {
+        let pid = focus.app.pid
+        let lane = Self.inputLane(focus, input)
+        let waited = inputTurns[lane] != nil
+        if waited {
+            await withCheckedContinuation { inputTurns[lane]?.waiting.append($0) }
+            inputTurns[lane]?.owner = session
+        } else {
+            inputTurns[lane] = InputTurn(owner: session)
+        }
+        do {
+            guard admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
+            guard deadline.remaining > .zero else { throw EngineError.appUnavailable }
+            let hold = Hold(app: pid, window: focus.window)
+            guard records[session]?.users[hold]?.contains(agent.process) == true else {
+                throw SessionError.appChanged(app: focus.app.name, why: .unseen)
+            }
+            let active = input.requiresWholeApp ? Hold(app: pid, window: nil) : hold
+            if let error = conflict(active, app: focus.app, session: session) { throw error }
+            if let lastWindowOutput, peerChanged(hold, after: lastWindowOutput, session: session) {
+                throw SessionError.appChanged(app: focus.app.name, why: .unseen)
+            }
+            inputTurns[lane]?.active = active
+            return waited
+        } catch {
+            endInput(lane)
+            throw error
+        }
+    }
+
+    private func peerChanged(_ hold: Hold, after seen: ContinuousClock.Instant, session: SessionKey) -> Bool {
+        let stamps = [lastInputs[hold], lastInputs[Hold(app: hold.app, window: nil)]]
+        return stamps.compactMap { $0 }.contains { $0.owner != session && seen <= $0.at }
+    }
+
+    private static func inputLane(_ focus: SessionState.Focus, _ input: EngineInput) -> Destination {
+        if input.usesAppKeyboard || input.requiresWholeApp { return .app(focus.app.pid) }
+        return focus.destination
+    }
+
+    func finishInput(
+        _ focus: SessionState.Focus, input: EngineInput, session: SessionKey, changedAt: ContinuousClock.Instant?
+    ) {
+        let lane = Self.inputLane(focus, input)
+        if let changedAt, let active = inputTurns[lane]?.active {
+            lastInputs[active] = InputStamp(owner: session, at: changedAt)
+        }
+        endInput(lane)
+    }
+
+    private func endInput(_ lane: Destination) {
+        inputTurns[lane]?.active = nil
+        if let next = inputTurns[lane]?.waiting.first {
+            inputTurns[lane]?.waiting.removeFirst()
+            next.resume()
+        } else {
+            inputTurns[lane] = nil
+        }
     }
 
     /// Refuses an app agents are kept out of, before anything opens or reads it. The refusal is
@@ -200,6 +319,7 @@ public actor Sessions {
         // The call moved the baselines and marked its apps seen, but the agent read none of it: its
         // next output is the whole tree, and its next action on those apps looks first.
         records[session]?.state.baselines.removeAll()
+        records[session]?.state.lastWindowOutput.removeAll()
         records[session]?.state.released.formUnion(record.state.lastOutput.keys)
         note(.cutOff, app: app, record: record, session)
     }
@@ -286,6 +406,8 @@ public actor Sessions {
             records[key] = nil
         }
         recentNames = recentNames.filter { $0.value.expires > now }
+        let usedApps = Set(records.values.flatMap { $0.apps.map(\.pid) })
+        lastInputs = lastInputs.filter { usedApps.contains($0.key.app) }
     }
 
     /// The sessions holding apps now.
@@ -328,10 +450,13 @@ public actor Sessions {
         var apps = record.apps
         if let pids { apps = apps.filter { pids.contains($0.pid) } }
         if let processes {
-            for app in record.apps {
-                records[session]?.users[app.pid]?.subtract(processes)
+            for hold in record.users.keys {
+                records[session]?.users[hold]?.subtract(processes)
+                if records[session]?.users[hold]?.isEmpty == true { records[session]?.users[hold] = nil }
             }
-            apps = record.apps.filter { records[session]?.users[$0.pid]?.isEmpty ?? true }
+            apps = record.apps.filter { app in
+                records[session]?.users.keys.contains { $0.app == app.pid } != true
+            }
         }
         let kept = record.apps.filter { app in !apps.contains(app) }
         // Stop the preview as soon as the app is released, before the host waits for the cursor.
@@ -343,13 +468,14 @@ public actor Sessions {
         }
         guard !apps.isEmpty else { return [] }
         records[session]?.apps = kept
-        for app in apps { records[session]?.users[app.pid] = nil }
+        if processes == nil {
+            for hold in record.users.keys where pids?.contains(hold.app) ?? true {
+                records[session]?.users[hold] = nil
+            }
+        }
         if kept.isEmpty { records[session]?.waitingIn = nil }
         // Beside the state rather than in it: a running call holds the state and hands it back.
         records[session]?.released.formUnion(apps.map(\.pid))
-        for app in apps where holders[app.pid] == session {
-            holders[app.pid] = nil
-        }
         publishWorking()
         return apps
     }
@@ -371,14 +497,27 @@ public actor Sessions {
     /// An action in a long batch or script can use this window before the call returns its tree.
     /// An app with no window open has nothing to show; its next window is shown once it opens.
     func workingIn(_ session: SessionKey, focus: SessionState.Focus) {
-        guard let window = focus.window, let record = records[session],
-            record.apps.contains(where: { $0.pid == focus.app.pid })
-        else { return }
-        continuation.yield(
-            .workingIn(
-                WorkingWindow(
-                    session: session, agent: record.agent.name, nameTag: record.nameTag,
-                    app: focus.app, window: window)))
+        guard let window = focus.window, let working = holder(of: window), working.session == session else { return }
+        continuation.yield(.workingIn(working))
+    }
+
+    /// Exact ownership for a host action such as offering to give the window to the person.
+    /// Read-only observers and app-wide turns do not hold the window.
+    public func holder(of window: Window) -> WorkingWindow? {
+        for (session, record) in records {
+            guard let hold = record.users.keys.first(where: { !$0.observation && $0.window == window }),
+                let app = record.apps.first(where: { $0.pid == hold.app })
+            else { continue }
+            return WorkingWindow(
+                session: session, agent: record.agent.name, nameTag: record.nameTag,
+                app: app, window: window)
+        }
+        return nil
+    }
+
+    func yieldedToPerson(_ session: SessionKey, window: Window) {
+        guard let working = holder(of: window), working.session == session else { return }
+        continuation.yield(.yieldedToPerson(working))
     }
 
     private func publishWorking() {

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
-import Core
 import Testing
 import Wire
+
+@testable import Core
 
 struct SessionsTests {
     private let start = ContinuousClock.Instant.now
@@ -54,10 +55,10 @@ struct SessionsTests {
         #expect(await sessions.working.first?.nameTag == "Codex 1")
     }
 
-    @Test func oneSessionAtATimeHoldsAnApp() async throws {
+    @Test func anAppWithoutAWindowHasOneOwner() async throws {
         let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
         try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
-        await #expect(throws: SessionError.appInUse(app: "Mail", holder: "Claude Code")) {
+        await #expect(throws: SessionError.windowInUse(app: "Mail", holder: "Claude 1")) {
             try await sessions.acquire(mail, for: codexThread, agent: codex, at: start + .seconds(1))
         }
         try await sessions.acquire(notes, for: codexThread, agent: codex, at: start + .seconds(1))
@@ -66,6 +67,40 @@ struct SessionsTests {
                 WorkingSession(session: claudeThread, nameTag: "Claude 1", apps: ["Mail"]),
                 WorkingSession(session: codexThread, nameTag: "Codex 1", apps: ["Notes"]),
             ])
+    }
+
+    @Test func sessionsHoldSiblingWindowsIndependently() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
+        let inbox = Window(pid: mail.pid, number: 42, title: "Inbox")
+        let compose = Window(pid: mail.pid, number: 43, title: "Compose")
+        try await sessions.acquire(mail, window: inbox, for: claudeThread, agent: claude, at: start)
+        try await sessions.acquire(
+            mail, window: inbox, observing: true, for: codexThread, agent: codex, at: start)
+        try await sessions.acquire(mail, window: compose, for: codexThread, agent: codex, at: start)
+        let renamed = Window(pid: mail.pid, number: 42, title: "Archive")
+        await #expect(throws: SessionError.windowInUse(app: "Mail", holder: "Claude 1", window: "Archive")) {
+            try await sessions.acquire(mail, window: renamed, for: codexThread, agent: codex, at: start)
+        }
+        let focus = SessionState.Focus(app: mail, window: compose)
+        let deadline = Deadline(fromNow: .seconds(5))
+        await #expect(throws: SessionError.windowInUse(app: "Mail", holder: "Claude 1")) {
+            _ = try await sessions.beginInput(
+                focus, input: .menu(["File", "New"]), session: codexThread, agent: codex, deadline: deadline,
+                clock: .continuous)
+        }
+        _ = try await sessions.end(claudeThread, agent: claude, at: start)
+        _ = try await sessions.beginInput(
+            focus, input: .menu(["File", "New"]), session: codexThread, agent: codex, deadline: deadline,
+            clock: .continuous)
+        await #expect(throws: SessionError.windowInUse(app: "Mail", holder: "Codex 1", window: "Archive")) {
+            try await sessions.acquire(mail, window: renamed, for: claudeThread, agent: claude, at: start)
+        }
+        await sessions.finishInput(
+            focus, input: .menu(["File", "New"]), session: codexThread, changedAt: nil)
+        try await sessions.acquire(mail, window: renamed, for: codexThread, agent: codex, at: start)
+        await #expect(throws: SessionError.windowInUse(app: "Mail", holder: "Codex 1", window: "Compose")) {
+            try await sessions.acquire(mail, window: compose, for: claudeThread, agent: claude, at: start)
+        }
     }
 
     @Test func takingAnAppTwiceKeepsOneLease() async throws {

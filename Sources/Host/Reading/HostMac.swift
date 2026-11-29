@@ -72,6 +72,8 @@ enum HostMac {
             },
             unapprovedLaunchPath: { app in
                 await MainActor.run { FirstOpen.unapprovedPath(app) }
-            })
+            },
+            lastUserInputInWindow: { tap.lastInput(inWindow: $0) },
+            frontmostApp: { NSWorkspace.shared.frontmostApplication?.processIdentifier })
     }
 }

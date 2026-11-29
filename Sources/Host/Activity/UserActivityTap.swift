@@ -28,6 +28,8 @@ final class UserActivityTap: Sendable {
         var port: TapPort?
         var selfTest: SelfTest = .notStarted
         var lastInput: [Int32: UserInput] = [:]
+        var lastInputWithoutWindow: [Int32: UserInput] = [:]
+        var lastInputInWindow: [Int32: [Int: UserInput]] = [:]
         /// The user's last input in any app.
         var lastAnywhere: UserInput?
         /// Kept after key events become visible again, so an older observation still goes stale.
@@ -70,6 +72,17 @@ final class UserActivityTap: Sendable {
         LastInputAnywhere.forApp(
             pid, frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
             received: shared.withLock { $0.lastInput[pid] },
+            unattributed: { lastUnattributed(secureInput: IsSecureEventInputEnabled()) })
+    }
+
+    func lastInput(inWindow window: Window) -> UserInput? {
+        let received = shared.withLock { state in
+            let exact = state.lastInputInWindow[window.pid]?[window.number]
+            let unknown = state.lastInputWithoutWindow[window.pid]
+            return [exact, unknown].compactMap { $0 }.max { $0.at < $1.at }
+        }
+        return LastInputAnywhere.forApp(
+            window.pid, frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier, received: received,
             unattributed: { lastUnattributed(secureInput: IsSecureEventInputEnabled()) })
     }
 
@@ -244,7 +257,7 @@ final class UserActivityTap: Sendable {
         }
         let now = ContinuousClock.Instant.now
         let reported = Int32(truncatingIfNeeded: event.getIntegerValueField(.eventTargetUnixProcessID))
-        let target = Self.target(of: event, type: type, reported: reported)
+        let (target, window) = Self.target(of: event, type: type, reported: reported)
         guard
             EventOrigin.isUser(
                 source: source, marker: marker, hostPID: hostPID, target: target,
@@ -253,20 +266,25 @@ final class UserActivityTap: Sendable {
             shared.withLock { $0.lastNotUser[type.rawValue] = now }
             return
         }
-        let input = UserInput(at: now, typing: type == .keyDown)
+        let input = UserInput(at: now, typing: type == .keyDown, window: window)
         shared.withLock { shared in
             shared.lastInput[target] = input
+            if let window {
+                shared.lastInputInWindow[target, default: [:]][window] = input
+            } else {
+                shared.lastInputWithoutWindow[target] = input
+            }
             shared.lastAnywhere = input
         }
         onUserInput(input.typing, target)
     }
 
-    private static func target(of event: CGEvent, type: CGEventType, reported: Int32) -> Int32 {
-        guard type != .keyDown, let field = receivingWindow,
+    private static func target(of event: CGEvent, type: CGEventType, reported: Int32) -> (Int32, Int?) {
+        guard let field = receivingWindow,
             let window = UInt32(exactly: event.getIntegerValueField(field)), window != 0,
-            let owner = WindowList.owner(of: window)
-        else { return reported }
-        return owner
+            let owner = WindowList.owner(of: window), type != .keyDown || owner == reported
+        else { return (reported, nil) }
+        return (owner, Int(window))
     }
 
     /// Whether macOS kept key presses in the mask of a tap owned by `pid`: it strips them, without

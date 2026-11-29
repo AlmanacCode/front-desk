@@ -190,7 +190,7 @@ def read_calculator(executable):
             if result.returncode == 0:
                 matched = DISPLAY.search(reply.get("output", ""))
                 return (matched.group(1).strip() if matched else None), None
-            if not problem.endswith("#app_in_use") or time.monotonic() >= end:
+            if not problem.endswith("#window_in_use") or time.monotonic() >= end:
                 return None, (reply.get("problem") or reply).get("detail", "Calculator read failed")
             time.sleep(1)
     finally:

@@ -33,6 +33,8 @@ Every change a user or an agent can notice, newest first. The format is
 - `app_changed` now means a real clash: you typed in the field the agent writes to (your text is
   kept), changed the element it named, moved the keyboard focus, opened another page or document,
   or the window changed under a point from its screenshot. The error says which.
+- Breaking agent API change for the next minor release. `window_in_use` (exit 80) replaces
+  `app_in_use`. Agents can use different windows in the same app.
 
 ## [0.1.1]
 

@@ -18,17 +18,22 @@ extension Call {
     ///   refuses with `app_changed`, and the state is printed.
     /// - `kind` nil is an input whose target was fixed before this check: it cannot be checked
     ///   against a new read, so a stale picture refuses it.
-    func clearToAct(_ focus: SessionState.Focus, _ run: inout Progress, for kind: InputKind?) async throws {
+    func clearToAct(
+        _ focus: SessionState.Focus, _ run: inout Progress, for kind: InputKind?, input: EngineInput? = nil
+    ) async throws {
         let pid = focus.app.pid
         // The person was typing while Front Desk gave them back their keyboard from this
         // session's apps: they come first for a while.
         if await sessions.isPaused(session, at: clock.now()) {
             throw SessionError.userActing(app: focus.app.name, typing: true)
         }
-        let unwatched = run.state.released.contains(pid) && run.looked[pid] == nil
+        let wholeApp = input?.requiresWholeApp ?? (kind == .menu)
+        let keyboard = input?.usesAppKeyboard ?? (kind == .keyboard)
+        let looked = run.looked[focus.destination]
+        let unwatched = run.state.released.contains(pid) && looked == nil
         let news = try await waitForUser(
-            in: focus.app.name, lastOutput: run.state.lastOutput[pid], looked: run.looked[pid], &run,
-            lastInput: { lastUserInput(focus) })
+            in: focus, lastOutput: lastOutput(focus, run, wholeApp: wholeApp), looked: looked, &run,
+            lastInput: { await userHoldingInput(focus, wholeApp: wholeApp, keyboard: keyboard) })
         if let news {
             try await look(focus, &run, for: kind, by: .person(typing: news.typing))
         } else if unwatched {
@@ -59,7 +64,7 @@ extension Call {
         if let why = ChangeCheck.clash(kind, by: actor, saw: saw, now: now, focused: focused) {
             throw SessionError.appChanged(app: focus.app.name, why: why)
         }
-        run.looked[focus.app.pid] = started
+        run.looked[focus.destination] = started
         run.freshRead = now
         run.external[focus.app.pid] = ExternalChange(
             app: focus.app.name, actor: actor, changes: ChangeCheck.changes(now, since: saw))
@@ -68,18 +73,30 @@ extension Call {
     /// Waits while the user is active, by `YieldRule`, for at most what is left of the shell's cap.
     /// Returns the user's input when it is news to the agent, so the input looks first.
     private func waitForUser(
-        in app: String, lastOutput: ContinuousClock.Instant?, looked: ContinuousClock.Instant?, _ run: inout Progress,
-        lastInput: () -> UserInput?
+        in focus: SessionState.Focus, lastOutput: ContinuousClock.Instant?, looked: ContinuousClock.Instant?,
+        _ run: inout Progress,
+        lastInput: () async -> UserInput?
     ) async throws -> UserInput? {
+        let app = focus.app.name
         let cap = min(Timing.userWaitCap(for: shell) - run.waited, deadline.remaining - Timing.lineReserve)
         let rule = YieldRule(cap: max(.zero, cap))
         let started = clock.now()
         defer { run.trace.add("yield", since: started, now: clock.now()) }
         var waiting = false
+        var reportedYield = false
         while true {
+            let activity = await lastInput()
             let decision = rule.decide(
-                app: app, lastInput: lastInput(), lastOutput: lastOutput, looked: looked, waitStarted: started,
+                app: app, lastInput: activity, lastOutput: lastOutput, looked: looked, waitStarted: started,
                 now: clock.now())
+            switch decision {
+            case .waitUntil, .refuse(.userActing):
+                if !reportedYield, let window = focus.window, activity?.window == window.number {
+                    reportedYield = true
+                    await sessions.yieldedToPerson(session, window: window)
+                }
+            default: break
+            }
             if case .waitUntil = decision {
                 if !waiting {
                     waiting = true
@@ -127,23 +144,60 @@ extension Call {
 
     /// Input can arrive during cursor startup or while reading the keyboard. Recheck with no
     /// wait here: any earlier keyboard snapshot and pointer target would be stale after waiting.
-    func checkForNewUserInput(_ focus: SessionState.Focus, _ run: Progress) throws {
+    func checkForNewUserInput(_ focus: SessionState.Focus, _ run: Progress, input: EngineInput) async throws {
         let now = clock.now()
-        let pid = focus.app.pid
+        let activity = await userHoldingInput(
+            focus, wholeApp: input.requiresWholeApp, keyboard: input.usesAppKeyboard)
         let decision = YieldRule(cap: .zero).decide(
-            app: focus.app.name, lastInput: lastUserInput(focus), lastOutput: run.state.lastOutput[pid],
-            looked: run.looked[pid], waitStarted: now, now: now)
+            app: focus.app.name, lastInput: activity,
+            lastOutput: lastOutput(focus, run, wholeApp: input.requiresWholeApp),
+            looked: run.looked[focus.destination], waitStarted: now, now: now)
         switch decision {
-        case .refuse(let error): throw error
+        case .refuse(let error):
+            if case .userActing = error, let window = focus.window, activity?.window == window.number {
+                await sessions.yieldedToPerson(session, window: window)
+            }
+            throw error
         // The target is fixed by now: new input is checked by the next command's look.
         case .look: throw SessionError.appChanged(app: focus.app.name, why: .byPerson)
         case .act, .waitUntil: return
         }
     }
 
-    /// The user's latest input in the app, or in the window's own process when another process
-    /// draws it (a sandboxed app's Open and Save panels).
-    func lastUserInput(_ focus: SessionState.Focus) -> UserInput? {
+    private func lastOutput(
+        _ focus: SessionState.Focus, _ run: Progress, wholeApp: Bool
+    ) -> ContinuousClock.Instant? {
+        if !wholeApp, mac.lastUserInputInWindow != nil, let window = focus.window, window.pid == focus.app.pid {
+            return run.state.lastWindowOutput[window]
+        }
+        return run.state.lastOutput[focus.app.pid]
+    }
+
+    /// While the person stays in a window they touched, a quiet pause can mean reading.
+    /// Keyboard and menu input always waits if the app itself is still in front.
+    private func userHoldingInput(
+        _ focus: SessionState.Focus, wholeApp: Bool, keyboard: Bool
+    ) async -> UserInput? {
+        let current = lastUserInput(focus, wholeApp: wholeApp)
+        guard mac.frontmostApp() == focus.app.pid else { return current }
+        let readsKeyboard = wholeApp || keyboard
+        if let window = focus.window, await mac.focusedWindow(focus.app.pid) == window.number {
+            return UserInput(at: clock.now(), typing: readsKeyboard || current?.typing == true, window: window.number)
+        }
+        if readsKeyboard {
+            return UserInput(at: clock.now(), typing: true)
+        }
+        return current
+    }
+
+    /// Unknown activity remains app-wide. A window drawn by a separate process also considers
+    /// the app that owns its modal context.
+    func lastUserInput(_ focus: SessionState.Focus, wholeApp: Bool = false) -> UserInput? {
+        if !wholeApp, let window = focus.window, window.pid == focus.app.pid,
+            let scoped = mac.lastUserInputInWindow
+        {
+            return scoped(window)
+        }
         let inputs =
             [mac.lastUserInput(focus.app.pid)]
             + (focus.pid == focus.app.pid ? [] : [mac.lastUserInput(focus.pid)])
