@@ -238,29 +238,35 @@ struct CallTests {
         #expect(await engine.inputs.count == 3)
     }
 
-    /// A native pop-up can be opened and chosen from in a single call.
-    @Test func aMenuAnElementOpensIsChosenFromInTheSameCall() async {
+    /// Native and web menus keep each choice within the call that opened the menu.
+    @Test(arguments: [false, true]) func aMenuAnElementOpensIsChosenFromInTheSameCall(web: Bool) async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         let popup = Element(
-            role: "AXPopUpButton", identity: ElementIdentity("category"), locator: ElementLocator("category"),
+            role: web ? "AXMenuButton" : "AXPopUpButton", identity: ElementIdentity("category"),
+            locator: ElementLocator("category"),
             title: "Category")
-        func item(_ title: String) -> Element {
+        func item(_ title: String, enabled: Bool? = nil) -> Element {
             Element(
                 role: "AXMenuItem", identity: ElementIdentity(title), locator: ElementLocator(title), title: title,
-                actions: ["AXPick"])
+                enabled: enabled, actions: ["AXPick"])
         }
         let menu = Element(
-            role: "AXMenu", identity: ElementIdentity("menu"), children: [item("Travel"), item("Office supplies…")])
+            role: "AXMenu", identity: ElementIdentity("menu"),
+            children: [item("Travel"), item("Office supplies…"), item("Import", enabled: false)])
         _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
         await engine.showingSheet(
             onInput: 0,
-            Element(role: "AXGroup", identity: ElementIdentity("page"), title: "Controls", children: [popup]))
+            Element(
+                role: web ? "AXWebArea" : "AXGroup", identity: ElementIdentity("page"), title: "Controls",
+                children: [popup]))
         _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
             .run()
         await engine.showingSheet(
             onInput: 1,
-            Element(role: "AXGroup", identity: ElementIdentity("page"), title: "Controls", children: [popup, menu]))
+            Element(
+                role: web ? "AXWebArea" : "AXGroup", identity: ElementIdentity("page"), title: "Controls",
+                children: [popup, menu]))
 
         let choose = line("menu 5 > office supplies", .menu(path: ["5", "office supplies"]))
         let reply = await call([choose], engine: engine, sessions: sessions).run()
@@ -272,12 +278,35 @@ struct CallTests {
         #expect(inputs.dropFirst().first == .clickElement(ElementLocator("category"), Click()))
         #expect(inputs.last == .press(ElementLocator("Office supplies…"), action: "AXPick"))
 
+        let disabled = await call(
+            [line("menu 5 > Import", .menu(path: ["5", "Import"]))], engine: engine, sessions: sessions
+        ).run()
+        #expect(disabled.problem?.type == .menuNotFound)
+        #expect(disabled.problem?.detail.contains("disabled") == true)
+        #expect(
+            await Array(engine.inputs.dropFirst(inputs.count)) == [.clickElement(ElementLocator("category"), Click())])
+
         let missing = await call(
             [line("menu 5 > Food", .menu(path: ["5", "Food"]))], engine: engine, sessions: sessions
         ).run()
         #expect(missing.problem?.type == .menuNotFound)
         #expect(missing.problem?.detail.contains("“Travel”, “Office supplies…”") == true)
         #expect(missing.problem?.detail.contains("computer menu 5 > <item>") == true)
+
+        let closing = await engine.inputs.count
+        await engine.failing(at: closing + 1, with: .refused(.elementGone))
+        let closed = await call([choose], engine: engine, sessions: sessions).run()
+        #expect(closed.problem?.type == .menuNotFound)
+        #expect(closed.problem?.context["ask"] == nil)
+        #expect(await engine.inputs.count == closing + 2)
+
+        let next = await engine.inputs.count
+        await engine.showingSheet(
+            onInput: next + 1,
+            Element(role: "AXStaticText", identity: ElementIdentity("result"), title: "Selection applied"))
+        let selected = await call([choose], engine: engine, sessions: sessions).run()
+        #expect(selected.problem == nil)
+        #expect(selected.output.contains("Selection applied"))
     }
 
     /// A browser that refuses the closed value write needs the person's help.
