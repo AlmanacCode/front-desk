@@ -27,6 +27,10 @@ extension Timing {
     /// 2 s between those reads: a sign-in page changes once, not continuously.
     public static let askLookEvery: Duration = .seconds(2)
 
+    /// 10 s between those reads before the person pressed the ask's button: they may do the step
+    /// without it, but an hour of unanswered ask must not read a busy window 1,800 times.
+    public static let askLookWhileWaiting: Duration = .seconds(10)
+
     /// 3 s: the person used the window during their turn, then went to another app for this long:
     /// they are done with it.
     public static let askLeftFor: Duration = .seconds(3)

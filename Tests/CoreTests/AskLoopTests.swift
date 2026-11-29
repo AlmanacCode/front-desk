@@ -246,6 +246,38 @@ struct AskLoopTests {
         #expect(waited.output.hasPrefix("The person finished the step in Notes"))
     }
 
+    /// They may be fetching the password from another app: leaving is not done for a sign-in.
+    @Test func aSignInIsNotDoneByThePersonLeavingTheWindow() async throws {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let user = FakeUser(clock: clock)
+        _ = await run("app Notes", .app(name: "Notes"), engine: engine, sessions: sessions, mac: user.mac)
+        let id = try #require(
+            askID(
+                await run(
+                    "ask sign-in", .ask(reason: .signIn, untilGone: nil, words: "Sign in"), engine: engine,
+                    sessions: sessions, mac: user.mac)))
+        await sessions.personsTurn(id, at: clock.now)
+        user.types(in: 7, at: [clock.now + .seconds(1)])
+        let waited = await run("wait", .wait(ask: nil, seconds: nil), engine: engine, sessions: sessions, mac: user.mac)
+        #expect(waited.problem?.type == .waitingForPerson)
+    }
+
+    /// The person may sign in without pressing the ask's button: the field going is enough.
+    @Test func aPasswordFieldGoneBeforeThePersonPressedAnythingIsDone() async throws {
+        let engine = ScriptedEngine()
+        await engine.showingPassword(true)
+        let sessions = sessions()
+        let opened = await run("app Notes", .app(name: "Notes"), engine: engine, sessions: sessions)
+        let field = try #require(Self.fieldID(opened.output))
+        let asked = await run("set \(field) x", .set(id: field, text: "x"), engine: engine, sessions: sessions)
+        #expect(asked.problem?.type == .waitingForPerson)
+        await engine.showingPassword(false)
+        let waited = await run("wait", .wait(ask: nil, seconds: nil), engine: engine, sessions: sessions)
+        #expect(waited.problem == nil)
+        #expect(waited.output.hasPrefix("The person finished signing in to Notes"))
+    }
+
     @Test func theWindowMovingOnToAnotherPageIsDone() async throws {
         let engine = ScriptedEngine()
         let sessions = sessions()

@@ -87,12 +87,17 @@ extension Call {
                 await sessions.heard(ask.id)
                 throw AskError.expired(ask)
             case .personsTurn(let since):
-                if let how = await doneSignal(ask, since: since, &watch) {
+                if let how = await doneSignal(ask, turn: since, &watch) {
                     await sessions.finish(ask.id, how, at: clock.now())
                     continue
                 }
             case .waiting:
-                break
+                // The person may do it without pressing the ask's button: only the signals that
+                // need no turn, and the element looked for less often.
+                if let how = await doneSignal(ask, turn: nil, &watch) {
+                    await sessions.finish(ask.id, how, at: clock.now())
+                    continue
+                }
             }
             guard connected(), now - started < limit, deadline.remaining > Timing.lineReserve + Timing.askPoll else {
                 throw AskError.stillWaiting(ask, waited: now - ask.openedAt)
@@ -108,29 +113,41 @@ extension Call {
         var lastLook: ContinuousClock.Instant?
     }
 
-    /// Whether the person is done with an ask in their hands, from what never shows what they
-    /// typed: the window closed or moved on to another page, they went back to other work after
-    /// using it, or the element the ask named has gone. That element is looked for only once secure
-    /// input is off and they have been quiet in the window for a moment, never while they type.
-    private func doneSignal(_ ask: Ask, since: ContinuousClock.Instant, _ watch: inout DoneWatch) async -> Ask.Done? {
+    /// Whether the person is done with an ask, from what never shows what they typed: the window
+    /// closed, the element the ask named has gone, and, during their turn (`turn` is when it
+    /// began), the page moved on after a sign-in or a CAPTCHA, or they used the window and went
+    /// back to other work. A sign-in is never done by their leaving: they may be fetching the
+    /// password from another app. The element is looked for only once secure input is off and
+    /// they have been quiet in the window for a moment, never while they type.
+    private func doneSignal(
+        _ ask: Ask, turn: ContinuousClock.Instant?, _ watch: inout DoneWatch
+    ) async -> Ask.Done? {
         guard let window = ask.window else { return nil }
         if mac.windowExists(window) == false { return .windowClosed }
         let now = clock.now()
         let input = lastUserInput(SessionState.Focus(app: ask.app, window: window))
-        if let input, input.at >= since { watch.used = true }
-        if let title = await mac.windows(ask.app.pid).titles[window.number], !title.isEmpty, title != window.title {
-            return .windowChanged
+        if let turn {
+            if let input, input.at >= turn { watch.used = true }
+            if [.signIn, .captcha].contains(ask.reason),
+                let title = await mac.windows(ask.app.pid).titles[window.number], !title.isEmpty,
+                title != window.title
+            {
+                return .windowChanged
+            }
+            if !ask.reason.isPrivate, watch.used, let front = await mac.keyboard.now().front,
+                front != ask.app.pid, front != window.pid
+            {
+                let away = watch.awaySince ?? now
+                watch.awaySince = away
+                if now - away >= Timing.askLeftFor { return .personLeft }
+            } else {
+                watch.awaySince = nil
+            }
         }
-        if watch.used, let front = await mac.keyboard.now().front, front != ask.app.pid, front != window.pid {
-            let away = watch.awaySince ?? now
-            watch.awaySince = away
-            if now - away >= Timing.askLeftFor { return .personLeft }
-        } else {
-            watch.awaySince = nil
-        }
+        let every = turn == nil ? Timing.askLookWhileWaiting : Timing.askLookEvery
         guard let gone = ask.untilGone, let identity = gone.identity, mac.macState().secureInput == .off,
             input.map({ now - $0.at >= Timing.askQuietBeforeLook }) ?? true,
-            watch.lastLook.map({ now - $0 >= Timing.askLookEvery }) ?? true
+            watch.lastLook.map({ now - $0 >= every }) ?? true
         else { return nil }
         watch.lastLook = now
         do {
