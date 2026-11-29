@@ -11,6 +11,8 @@ public struct Revision: Sendable {
     public let appName: String
     public let lineage: String
     public let roots: [Rendered]
+    private let complete: Bool
+    private let identities: [ElementIdentity: Int]
     /// Every element in tree order, with its depth.
     public let lines: [Line]
 
@@ -38,13 +40,28 @@ public struct Revision: Sendable {
     /// matched elements changed order, those on the longest increasing run of old positions keep
     /// their IDs and the others count as new. An element that moved to another parent is new too,
     /// so a view an app reuses for another row cannot carry a stale ID across.
-    public init(_ read: WindowRead, previous: Revision?, ids: inout ElementIDs, cut: (String) -> String = { $0 }) {
+    public init(
+        _ read: WindowRead, previous: Revision?, ids: inout ElementIDs, cut: (String) -> String = { $0 }
+    ) {
         let sameLineage = previous?.lineage == read.lineage
         window = read.window
         appName = read.appName
         lineage = read.lineage
+        complete = read.complete
+        identities = Self.collectIdentities(read.roots)
+        let replacements: ReplacementIdentities?
+        if let previous, sameLineage, read.complete, previous.complete {
+            replacements = ReplacementIdentities(
+                removed: Self.uniqueDifference(previous.identities, excluding: identities),
+                added: Self.uniqueDifference(identities, excluding: previous.identities))
+        } else {
+            replacements = nil
+        }
         let elements = Self.simplified(read.roots)
-        roots = Self.match(old: sameLineage ? previous?.roots ?? [] : [], new: elements, ids: &ids, cut: cut)
+        roots = Self.match(
+            old: sameLineage ? previous?.roots ?? [] : [], new: elements,
+            replacements: replacements,
+            allowReplacement: false, ids: &ids, cut: cut)
         var lines: [Line] = []
         Self.flatten(roots, depth: 0, parent: nil, into: &lines)
         self.lines = lines
@@ -65,16 +82,25 @@ public struct Revision: Sendable {
     public var ids: Set<ElementID> { Set(lines.map(\.id)) }
 
     private static func match(
-        old: [Rendered], new: [Element], ids: inout ElementIDs, cut: (String) -> String
+        old: [Rendered], new: [Element], replacements: ReplacementIdentities?, allowReplacement: Bool,
+        ids: inout ElementIDs, cut: (String) -> String
     ) -> [Rendered] {
         var result: [Rendered] = []
         var prefix = 0
         while prefix < min(old.count, new.count), let identity = new[prefix].identity,
             old[prefix].element.identity == identity
         {
-            result.append(inherit(old[prefix], new[prefix], ids: &ids, cut: cut))
+            result.append(
+                inherit(old[prefix], new[prefix], replacements: replacements, ids: &ids, cut: cut))
             prefix += 1
         }
+        if prefix == old.count, prefix == new.count { return result }
+        let rebuilt: [Int: Int] =
+            if allowReplacement, let replacements, !replacements.removed.isEmpty, !replacements.added.isEmpty {
+                rebuiltElements(old: old, new: new, after: prefix, replacements: replacements)
+            } else {
+                [:]
+            }
         // Later old duplicates overwrite earlier ones; a later new duplicate finds nothing left.
         var remaining: [ElementIdentity: (offset: Int, node: Rendered)] = [:]
         for offset in prefix..<old.count {
@@ -84,7 +110,13 @@ public struct Revision: Sendable {
         var positions: [(index: Int, offset: Int)] = []
         var claimed: Set<ElementIdentity> = []
         for (index, element) in rest.enumerated() {
-            guard let identity = element.identity, !claimed.contains(identity), let hit = remaining[identity] else {
+            if let offset = rebuilt[index + prefix] {
+                positions.append((index, offset))
+                continue
+            }
+            guard let identity = element.identity, !claimed.contains(identity),
+                let hit = remaining[identity]
+            else {
                 continue
             }
             claimed.insert(identity)
@@ -92,9 +124,16 @@ public struct Revision: Sendable {
         }
         let kept = Set(longestIncreasingRun(positions))
         for (index, element) in rest.enumerated() {
-            if let identity = element.identity, kept.contains(index), let hit = remaining.removeValue(forKey: identity)
+            if kept.contains(index), let offset = rebuilt[index + prefix] {
+                // The target was rebuilt. Only reuse its own ID, since the old child path ended.
+                result.append(
+                    inherit(
+                        old[offset], element, replacements: nil, ids: &ids, cut: cut, matchChildren: false))
+            } else if let identity = element.identity, kept.contains(index),
+                let hit = remaining.removeValue(forKey: identity)
             {
-                result.append(inherit(hit.node, element, ids: &ids, cut: cut))
+                result.append(
+                    inherit(hit.node, element, replacements: replacements, ids: &ids, cut: cut))
             } else {
                 result.append(fresh(element, ids: &ids, cut: cut))
             }
@@ -103,17 +142,108 @@ public struct Revision: Sendable {
     }
 
     private static func inherit(
-        _ old: Rendered, _ element: Element, ids: inout ElementIDs, cut: (String) -> String
+        _ old: Rendered, _ element: Element, replacements: ReplacementIdentities?, ids: inout ElementIDs,
+        cut: (String) -> String,
+        matchChildren: Bool = true
     ) -> Rendered {
         var bare = element
         bare.children = []
         return Rendered(
             id: old.id, element: bare, text: ElementText.line(element, cut: cut),
-            children: match(old: old.children, new: element.children, ids: &ids, cut: cut))
+            children: match(
+                old: matchChildren ? old.children : [], new: element.children,
+                replacements: replacements, allowReplacement: replacements != nil, ids: &ids, cut: cut))
+    }
+
+    private struct ReplacementIdentities {
+        let removed: Set<ElementIdentity>
+        let added: Set<ElementIdentity>
+    }
+
+    private static func collectIdentities(_ elements: [Element]) -> [ElementIdentity: Int] {
+        var identities: [ElementIdentity: Int] = [:]
+        func collect(_ nodes: [Element]) {
+            for node in nodes {
+                if let key = node.identity { identities[key, default: 0] += 1 }
+                collect(node.children)
+            }
+        }
+        collect(elements)
+        return identities
+    }
+
+    private static func uniqueDifference(
+        _ values: [ElementIdentity: Int], excluding others: [ElementIdentity: Int]
+    ) -> Set<ElementIdentity> {
+        Set(values.compactMap { key, count in count == 1 && others[key] == nil ? key : nil })
+    }
+
+    /// Only reconnect a target in the same sibling slot of the same parent. Reject ambiguous
+    /// labels on either read even if the frames happen to distinguish the duplicates.
+    private static func rebuiltElements(
+        old: [Rendered], new: [Element], after prefix: Int, replacements: ReplacementIdentities
+    ) -> [Int: Int] {
+        let count = min(old.count, new.count)
+        guard prefix < count, old.count == new.count else { return [:] }
+        let oldLabels = old.map { ReplacementLabel($0.element) }
+        let newLabels = new.map(ReplacementLabel.init)
+        let oldCounts = Dictionary(grouping: oldLabels.compactMap { $0 }, by: { $0 }).mapValues(\.count)
+        let newCounts = Dictionary(grouping: newLabels.compactMap { $0 }, by: { $0 }).mapValues(\.count)
+        let oldPositions = Dictionary(
+            old.enumerated().compactMap { index, node in node.element.identity.map { ($0, index) } },
+            uniquingKeysWith: { _, _ in -1 })
+        let newPositions = Dictionary(
+            new.enumerated().compactMap { index, node in node.identity.map { ($0, index) } },
+            uniquingKeysWith: { _, _ in -1 })
+        guard oldPositions.allSatisfy({ key, index in newPositions[key].map { $0 == index && $0 >= 0 } ?? true })
+        else { return [:] }
+        var matches: [Int: Int] = [:]
+        for index in prefix..<count {
+            let was = old[index].element
+            let now = new[index]
+            guard let oldKey = was.identity, let newKey = now.identity,
+                replacements.removed.contains(oldKey), replacements.added.contains(newKey),
+                let label = oldLabels[index], label == newLabels[index],
+                oldCounts[label] == 1, newCounts[label] == 1,
+                was.locator != nil, now.locator != nil, was.actions == now.actions,
+                was.enabled == now.enabled, was.settable == now.settable,
+                label.identifier?.isEmpty == false || (was.frame != nil && was.frame == now.frame)
+            else { continue }
+            matches[index] = index
+        }
+        return matches
+    }
+
+    private struct ReplacementLabel: Hashable {
+        let role: String
+        let subrole: String?
+        let title: String?
+        let description: String?
+        let identifier: String?
+        let url: String?
+
+        init?(_ element: Element) {
+            guard
+                [element.title, element.description, element.identifier].compactMap({ $0 }).contains(
+                    where: {
+                        !$0.isEmpty
+                    }), !["AXWindow", "AXSheet", "AXWebArea"].contains(element.role)
+            else { return nil }
+            role = element.role
+            subrole = element.subrole
+            title = element.title
+            description = element.description
+            identifier = element.identifier
+            url = element.url
+        }
     }
 
     /// A new element and its whole subtree get new IDs, in tree order.
-    private static func fresh(_ element: Element, ids: inout ElementIDs, cut: (String) -> String) -> Rendered {
+    private static func fresh(
+        _ element: Element, ids: inout ElementIDs, cut: (String) -> String
+    )
+        -> Rendered
+    {
         let id = ids.next()
         var bare = element
         bare.children = []
@@ -137,7 +267,11 @@ public struct Revision: Sendable {
             var high = tails.count
             while low < high {
                 let middle = (low + high) / 2
-                if positions[tails[middle]].offset < entry.offset { low = middle + 1 } else { high = middle }
+                if positions[tails[middle]].offset < entry.offset {
+                    low = middle + 1
+                } else {
+                    high = middle
+                }
             }
             if low > 0 { previous[position] = tails[low - 1] }
             if low == tails.count { tails.append(position) } else { tails[low] = position }
@@ -151,7 +285,9 @@ public struct Revision: Sendable {
         return run.reversed()
     }
 
-    private static func flatten(_ nodes: [Rendered], depth: Int, parent: ElementID?, into lines: inout [Line]) {
+    private static func flatten(
+        _ nodes: [Rendered], depth: Int, parent: ElementID?, into lines: inout [Line]
+    ) {
         for node in nodes {
             lines.append(Line(id: node.id, depth: depth, text: node.text, parent: parent))
             flatten(node.children, depth: depth + 1, parent: node.id, into: &lines)

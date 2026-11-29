@@ -59,6 +59,30 @@ struct RevisionTests {
         #expect(!third.ids.contains(ElementID(2)))
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func aRebuiltTargetKeepsItsIDOnlyWithAnUnambiguousCompleteRead(duplicate: Bool, partial: Bool) {
+        var counter = ElementIDs()
+        let frame = Rect(x: 3, y: 2, width: 11, height: 13)
+        func row(_ key: String, at frame: Rect) -> Element {
+            var node = button(key, "Open")
+            node.frame = frame
+            return node
+        }
+        let first = Revision(
+            read([group("w", [row("before", at: frame), button("other")])]), previous: nil, ids: &counter)
+        let other = duplicate ? row("copy", at: Rect(x: 30, y: 2, width: 11, height: 13)) : button("other")
+        let rebuilt = WindowRead(
+            window: window, appName: "Fixture", roots: [group("w", [row("after", at: frame), other])],
+            lineage: "one", complete: !partial)
+        let second = Revision(rebuilt, previous: first, ids: &counter)
+
+        if duplicate || partial {
+            #expect(second.element(ElementID(1)) == nil)
+        } else {
+            #expect(second.element(ElementID(1))?.element.locator == ElementLocator("t-after"))
+        }
+    }
+
     @Test func reorderedElementsOnTheLongestRunKeepTheirIDs() {
         var counter = ElementIDs()
         let first = Revision(
@@ -67,6 +91,23 @@ struct RevisionTests {
         let second = Revision(
             read([group("w", [button("d"), button("a"), button("b"), button("c")])]), previous: first, ids: &counter)
         #expect(ids(second) == ["w": 0, "d": 5, "a": 1, "b": 2, "c": 3])
+    }
+
+    @Test func controlsThatExchangeParentsAreNewInBothLocations() {
+        var counter = ElementIDs()
+        var a = button("a", "Open")
+        a.identifier = "open"
+        var b = button("b", "Open")
+        b.identifier = "open"
+        let first = Revision(
+            read([group("left", [a]), group("right", [b])]), previous: nil, ids: &counter)
+        let second = Revision(
+            read([group("left", [b]), group("right", [a])]), previous: first, ids: &counter)
+
+        #expect(second.element(ElementID(1)) == nil)
+        #expect(second.element(ElementID(3)) == nil)
+        #expect(second.element(ElementID(4))?.element.locator == b.locator)
+        #expect(second.element(ElementID(5))?.element.locator == a.locator)
     }
 
     @Test func anElementThatMovesToAnotherParentGetsANewID() {
