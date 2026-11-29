@@ -14,8 +14,10 @@ cat >"$target/page.html" <<'HTML'
 HTML
 start web
 target_window
-id "Scenario Username"
-username=$found
+# The page lists the label's text before its field; type into the field itself.
+fd find "Scenario Username"
+username=$(awk '$1 ~ /^[0-9]+$/ && /text field/ && index($0, "Scenario Username") {print $1; exit}' "$out")
+[[ $username =~ ^[0-9]+$ ]] || fail "no text field for Scenario Username"
 fd click "$username"
 fd type "test-person"
 fd state --full
