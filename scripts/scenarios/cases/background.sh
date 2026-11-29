@@ -6,7 +6,7 @@ target_window
 id "Stamp Alpha"
 fd click "$found"
 within is_value "$target/Alpha.presses" 1
-contains 'Window "Alpha"'
+shows_window Alpha
 fd type "background sample"
 within is_value "$target/Alpha.text" "background sample"
 equals "$person/Alpha.text" ""

@@ -13,7 +13,7 @@ fd app "$target_app"
 contains "has no open window"
 fd key super+n
 within is_value "$target/Gamma.visible" true
-contains 'Window "Gamma"'
+shows_window Gamma
 equals "$target/Alpha.text" ""
 keyboard_is_mine
 evidence="windowless state reachable after Close and end; shortcut created Gamma"

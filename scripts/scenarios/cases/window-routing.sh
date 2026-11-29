@@ -9,13 +9,13 @@ target_window Alpha
 id "Stamp Alpha"
 old=$found
 fd click "$old"
-contains 'Window "Alpha"'
+shows_window Alpha
 within is_value "$target/Alpha.presses" 1
 equals "$target/Beta.presses" 0
 stimulus "$target" close-alpha
 within is_value "$target/Alpha.visible" false
 fd state --full
-contains 'Window "Beta"'
+shows_window Beta
 refusal 'element_gone|window_not_open' click "$old"
 equals "$target/Beta.presses" 0
 id "Stamp Beta"
