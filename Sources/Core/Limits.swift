@@ -41,6 +41,10 @@ public enum Limits {
     /// 99th percentile is about 700 lines), so only pathological pages are cut.
     public static let readElements = 3_000
 
+    /// Maximum child depth in the host's recursive tree. Layout groups can be nested
+    /// without consuming the provider's semantic depth limit.
+    public static let readDepth = 64
+
     /// Screenshots are at most this many pixels on their longest side and on their shortest side.
     public static let screenshotLongestSide = 2_048
     public static let screenshotShortestSide = 768

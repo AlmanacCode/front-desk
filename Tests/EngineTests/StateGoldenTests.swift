@@ -33,6 +33,30 @@ struct StateGoldenTests {
         #expect(!ElementRecords.read(structured, window: window).complete)
     }
 
+    @Test(arguments: [0, 1])
+    func theDepthLimitKeepsLaterRootsAndMarksOnlyClippedReadsPartial(extra: Int) {
+        let last = Limits.readDepth + extra
+        var rows: [JSONValue] = (0...last).map { level in
+            var row: [String: JSONValue] = [
+                "element_key": .string("group-\(level)"), "role": .string("AXGroup"),
+                "depth": .number(Double(level)), "title": .string("Group \(level)"),
+            ]
+            if level > 0 { row["parent_key"] = .string("group-\(level - 1)") }
+            return .object(row)
+        }
+        rows.append(.object(["role": .string("AXButton"), "title": .string("Later button"), "depth": .number(0)]))
+        let read = ElementRecords.read(.object(["elements": .array(rows)]), window: window)
+        #expect(read.complete == (extra == 0))
+        #expect(read.roots.last?.title == "Later button")
+        var item = read.roots.first
+        var levels = 0
+        while let group = item {
+            levels += 1
+            item = group.children.first
+        }
+        #expect(levels == Limits.readDepth + 1)
+    }
+
     @Test func aNewDocumentPrintsTheFullTree() throws {
         var ids = ElementIDs()
         let revision = Revision(try read("textedit-new"), previous: nil, ids: &ids)

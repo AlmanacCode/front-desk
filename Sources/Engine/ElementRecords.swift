@@ -41,14 +41,16 @@ enum ElementRecords {
             if let depth { ancestors.append((index, depth)) }
         }
         var visited = 0
-        func build(_ index: Int) -> Element {
+        func build(_ index: Int, depth: Int) -> Element {
             visited += 1
             var element = self.element(rows[index], lineage: lineage)
-            if let descendants = children[index] { element.children = descendants.map(build) }
+            if depth < Limits.readDepth, let descendants = children[index] {
+                element.children = descendants.map { build($0, depth: depth + 1) }
+            }
             return element
         }
         // The menu bar is reached with `menu`, not printed with every window.
-        let built = roots.map(build).filter { $0.role != "AXMenuBar" }
+        let built = roots.map { build($0, depth: 0) }.filter { $0.role != "AXMenuBar" }
         // The scoped AX root describes the current tab. The window server's title can lag a tab
         // change or be absent when Screen Recording is off.
         let title =
