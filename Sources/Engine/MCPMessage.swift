@@ -15,7 +15,7 @@ struct MCPRequest: Encodable {
 
 struct MCPReply: Decodable {
     let id: Int?
-    let result: JSONValue?
+    let result: MCPResult?
     let error: Failure?
 
     struct Failure: Decodable {

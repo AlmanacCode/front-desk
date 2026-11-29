@@ -336,7 +336,7 @@ public actor CuaDriverEngine: Engine {
             Log.engine.error("Engine error \(failure.code, privacy: .public): \(failure.message, privacy: .private)")
             finish(id, with: .failure(pending[id]?.mutationPID == nil ? .appUnavailable : .deliveryUnconfirmed))
         } else {
-            finish(id, with: .success(reply.result ?? .null))
+            finish(id, with: .success(reply.result?.value ?? .null))
         }
     }
 
