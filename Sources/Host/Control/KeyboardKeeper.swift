@@ -91,6 +91,18 @@ final class KeyboardKeeper: Sendable {
         return await now()
     }
 
+    /// Whether an agent sent input to `pid` within the last `Timing.keyboardWatch`.
+    func agentUsed(_ pid: Int32) -> Bool {
+        let now = ContinuousClock.now
+        return state.withLock { $0.watched[pid].map { $0 > now } ?? false }
+    }
+
+    /// When an agent last sent input to any app, if that was within `Timing.keyboardWatch`.
+    func lastAgentInput() -> ContinuousClock.Instant? {
+        let now = ContinuousClock.now
+        return state.withLock { $0.watched.values.max() }.flatMap { $0 > now ? $0 - Timing.keyboardWatch : nil }
+    }
+
     func now() async -> KeyboardFocus {
         var focus = await onQueue(senses.read)
         (focus.returns, focus.lastReturn) = state.withLock { ($0.returns, $0.lastReturn) }
@@ -120,6 +132,25 @@ final class KeyboardKeeper: Sendable {
             "Gave the user's keyboard back to process \(person, privacy: .public) (\(why.rawValue, privacy: .public)): \(returned ? "back" : "still elsewhere", privacy: .public)"
         )
         onReport(Report(why: why, returned: returned, from: from))
+        return returned
+    }
+
+    /// An app came to the front by itself after an agent's input (`FrontKeeper`): the person's app
+    /// takes the front and keyboard back at once, before anything is read, because the app that came
+    /// forward may be too busy (finishing its launch) to answer a reading for up to a second. The
+    /// return is counted like any other, so a call in flight ends with `keyboard_returned`.
+    func takeFrontBack(to person: Int32, from taker: Int32) async -> Bool {
+        count(.input)
+        senses.activate(person)
+        var returned = await settled(on: person, until: .now + Timing.keyboardGiveBack / 4)
+        if !returned {
+            await senses.throughEngine(person, nil)
+            returned = await settled(on: person, until: .now + Timing.keyboardGiveBack)
+        }
+        Log.ui.notice(
+            "Gave the user's app the front back from process \(taker, privacy: .public): \(returned ? "back" : "still elsewhere", privacy: .public)"
+        )
+        onReport(Report(why: .input, returned: returned, from: [taker]))
         return returned
     }
 

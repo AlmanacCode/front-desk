@@ -18,18 +18,18 @@ import Foundation
 /// it shows itself when it asks. So the only way to leave the person's front alone is not to open
 /// such an app, and to learn the ones nothing in their bundle gives away.
 ///
-/// After each open, the app is watched for `Timing.launchWatch`. If it comes forward and the person
-/// did not bring it there, it is remembered (in `opens-in-front.json`, so it is never opened again)
-/// and the person's app is given the front back once. That is the only time Front Desk activates
-/// anything for an open, and it is a failure to be logged, not a route.
+/// Each open is handed to `FrontKeeper` for `Timing.launchWatch`. If the app comes forward without
+/// the person bringing it there, the person gets the front back and the app is remembered (in
+/// `opens-in-front.json`), so it is never opened again.
 @MainActor
 final class AppOpening {
     private let store: URL
+    private let front: FrontKeeper
     private var learned: Set<String>
-    private var watches: [Int32: any NSObjectProtocol] = [:]
 
-    init(store: URL) {
+    init(store: URL, front: FrontKeeper) {
         self.store = store
+        self.front = front
         learned = Self.load(store)
     }
 
@@ -40,10 +40,10 @@ final class AppOpening {
         return Self.bundleURL(of: app).map(Self.embedsChromium) ?? false
     }
 
-    /// Opens `app` with activation off and not hidden, and watches whether it comes forward anyway.
+    /// Opens `app` with activation off and not hidden, and has `FrontKeeper` watch whether it comes
+    /// forward anyway.
     func open(_ app: App) async throws(EngineError) -> App {
         guard let url = Self.bundleURL(of: app) else { throw .refused(.appNotFound) }
-        let person = NSWorkspace.shared.frontmostApplication
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.hides = false
@@ -56,56 +56,17 @@ final class AppOpening {
             Log.engine.error("Could not open an app: \(String(describing: error), privacy: .public)")
             throw .refused(.appNotFound)
         }
-        watch(running, app: app, person: person)
+        front.opened(running.processIdentifier) { [weak self] in self?.learn(app) }
         return App(
             pid: running.processIdentifier, name: running.localizedName ?? app.name,
             bundleID: running.bundleIdentifier ?? app.bundleID, path: url.path(percentEncoded: false))
     }
 
-    // Watching an opened app.
-
-    private func watch(_ running: NSRunningApplication, app: App, person: NSRunningApplication?) {
-        let pid = running.processIdentifier
-        guard watches[pid] == nil, person?.processIdentifier != pid else { return }
-        watches[pid] = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            let activated = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            guard activated?.processIdentifier == pid else { return }
-            let taker = FrontTaker.of(sinceClick: Self.sinceClick(), sinceModifier: Self.sinceModifier())
-            MainActor.assumeIsolated { self?.cameForward(app, pid: pid, taker: taker, person: person) }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Timing.launchWatch.timeInterval) { [weak self] in
-            MainActor.assumeIsolated { self?.stopWatching(pid) }
-        }
-    }
-
-    private func cameForward(_ app: App, pid: Int32, taker: FrontTaker, person: NSRunningApplication?) {
-        stopWatching(pid)
-        guard taker == .app else { return }
+    /// `app` came to the front by itself after Front Desk opened it: never open it again.
+    private func learn(_ app: App) {
         learned.insert(Self.key(app))
         save()
-        let returned = person.map { !$0.isTerminated && $0.activate(options: []) } ?? false
-        Log.ui.error(
-            "An app Front Desk opened came to the front by itself; it will not be opened again, and the user's app was \(returned ? "given the front back" : "not available to give it back", privacy: .public)"
-        )
-    }
-
-    private func stopWatching(_ pid: Int32) {
-        guard let observer = watches.removeValue(forKey: pid) else { return }
-        NSWorkspace.shared.notificationCenter.removeObserver(observer)
-    }
-
-    /// The person's last mouse button press, by the window server's hardware clock.
-    nonisolated private static func sinceClick() -> Duration? {
-        let types: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        return types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min()
-            .map { .seconds($0) }
-    }
-
-    /// The person's last modifier key change: ⌘-Tab switches apps as ⌘ is let go.
-    nonisolated private static func sinceModifier() -> Duration? {
-        .seconds(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .flagsChanged))
+        Log.ui.error("An app Front Desk opened came to the front by itself; Front Desk will not open it again")
     }
 
     // What is known about an app.

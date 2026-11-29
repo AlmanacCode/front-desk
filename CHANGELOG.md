@@ -6,6 +6,10 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+- When an app comes to the front because of an agent (Chrome opening a tab, an app another app
+  started on the agent's click), your app is put back at once instead of a second or two later. A
+  click or key press of yours just before always wins.
+
 - Opening an app for an agent no longer takes your front app away, even for a moment. Front Desk
   opens apps behind yours itself, and does not open an app that brings itself to the front when it
   opens (apps built on Chromium, such as Slack and Chrome, or an app it saw do so): the agent asks

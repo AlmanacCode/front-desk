@@ -70,6 +70,27 @@ struct KeyboardKeeperTests {
 
     /// The doctor says "yours" only on a reading of the window server's holder. A holder macOS did
     /// not give (the first acceptance run read none in its helper) is a gap, never "yours".
+    @Test func itKnowsWhichAppsAgentsJustUsed() async {
+        let keeper = Mac().keeper()
+        #expect(keeper.lastAgentInput() == nil)
+        _ = await keeper.before([7])
+        #expect(keeper.agentUsed(7))
+        #expect(!keeper.agentUsed(8))
+        let last = keeper.lastAgentInput()
+        #expect(last.map { ContinuousClock.now - $0 < .seconds(1) } == true)
+    }
+
+    @Test func anAppThatCameForwardGivesThePersonTheFrontBackFirst() async {
+        let mac = Mac()
+        mac.state.withLock { $0.focus = KeyboardFocus(front: 7, holder: 7, focusedElement: 7, window: 20) }
+        let keeper = mac.keeper()
+        #expect(await keeper.takeFrontBack(to: 1, from: 7))
+        let snapshot = mac.snapshot
+        #expect(snapshot.activations == [1])
+        #expect(snapshot.reports == [KeyboardKeeper.Report(why: .input, returned: true, from: [7])])
+        #expect(await keeper.now().lastReturn == .input)
+    }
+
     @Test func anUnreadHolderIsNeverReportedAsYours() async {
         let mac = Mac()
         let keeper = mac.keeper()

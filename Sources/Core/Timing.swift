@@ -25,13 +25,18 @@ public enum Timing {
     /// 5 min: failures older than this no longer count against `Limits.engineFailuresPerWindow`.
     public static let engineRestartWindow: Duration = .seconds(300)
 
-    /// 20 s: how long after opening an app the host watches whether it brings itself to the front.
-    /// Most apps that do it ask as their first window appears (under 2 s); a chat app finishing its
-    /// first sync was seen doing it about 10 s after a background open.
+    /// 20 s: how long an app Front Desk opened, or one that started this soon after an agent's input,
+    /// is the agents' doing if it comes to the front. Most apps that do it ask as their first window
+    /// appears (under 2 s); a chat app finishing its first sync was seen doing it about 10 s after a
+    /// background open, and a game a launcher started on an agent's click about 5 s after it.
     public static let launchWatch: Duration = .seconds(20)
 
-    /// 1 s: a click, or a modifier key let go (⌘-Tab switches as ⌘ is released), this close before
-    /// an app came to the front means the person may have brought it there.
+    /// 2 s: an app Front Desk brings forward because the person asked (a window raised for an ask)
+    /// comes forward within this; a raise waits on the app's accessibility answer, about 1 s at most.
+    public static let ownActivation: Duration = .seconds(2)
+
+    /// 1 s: a click or a key press (⌘-Tab switches as ⌘ is released) this close before an app came
+    /// to the front means the person may have brought it there.
     public static let personSwitch: Duration = .seconds(1)
 
     /// 60 s: with no call from a session for this long, its apps are released. Agents have no

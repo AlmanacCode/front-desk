@@ -81,7 +81,7 @@ answers. Other apps can continue. The adapter maps records and refusals to Core 
 listen-only tap that notices the user, secure input, lock state, the display kept on while
 agents work), `Stop/` (⌃⌘⎋), `Reading/` and
 `Control/` (the Mac side of reading and acting, the screen hold, kept-out choices in the
-keychain, opening apps behind the person's app), `Script/` (one runner per code-mode session, with its limits), `Setup/`,
+keychain, opening apps behind the person's app, putting the person's app back in front), `Script/` (one runner per code-mode session, with its limits), `Setup/`,
 `AgentConnections/` (skills and the `computer` link, every write recorded), `Menu/` (`HostModel`,
 the one projection of session events the UI reads), `LiveView/`, `Settings/` (incl. Remove),
 `Permissions/`, `Report/`.
@@ -122,7 +122,10 @@ exchanges: the wire contract. `Tests/EngineTests/Replies` holds recorded engine 
   the front app takes ends with `needs_front`. Only the host opens apps (`Control/AppOpening`):
   activation off and never hidden, which macOS keeps behind the person's app unless the app
   insists. An app that insists (it is built on Chromium, or the host saw it come forward after
-  opening it) is not opened; the person opens it. The engine may not launch apps at all.
+  opening it) is not opened; the person opens it. The engine may not launch apps at all. An app
+  that still comes forward because of an agent (its input, an app Front Desk opened, an app started
+  just after an agent's input) is put back at once by `Control/FrontKeeper`, through the keyboard
+  keeper's give-back, unless the person clicked or pressed a key just before.
 - **The engine serves only the host.** It runs as the host's child over stdio, patch 0009 makes
   its socket refuse every other process, and patch 0014 makes the binary refuse to start unless the
   app started it (macOS charges a copy in `Contents/MacOS` that runs on its own to the app, switches

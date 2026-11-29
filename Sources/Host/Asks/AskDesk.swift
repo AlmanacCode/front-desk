@@ -15,6 +15,8 @@ final class AskDesk {
     private let sessions: Sessions
     private let liveView: LiveView
     private let notices: AskNotices
+    /// Told before this brings a window forward for the person, so it is not taken for an app's own.
+    private let front: FrontKeeper
     /// Every ask as last heard, by id.
     private var known: [String: Ask] = [:]
     /// The app each ask's person was in when they answered it: where they go back to.
@@ -28,7 +30,8 @@ final class AskDesk {
     private var observer: (any NSObjectProtocol)?
     private var timer: Timer?
 
-    init(sessions: Sessions, liveView: LiveView, notices: AskNotices) {
+    init(sessions: Sessions, liveView: LiveView, notices: AskNotices, front: FrontKeeper) {
+        self.front = front
         self.sessions = sessions
         self.liveView = liveView
         self.notices = notices
@@ -73,6 +76,7 @@ final class AskDesk {
             return
         }
         if let front = personsFront, front != ask.app.pid, front != ask.window?.pid { returnTo[id] = front }
+        front.expect(ask.window?.pid ?? ask.app.pid)
         Task { [sessions] in
             // The turn starts before the window comes forward: nobody reads it from then on.
             await sessions.personsTurn(id, at: .now)
@@ -113,6 +117,7 @@ final class AskDesk {
                 let stillThere = NSWorkspace.shared.frontmostApplication?.processIdentifier
                 guard !stayed, stillThere == ask.app.pid || stillThere == ask.window?.pid else { return }
                 Log.ui.info("Ask: handed the person back to their app")
+                self.front.expect(app.processIdentifier)
                 _ = app.activate(options: [])
             }
         }
