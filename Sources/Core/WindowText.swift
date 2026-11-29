@@ -10,12 +10,14 @@ struct WindowText {
     var more: [ElementID: Int] = [:]
 
     init(_ revision: Revision) {
-        append(revision.roots, depth: 0, parent: nil)
+        append(revision.roots, depth: 0, parent: nil, isList: false)
     }
 
-    private mutating func append(_ siblings: [Revision.Rendered], depth: Int, parent: ElementID?) {
+    private mutating func append(
+        _ siblings: [Revision.Rendered], depth: Int, parent: ElementID?, isList: Bool
+    ) {
         let displayed: ArraySlice<Revision.Rendered>
-        if let parent, siblings.count > Limits.childPreview {
+        if isList, let parent, siblings.count > Limits.childPreview {
             more[parent] = siblings.count - Limits.childPreview
             displayed = siblings.prefix(Limits.childPreview)
         } else {
@@ -23,14 +25,22 @@ struct WindowText {
         }
 
         var run: [String] = []
+        var characters = 0
         var first: Revision.Rendered?
         for node in displayed {
             if let text = Self.plainText(node) {
+                let size = text.count + 1
+                if characters + size > Limits.valueCharacters {
+                    finishTextRun(&run, first: &first, depth: depth, parent: parent)
+                    characters = 0
+                }
                 if first == nil { first = node }
                 run.append(text)
+                characters += size
                 continue
             }
             finishTextRun(&run, first: &first, depth: depth, parent: parent)
+            characters = 0
             var children = node.children
             if node.element.role == "AXLink", children.count == 1,
                 let label = Self.plainText(children[0]),
@@ -41,7 +51,7 @@ struct WindowText {
                 children = []
             }
             lines.append(.init(id: node.id, depth: depth, text: node.text, parent: parent))
-            append(children, depth: depth + 1, parent: node.id)
+            append(children, depth: depth + 1, parent: node.id, isList: Self.listRoles.contains(node.element.role))
         }
         finishTextRun(&run, first: &first, depth: depth, parent: parent)
     }
@@ -72,7 +82,20 @@ struct WindowText {
         run.removeAll(keepingCapacity: true)
     }
 
-    static func overflowText(_ id: ElementID, count: Int) -> String {
-        "\(StateText.count(count)) more children under \(id). Use `computer state --full` or `computer find <words>`."
+    private static let listRoles = ["AXList", "AXTable", "AXOutline", "AXTree"]
+
+    func overflowText(since previous: [ElementID: Int]?) -> [String] {
+        let previous = previous ?? [:]
+        let changed = Set(more.keys).union(previous.keys).sorted()
+        return changed.compactMap { id in
+            let count = more[id, default: 0]
+            guard count != previous[id, default: 0] else { return nil }
+            if count == 0 {
+                guard lines.contains(where: { $0.id == id }) else { return nil }
+                return "The list under \(id) no longer has hidden rows in its preview."
+            }
+            return
+                "\(StateText.count(count)) more children under \(id). Use `computer state --full` or `computer find <words>`."
+        }
     }
 }

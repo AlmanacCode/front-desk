@@ -184,12 +184,27 @@ struct StateTextTests {
             [group("window", [text("Quick"), text("start"), href, group("parts", items)])], [])
         let compact = WindowText(full)
 
+        #expect(ChangeCheck.changes(full, since: StateText.Baseline(full, view: compact)).isEmpty)
         #expect(compact.lines.contains { $0.text == "text Value: Quick start" })
         #expect(compact.lines.filter { $0.text.contains("Help") }.map(\.text) == ["link Help, URL: example.com/help"])
         let listID = full.lines.first { $0.text == "list parts" }?.id
         #expect(listID.flatMap { compact.more[$0] } == 1)
         #expect(!compact.lines.contains { $0.text == "button Part 101" })
         #expect(StateText.find("Part 101", in: full, limit: 10).text.contains("button Part 101"))
+
+        let (_, shorter) = revisions(
+            [group("window", [text("Quick"), text("start"), href, group("parts", items)])],
+            [group("window", [text("Quick"), text("start"), href, group("parts", Array(items.dropLast()))])])
+        #expect(WindowText(shorter).overflowText(since: compact.more).count == 1)
+    }
+
+    @Test func joinedValuesHaveRoomForLaterLines() {
+        let value = String(repeating: "word ", count: 200)
+        let paragraphs = (0..<25).map { _ in Element(role: "AXStaticText", roleDescription: "text", value: value) }
+        let (revision, _) = revisions([group("window", paragraphs + [button("Continue")])], [])
+        let compact = WindowText(revision).lines
+        #expect(compact.dropFirst().dropLast().allSatisfy { $0.text.count < Limits.outputCharacters })
+        #expect(compact.last?.text == "button Continue")
     }
 
     @Test func noChangeIsOneLine() throws {

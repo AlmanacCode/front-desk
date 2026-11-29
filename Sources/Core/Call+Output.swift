@@ -124,13 +124,7 @@ extension Call {
         }
         // A fresh window needs a whole view. An explicit full state bypasses the preview.
         let showEveryChild = run.repeatInstructions
-        let overflow: [String] =
-            showEveryChild
-            ? []
-            : view.more.keys.sorted().compactMap { id in
-                guard let count = view.more[id], diff == nil || baseline?.more[id] != count else { return nil }
-                return WindowText.overflowText(id, count: count)
-            }
+        let overflow = showEveryChild ? [] : view.overflowText(since: diff == nil ? nil : baseline?.more)
         var body: [String]
         if let diff {
             body = diff.isEmpty && !overflow.isEmpty ? [StateText.header(revision)] : [diff.text(for: revision)]
