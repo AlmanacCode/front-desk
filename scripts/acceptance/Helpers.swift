@@ -62,9 +62,7 @@ final class TypingTarget: NSObject, NSApplicationDelegate {
         // With Stage Manager on, the person's app comes forward on a display of its own: Stage
         // Manager keeps one stage per display, so the Save pad stays on stage on the first one.
         let screens = NSScreen.screens
-        if UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") == true,
-            screens.count > 1
-        {
+        if stageManager, screens.count > 1 {
             let area = screens[1].visibleFrame
             window.setFrameOrigin(NSPoint(x: area.minX + 200, y: area.minY + 200))
         }
@@ -87,13 +85,23 @@ final class SavePad: NSObject, NSApplicationDelegate {
             contentRect: NSRect(x: 260, y: 260, width: 520, height: 360), styleMask: [.titled], backing: .buffered,
             defer: false)
         window.title = "Save Pad"
-        window.orderBack(nil)
+        // Behind everything, as an app the person isn't using. With Stage Manager on, the suite
+        // opens the Save pad in front once instead, so its window is on stage on its display.
+        if stageManager {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            window.orderBack(nil)
+        }
         self.window = window
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "untitled"
         panel.beginSheetModal(for: window) { _ in }
     }
 }
+
+/// Stage Manager draws a window an app shows while it is behind in its strip, where only element
+/// actions reach it.
+let stageManager = UserDefaults(suiteName: "com.apple.WindowManager")?.bool(forKey: "GloballyEnabled") == true
 
 /// The stand-ins' bundle ids: the person's keys go only to them, never to a real app.
 /// Stand-in bundle ids start with this; the sandboxed one carries the run's own suffix (see
