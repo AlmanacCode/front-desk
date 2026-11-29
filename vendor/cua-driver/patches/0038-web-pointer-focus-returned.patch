@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: rohans0509 <59282751+rohans0509@users.noreply.github.com>
+Subject: [PATCH] Return app-local focus before an already active web click
+
+---
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+index fc7fc00..38fe8ba 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/appkit_activation.rs
+@@ -464,5 +464,13 @@ pub fn click_web_element(
+         );
+         Some(notice)
+     } else {
++        if front != pid {
++            // An active app can still lack its app-local key focus after
++            // another input route prepared it without activating its window.
++            check_focus()?;
++            notify_key_focus_returned(pid);
++            std::thread::sleep(EVENT_GAP);
++            check_focus()?;
++        }
+         None
+     };
