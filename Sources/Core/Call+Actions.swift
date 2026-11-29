@@ -205,7 +205,7 @@ extension Call {
             let focusedAfter = if let after { await mac.focus(after.window) } else { FocusReading.none }
             if lastUserInput(focus).map({ $0.at >= sentAt }) == true { throw EngineError.deliveryUnconfirmed }
             if Self.confirms(
-                effect, navigation: readsNavigation, before: before, after: after,
+                effect, evidence: evidence, before: before, after: after,
                 focusedBefore: focusedBefore, focusedAfter: focusedAfter)
             {
                 run.finalObservation = (observingAt, focusedAfter)
@@ -240,7 +240,7 @@ extension Call {
     }
 
     private static func confirms(
-        _ effect: ExpectedEffect, navigation: Bool, before: Revision, after: Revision?,
+        _ effect: ExpectedEffect, evidence: ClickEvidence, before: Revision, after: Revision?,
         focusedBefore: FocusReading, focusedAfter: FocusReading
     ) -> Bool {
         switch effect {
@@ -257,11 +257,23 @@ extension Call {
             guard let after else { return true }
             if before.window != after.window || before.window.title != after.window.title { return true }
             let urlsChanged = Self.webAreas(before.roots).map(\.url) != Self.webAreas(after.roots).map(\.url)
-            if navigation {
-                return urlsChanged
+            if evidence == .navigation { return urlsChanged }
+            let focusChanged: Bool
+            if evidence == .change {
+                // Background delivery can make focus readable without changing it.
+                // Compare identified elements, whose frames can also move independently.
+                let oldID = StateText.focusedElement(in: before, focus: focusedBefore)
+                let newID = StateText.focusedElement(in: after, focus: focusedAfter)
+                let valueChanged =
+                    if let old = focusedBefore.value, let new = focusedAfter.value { old != new } else { false }
+                focusChanged =
+                    before.lineage == after.lineage && oldID != nil && newID != nil
+                    && (oldID != newID || valueChanged)
+            } else {
+                focusChanged = focusedBefore != focusedAfter
             }
             // Compare what the agent sees, ignoring refreshed element IDs and tokens.
-            return urlsChanged || focusedBefore != focusedAfter
+            return urlsChanged || focusChanged
                 || !before.lines.elementsEqual(after.lines, by: { $0.depth == $1.depth && $0.text == $1.text })
         }
     }

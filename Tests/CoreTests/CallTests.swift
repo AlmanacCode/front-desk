@@ -13,9 +13,8 @@ struct CallTests {
 
     private func call(
         _ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions,
-        deadline: Deadline = Deadline(fromNow: .seconds(30))
+        deadline: Deadline = Deadline(fromNow: .seconds(30)), mac: MacAccess = .calm()
     ) -> Call {
-        let mac = MacAccess.calm()
         return Call(
             session: session, agent: agent,
             request: RunRequest(session: session, shell: .claudeCode, deadline: deadline, lines: lines),
@@ -83,7 +82,8 @@ struct CallTests {
         let control = Element(
             role: role, identity: ElementIdentity("toolbar"), locator: ElementLocator("toolbar"),
             title: "Data")
-        let page = Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [control])
+        let frame = Rect(x: 0, y: 100, width: 800, height: 500)
+        let page = Element(role: "AXWebArea", identity: ElementIdentity("page"), frame: frame, children: [control])
         _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
         await engine.showingSheet(onInput: 0, page)
         _ = await call(
@@ -94,7 +94,12 @@ struct CallTests {
             byPoint
             ? line("click 40,40", .click(target: .point(at: ScreenshotPoint(x: 40, y: 40)), options: Click()))
             : line("click 5", .click(target: .element(id: ElementID(5)), options: Click()))
-        let unchanged = await call([click], engine: engine, sessions: sessions).run()
+        var mac = MacAccess.calm()
+        mac.focus = { _ in
+            await engine.inputs.count > 1
+                ? FocusReading(focused: ("AXWebArea", frame), selectedText: nil, selected: []) : .none
+        }
+        let unchanged = await call([click], engine: engine, sessions: sessions, mac: mac).run()
         #expect(unchanged.problem?.type == .outcomeUnknown)
         #expect(unchanged.ran.isEmpty)
         #expect(unchanged.output.contains("No changes in window"))

@@ -77,10 +77,8 @@ public enum StateText {
     /// Focus identifies the receiver for keys. Selection can refer to a different part of the window.
     public static func trailer(_ revision: Revision, focus: FocusReading) -> String? {
         var parts: [String] = []
-        let focused =
-            revision.lines.first { revision.element($0.id)?.element.focused == true }?.id
-            ?? focus.focused.flatMap { match($0.role, $0.frame, in: revision) }
-        if let id = focused, let line = revision.lines.first(where: { $0.id == id }) {
+        if let id = focusedElement(in: revision, focus: focus), let line = revision.lines.first(where: { $0.id == id })
+        {
             parts.append("Focus: \(line.id) \(line.text)")
         }
 
@@ -95,6 +93,11 @@ public enum StateText {
             }
         }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
+
+    static func focusedElement(in revision: Revision, focus: FocusReading) -> ElementID? {
+        revision.lines.first { revision.element($0.id)?.element.focused == true }?.id
+            ?? focus.focused.flatMap { match($0.role, $0.frame, in: revision) }
     }
 
     static let selectionNote = "Use the request to decide whether it refers to this selection."
