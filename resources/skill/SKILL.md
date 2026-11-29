@@ -45,7 +45,8 @@ the items of a menu you are about to open.
 - `No changes in window` means the tree still looks the same. Don't repeat the action blindly:
   check another way (a screenshot) or try something different.
 - An ID belongs to one element for the whole conversation, across apps and windows. When the
-  element goes away, its ID stops working, even if a look-alike appears with a new ID.
+  app rebuilds a control in place, a fresh read can reconnect its ID when the target is unique.
+  An ID that was removed is never assigned again.
 - Subagents of one conversation share its IDs, but each has its own current app, so start with
   `computer app`; `end` lets go only of the apps no other subagent is using.
 - In values, `\n` is a line break.
