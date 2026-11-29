@@ -665,8 +665,16 @@ func inputSource(_ id: String?) -> Int32 {
     }
     var status = TISEnableInputSource(source)
     if status == noErr { status = TISSelectInputSource(source) }
-    print("\(inputSourceID(current)) -> \(id): \(status)")
-    return status == noErr ? 0 : 1
+    // An input method that was just turned on starts its own process first; selecting it before
+    // then is accepted and does nothing. So the selection is checked, and made again, for 3 s.
+    for _ in 0..<30 where status == noErr {
+        if inputSourceID(TISCopyCurrentKeyboardInputSource().takeRetainedValue()) == id { break }
+        usleep(100_000)
+        status = TISSelectInputSource(source)
+    }
+    let now = inputSourceID(TISCopyCurrentKeyboardInputSource().takeRetainedValue())
+    print("\(inputSourceID(current)) -> \(id): \(status), now \(now)")
+    return status == noErr && now == id ? 0 : 1
 }
 
 func inputSourceOff(_ id: String) -> Int32 {
