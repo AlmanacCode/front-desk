@@ -225,9 +225,7 @@ struct CallTests {
         #expect(await engine.inputs.count == 3)
     }
 
-    /// A page's pop-up closes when the call that opened it ends, so its items' IDs never last to the
-    /// next command (three accidental form submits came from agents picking with keys instead).
-    /// `menu <id> > item` opens it and chooses in the same call.
+    /// A native pop-up can be opened and chosen from in a single call.
     @Test func aMenuAnElementOpensIsChosenFromInTheSameCall() async {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
@@ -243,11 +241,13 @@ struct CallTests {
             role: "AXMenu", identity: ElementIdentity("menu"), children: [item("Travel"), item("Office supplies…")])
         _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
         await engine.showingSheet(
-            onInput: 0, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup]))
+            onInput: 0,
+            Element(role: "AXGroup", identity: ElementIdentity("page"), title: "Controls", children: [popup]))
         _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
             .run()
         await engine.showingSheet(
-            onInput: 1, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup, menu]))
+            onInput: 1,
+            Element(role: "AXGroup", identity: ElementIdentity("page"), title: "Controls", children: [popup, menu]))
 
         let choose = line("menu 5 > office supplies", .menu(path: ["5", "office supplies"]))
         let reply = await call([choose], engine: engine, sessions: sessions).run()
@@ -267,34 +267,34 @@ struct CallTests {
         #expect(missing.problem?.detail.contains("computer menu 5 > <item>") == true)
     }
 
-    /// In the background a page's `<select>` closes as soon as the click that opened it ends, so
-    /// its item is gone before it can be pressed: the person is asked to choose it.
-    @Test func aPopUpThatClosesBeforeItsItemAsksThePerson() async throws {
+    /// A browser that refuses the closed value write needs the person's help.
+    @Test(arguments: [false, true])
+    func aWebDropdownNeverOpensItsMenuOrSendsKeys(writeMayHaveRun: Bool) async throws {
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         let popup = Element(
             role: "AXPopUpButton", identity: ElementIdentity("category"), locator: ElementLocator("category"),
             title: "Category")
-        let item = Element(
-            role: "AXMenuItem", identity: ElementIdentity("travel"), locator: ElementLocator("travel"),
-            title: "Travel", actions: ["AXPick"])
-        let menu = Element(role: "AXMenu", identity: ElementIdentity("menu"), children: [item])
         _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
         await engine.showingSheet(
             onInput: 0, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup]))
         _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
             .run()
-        await engine.showingSheet(
-            onInput: 1, Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [popup, menu]))
-        await engine.failing(at: 2, with: .refused(.elementGone))
+        await engine.failing(at: 1, with: writeMayHaveRun ? .deliveryUnconfirmed : .refused(.needsForeground))
         let reply = await call(
             [line("menu 5 > Travel", .menu(path: ["5", "Travel"]))], engine: engine, sessions: sessions
         )
         .run()
-        #expect(reply.problem?.type == .waitingForPerson)
-        let id = try #require(
-            reply.problem?.context["ask"].flatMap { if case .string(let id) = $0 { id } else { nil } })
-        #expect(await sessions.ask(id)?.step == "choose “Travel” in “Category”")
+        if writeMayHaveRun {
+            #expect(reply.problem?.type == .outcomeUnknown)
+            #expect(reply.problem?.context["ask"] == nil)
+        } else {
+            #expect(reply.problem?.type == .waitingForPerson)
+            let id = try #require(
+                reply.problem?.context["ask"].flatMap { if case .string(let id) = $0 { id } else { nil } })
+            #expect(await sessions.ask(id)?.step == "choose “Travel” in “Category”")
+        }
+        #expect(await Array(engine.inputs.dropFirst()) == [.setValue(ElementLocator("category"), "Travel")])
     }
 
     @Test func aWebRowCanNavigateAfterTheFirstObservation() async {

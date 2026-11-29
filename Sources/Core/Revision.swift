@@ -81,6 +81,19 @@ public struct Revision: Sendable {
         return find(roots)
     }
 
+    func hasWebAreaAncestor(of id: ElementID) -> Bool {
+        let parentIDs = Dictionary(
+            uniqueKeysWithValues: lines.compactMap { line in
+                line.parent.map { (line.id, $0) }
+            })
+        var ancestor = parentIDs[id]
+        while let parent = ancestor {
+            if element(parent)?.element.role == "AXWebArea" { return true }
+            ancestor = parentIDs[parent]
+        }
+        return false
+    }
+
     public var ids: Set<ElementID> { Set(lines.map(\.id)) }
 
     private static func prunedLists(in nodes: [Rendered]) -> Set<ElementID> {
