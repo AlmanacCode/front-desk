@@ -23,14 +23,8 @@ struct MCPServer {
         // Some clients export no thread ID to their MCP subprocesses. The stdio connection is
         // their session boundary. Stop still binds to the host-verified calling process.
         let session = session ?? SessionKey("mcp:\(UUID().uuidString.lowercased())")
-        let output = Output(json: false)
-        var server = Self(
-            evaluate: { code, deadline in
-                await Script(output: output, shell: shell, deadline: deadline, session: session).evaluateReply(code)
-            },
-            forget: { deadline in
-                await Script(output: output, shell: shell, deadline: deadline, session: session).forgetReply()
-            })
+        let script = Script(output: Output(json: false), shell: shell, session: session)
+        var server = Self(evaluate: script.evaluateReply, forget: script.forgetReply)
         var lines = LineBuffer()
         var bytes = [UInt8](repeating: 0, count: 16 * 1024)
         do {

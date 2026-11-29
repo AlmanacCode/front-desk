@@ -71,7 +71,9 @@ Front Desk also recognizes Antigravity by code signature. To use any other agent
 
 ## Commands
 
-Agents run `computer` commands, multi-line batches, or `computer js` code mode. Every action prints what changed in the window.
+Use Front Desk code mode in Codex when its MCP tool is enabled in Settings. In Claude Code and Gemini, use a shell batch for known steps and `computer js` when the next step depends on what the app shows. A client already configured for `computer mcp` can run the same JavaScript through its `js` tool.
+
+A single `computer` command prints what changed. When several steps are known, send them in one call. A shell batch prints the final window state and stops at the first problem. [Code mode and MCP](docs/public-api.md#mcp-code-mode)
 
 | Command | Action | Example |
 |---|---|---|

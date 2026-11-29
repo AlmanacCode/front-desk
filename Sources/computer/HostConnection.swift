@@ -9,7 +9,7 @@ import Wire
 /// does one thing at a time, and a hung host must never outlive the agent's shell.
 final class HostConnection {
     private let descriptor: Int32
-    private let deadline: Deadline
+    private var failed = false
     private var lines = LineBuffer()
     private var lastID = 0
 
@@ -21,7 +21,7 @@ final class HostConnection {
         case notListening
     }
 
-    static func open(_ address: UnixSocketAddress, deadline: Deadline) -> Opening {
+    static func open(_ address: UnixSocketAddress) -> Opening {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { return .notListening }
         _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
@@ -33,13 +33,14 @@ final class HostConnection {
             close(descriptor)
             return reason == EPERM || reason == EACCES ? .refusedBySandbox : .notListening
         }
-        return .connected(HostConnection(descriptor: descriptor, deadline: deadline))
+        return .connected(HostConnection(descriptor: descriptor))
     }
 
-    private init(descriptor: Int32, deadline: Deadline) {
+    private init(descriptor: Int32) {
         self.descriptor = descriptor
-        self.deadline = deadline
     }
+
+    var isOpen: Bool { !failed && !Descriptor(descriptor).peerClosed() }
 
     deinit {
         close(descriptor)
@@ -47,7 +48,7 @@ final class HostConnection {
 
     /// Sends one request and waits for its reply until the deadline.
     func call<Value: Sendable & Equatable & Codable>(
-        _ request: Request, expecting: Value.Type
+        _ request: Request, expecting: Value.Type, deadline: Deadline
     ) -> Result<Value, Problem> {
         lastID += 1
         let line: Data
@@ -56,17 +57,25 @@ final class HostConnection {
         } catch {
             return .failure(Self.broken)
         }
-        guard applyDeadline(), Descriptor(descriptor).writeAll(line), let reply = readLine() else {
+        guard applyDeadline(deadline), Descriptor(descriptor).writeAll(line), let reply = readLine() else {
+            failed = true
             return .failure(Self.broken)
         }
         do {
-            return try WireCoding.decode(ReplyEnvelope<Value>.self, from: reply).outcome
+            let envelope = try WireCoding.decode(ReplyEnvelope<Value>.self, from: reply)
+            guard envelope.id == lastID else {
+                failed = true
+                if envelope.id == nil, case .failure = envelope.outcome { return envelope.outcome }
+                return .failure(Self.broken)
+            }
+            return envelope.outcome
         } catch {
+            failed = true
             return .failure(Self.broken)
         }
     }
 
-    private func applyDeadline() -> Bool {
+    private func applyDeadline(_ deadline: Deadline) -> Bool {
         let remaining = deadline.remaining
         guard remaining > .zero else { return false }
         let (seconds, attoseconds) = remaining.components
