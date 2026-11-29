@@ -157,17 +157,23 @@ public struct AppFinder: Sendable {
 
     /// Searches the selected process first and its siblings for the best title match.
     public func window(
-        titled title: String, of app: App, deadline: Deadline, canRead: @Sendable (App) async -> Bool = { _ in true }
+        titled title: String, of app: App, deadline: Deadline, acrossProcesses: Bool = true,
+        canRead: @Sendable (App) async -> Bool = { _ in true }
     ) async throws -> (app: App, window: Window) {
         let current = try await titledWindows(in: [app], deadline: deadline, canRead: canRead)
-        if let exact = current.map(\.window).first(where: {
-            DisplayName.key(PrivateText.redact($0.title)) == DisplayName.key(title)
-        }) {
-            return (app, exact)
+        let wanted = PrivateText.redact(title)
+        if let exact = current.first(where: { PrivateText.redact($0.window.title) == wanted }) {
+            return (app, exact.window)
         }
-        let siblings = try await catalog(deadline: deadline)
-            .filter { $0.isRunning && $0.pid != app.pid && same(app, $0) }
-        let family = [app] + siblings.sorted { $0.pid < $1.pid }
+        let siblings =
+            if acrossProcesses {
+                try await catalog(deadline: deadline)
+                    .filter { $0.isRunning && $0.pid != app.pid && same(app, $0) }
+                    .sorted { $0.pid < $1.pid }
+            } else {
+                [App]()
+            }
+        let family = [app] + siblings
         let listings = current + (try await titledWindows(in: siblings, deadline: deadline, canRead: canRead))
         let windows = listings.map(\.window)
         guard let match = Self.titleMatches(title, in: windows).first,
@@ -193,9 +199,13 @@ public struct AppFinder: Sendable {
     }
 
     private static func titleMatches(_ title: String, in windows: [Window]) -> [Window] {
-        let key = DisplayName.key(title)
-        let exact = windows.filter { DisplayName.key(PrivateText.redact($0.title)) == key }
-        return exact.isEmpty ? windows.filter { DisplayName.key(PrivateText.redact($0.title)).contains(key) } : exact
+        let wanted = PrivateText.redact(title)
+        let named = windows.map { ($0, PrivateText.redact($0.title)) }
+        let literal = named.filter { $0.1 == wanted }
+        if !literal.isEmpty { return literal.map(\.0) }
+        let key = DisplayName.key(wanted)
+        let folded = named.filter { DisplayName.key($0.1) == key }
+        return (folded.isEmpty ? named.filter { DisplayName.key($0.1).contains(key) } : folded).map(\.0)
     }
 
     /// The app's windows with their titles, sheets left out: each is part of its owner's tree.

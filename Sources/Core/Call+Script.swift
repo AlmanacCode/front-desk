@@ -272,7 +272,8 @@ extension Call {
                 pid: focus.app.pid, name: focus.app.name, bundleId: focus.app.bundleID ?? ScriptElement.absent)
             return .done(value: .app(app: app), printed: false)
         case .window:
-            try await note(perform(command, line: nil, &run), &run)
+            // A script's app handle stays bound to the process it was created for.
+            try await note(perform(command, line: nil, &run, boundToProcess: true), &run)
             let focus = try currentFocus(run)
             let text = try await printState(
                 &run, full: focus.window.map { run.state.baselines[$0] == nil } ?? true, commit: emit)

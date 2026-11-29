@@ -51,9 +51,26 @@ struct AppNameTests {
         #expect(byPID.app == first && !byPID.launched)
         let selected = try await finder.window(titled: "view=small", of: first, deadline: deadline)
         #expect(selected.app == second && selected.window == win)
+        await #expect(throws: CallError.self) {
+            try await finder.window(titled: "view=small", of: first, deadline: deadline, acrossProcesses: false)
+        }
         let byTitle = try await finder.app(named: PrivateText.redact(title), deadline: deadline) { _ in }
         #expect(byTitle.window == win && !byTitle.launched)
         #expect(PrivateText.redact(title) == "Scratch https://example.test/page?token=[redacted]&view=small")
+    }
+
+    @Test func aLiteralWindowTitleBeatsAnEarlierFoldedMatch() async throws {
+        let engine = ScriptedEngine()
+        let app = App(pid: 7, name: "Notes")
+        let near = Window(pid: app.pid, number: 71, title: "Budget")
+        let exact = Window(pid: app.pid, number: 72, title: "budget")
+        await engine.listingAlso([
+            WindowListing(window: near, zIndex: 2, onScreen: true),
+            WindowListing(window: exact, zIndex: 1, onScreen: true),
+        ])
+        let finder = AppFinder(engine: engine, mac: .calm())
+        let selected = try await finder.window(titled: "budget", of: app, deadline: Deadline(fromNow: .seconds(5)))
+        #expect(selected.window == exact)
     }
 
     @Test func anInvisibleMarkLeavesTheName() {

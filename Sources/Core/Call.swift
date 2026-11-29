@@ -164,7 +164,9 @@ public struct Call: Sendable {
     }
 
     /// One command, and what Recently says it did. Reads record what to print; actions reach the app.
-    func perform(_ command: Command, line: Int?, _ run: inout Progress) async throws -> RecentStep? {
+    func perform(
+        _ command: Command, line: Int?, _ run: inout Progress, boundToProcess: Bool = false
+    ) async throws -> RecentStep? {
         let finder = AppFinder(engine: engine, mac: mac)
         run.finalObservation = nil
         run.lastMenu = nil
@@ -203,7 +205,9 @@ public struct Call: Sendable {
         case .window(let title):
             let current = try currentFocus(run)
             try await checkTarget(current)
-            let (app, window) = try await finder.window(titled: title, of: current.app, deadline: deadline) {
+            let (app, window) = try await finder.window(
+                titled: title, of: current.app, deadline: deadline, acrossProcesses: !boundToProcess
+            ) {
                 [sessions] in await !sessions.isProtected($0)
             }
             try await sessions.acquire(app, for: session, agent: agent, at: clock.now())
