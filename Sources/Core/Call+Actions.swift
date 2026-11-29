@@ -256,7 +256,8 @@ extension Call {
         case .click:
             guard let after else { return true }
             if before.window != after.window || before.window.title != after.window.title { return true }
-            let urlsChanged = Self.webAreas(before.roots).map(\.url) != Self.webAreas(after.roots).map(\.url)
+            let urlsChanged =
+                Self.webAreas(before.roots).compactMap(\.url) != Self.webAreas(after.roots).compactMap(\.url)
             if evidence == .navigation { return urlsChanged }
             let focusChanged: Bool
             if evidence == .change {
