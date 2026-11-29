@@ -4,30 +4,22 @@ Date: Sun, 29 Nov 2026 06:33:13 -0800
 Subject: [PATCH] Keep web dropdown value writes on the closed control
 
 ---
- .../platform-macos/src/tools/set_value.rs     | 153 ++++++++----------
- 1 file changed, 69 insertions(+), 84 deletions(-)
+ .../platform-macos/src/tools/set_value.rs     | 152 ++++++++----------
+ 1 file changed, 68 insertions(+), 84 deletions(-)
 
 diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs
-index 518c06b..4d79ef9 100644
+index 518c06b..b9cf444 100644
 --- a/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs
 +++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/set_value.rs
-@@ -257,6 +257,7 @@ impl Tool for SetValueTool {
-         // in Chromium-based apps; the AXPopUpButton path also AXPresses a
-         // child option which can trigger app activation in some setups.
-         let prior_front = apps::frontmost_pid();
-+        let background_web_select = ax_echo_surface && prior_front != Some(pid);
-         let snapshot = WindowChangeDetector::snapshot(prior_front);
-         let settle_guard = element_guard.clone();
- 
-@@ -273,6 +274,7 @@ impl Tool for SetValueTool {
+@@ -273,6 +273,7 @@ impl Tool for SetValueTool {
                          window_id,
                          &value,
                          webkit_field,
-+                        background_web_select,
++                        ax_echo_surface,
                      )
                  })
                  .await
-@@ -325,6 +327,16 @@ impl Tool for SetValueTool {
+@@ -325,6 +326,16 @@ impl Tool for SetValueTool {
                  }
                  ToolResult::text(msg).with_structured(structured)
              }
@@ -44,24 +36,24 @@ index 518c06b..4d79ef9 100644
              Ok(Err(e)) => ToolResult::error(format!("set_value failed: {e}")),
              Err(e) => ToolResult::error(format!("Task error: {e}")),
          }
-@@ -683,12 +695,16 @@ fn set_value_blocking(
+@@ -683,12 +694,16 @@ fn set_value_blocking(
      window_id: u32,
      value: &str,
      webkit_field: bool,
-+    background_web_select: bool,
++    web_dropdown: bool,
  ) -> anyhow::Result<SetValueOutcome> {
      let element = element_ptr as AXUIElementRef;
  
      let role = unsafe { copy_string_attr(element, "AXRole") }.unwrap_or_default();
  
      if role == "AXPopUpButton" {
-+        if background_web_select {
++        if web_dropdown {
 +            return set_closed_web_select(element, value);
 +        }
          let element_title = unsafe { copy_string_attr(element, "AXTitle") }.unwrap_or_default();
          // Menu-item selection, not an AXValue write — no read-back to report.
          select_popup_option(
-@@ -1058,6 +1074,56 @@ fn step_to_value(element: AXUIElementRef, target: f64) -> bool {
+@@ -1058,6 +1073,56 @@ fn step_to_value(element: AXUIElementRef, target: f64) -> bool {
      (current - target).abs() <= step_radius
  }
  
@@ -118,7 +110,7 @@ index 518c06b..4d79ef9 100644
  // ── AXPopUpButton path ───────────────────────────────────────────────────────
  
  /// How long to wait for a popup's menu to publish its items after AXPress.
-@@ -1203,7 +1269,7 @@ pub(super) fn is_chromium_web_select(pid: i32, window_id: u32, element: AXUIElem
+@@ -1203,7 +1268,7 @@ pub(super) fn is_chromium_web_select(pid: i32, window_id: u32, element: AXUIElem
  /// Refusal for a background press that would open a Chromium `<select>` menu
  /// (CUA-1795). Opening it orders the browser window above the user's window
  /// for at least a frame, which undoing afterwards cannot hide; `set_value`
@@ -127,7 +119,7 @@ index 518c06b..4d79ef9 100644
  pub(super) fn chromium_select_open_refusal(
      pid: i32,
      window_id: u32,
-@@ -1220,8 +1286,8 @@ pub(super) fn chromium_select_open_refusal(
+@@ -1220,8 +1285,8 @@ pub(super) fn chromium_select_open_refusal(
          "Not opened: {target} is a web dropdown (<select>). In the background, opening its \
           menu brings the browser window above the user's window, so nothing was sent. Its \
           current value is \"{current}\". Choose an option in one call with \
@@ -138,7 +130,7 @@ index 518c06b..4d79ef9 100644
           delivery_mode:\"foreground\" only if the user agreed to the browser coming forward."
      ))
      .with_structured(serde_json::json!({
-@@ -1237,77 +1303,6 @@ pub(super) fn chromium_select_open_refusal(
+@@ -1237,77 +1302,6 @@ pub(super) fn chromium_select_open_refusal(
      }))
  }
  
@@ -216,7 +208,7 @@ index 518c06b..4d79ef9 100644
  fn select_popup_option(
      element: AXUIElementRef,
      element_index: usize,
-@@ -1316,16 +1311,6 @@ fn select_popup_option(
+@@ -1316,16 +1310,6 @@ fn select_popup_option(
      value: &str,
      element_title: &str,
  ) -> anyhow::Result<String> {
