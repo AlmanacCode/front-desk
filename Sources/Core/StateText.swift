@@ -15,13 +15,24 @@ public enum StateText {
         public let frame: Rect?
         /// The element the output named as having the keyboard focus.
         public let focused: ElementID?
+        /// The compact output can combine passive rows that input checks still compare individually.
+        let previewTexts: [ElementID: String]?
+        let more: [ElementID: Int]
 
         public init(_ revision: Revision, focused: ElementID? = nil) {
+            self.init(revision, focused: focused, view: nil)
+        }
+
+        init(_ revision: Revision, focused: ElementID? = nil, view: WindowText?) {
             texts = Dictionary(revision.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
             title = revision.window.title
             addresses = revision.addresses
             frame = ChangeCheck.frame(of: revision)
             self.focused = focused
+            previewTexts = view.map {
+                Dictionary($0.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+            }
+            more = view?.more ?? [:]
         }
     }
 
@@ -62,17 +73,29 @@ public enum StateText {
     }
 
     public static func full(_ revision: Revision) -> [String] {
-        revision.lines.map { String(repeating: "\t", count: $0.depth) + "\($0.id) \($0.text)" }
+        full(revision.lines)
+    }
+
+    static func full(_ lines: [Revision.Line]) -> [String] {
+        lines.map { String(repeating: "\t", count: $0.depth) + "\($0.id) \($0.text)" }
     }
 
     /// What changed since `baseline`, or nil when listing it would take as many lines as the full
     /// tree, which is then printed instead. `~` marks a changed element, `+` an added one with its
     /// subtree; removed elements are summarised by ID, listing only IDs the agent has seen.
     public static func diff(_ revision: Revision, since baseline: Baseline, seen: Set<ElementID>) -> Diff? {
+        diff(revision, since: baseline, seen: seen, view: nil)
+    }
+
+    static func diff(
+        _ revision: Revision, since baseline: Baseline, seen: Set<ElementID>, view: WindowText?
+    ) -> Diff? {
+        let displayed = view?.lines ?? revision.lines
+        let previous = view == nil ? baseline.texts : baseline.previewTexts ?? baseline.texts
         var lines: [String] = []
-        for line in revision.lines {
+        for line in displayed {
             let indent = String(repeating: "\t", count: line.depth)
-            if let old = baseline.texts[line.id] {
+            if let old = previous[line.id] {
                 if old != line.text { lines.append("~\(indent)\(line.id) \(line.text)") }
             } else {
                 lines.append("+\(indent)\(line.id) \(line.text)")
@@ -81,7 +104,7 @@ public enum StateText {
         let current = revision.ids
         let removed = baseline.texts.keys.filter { !current.contains($0) && seen.contains($0) }
         if lines.isEmpty && removed.isEmpty { return Diff(lines: [], removed: []) }
-        guard lines.count + (removed.isEmpty ? 0 : 1) < revision.lines.count else { return nil }
+        guard lines.count + (removed.isEmpty ? 0 : 1) < displayed.count else { return nil }
         return Diff(lines: lines, removed: removed.sorted())
     }
 

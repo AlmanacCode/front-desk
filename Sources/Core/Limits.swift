@@ -40,6 +40,9 @@ public enum Limits {
     /// One value longer than this is cut, and saved whole to a file.
     public static let valueCharacters = 1_000
 
+    /// Direct children shown for a long list in the default state.
+    static let childPreview = 100
+
     /// `find` prints at most this many matches, with their parents and children.
     public static let findMatches = 50
 

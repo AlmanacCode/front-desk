@@ -174,6 +174,24 @@ struct StateTextTests {
         return (first, Revision(read(after), previous: first, ids: &counter))
     }
 
+    @Test func compactTextKeepsLinksAndMakesLongListsExplorable() {
+        let text = { (value: String) in Element(role: "AXStaticText", roleDescription: "text", value: value) }
+        let href = Element(
+            role: "AXLink", locator: ElementLocator("help"), roleDescription: "link", title: "Help",
+            url: "https://example.com/help", children: [text("Help")])
+        let items = (1...101).map { button("Part \($0)") }
+        let (full, _) = revisions(
+            [group("window", [text("Quick"), text("start"), href, group("parts", items)])], [])
+        let compact = WindowText(full)
+
+        #expect(compact.lines.contains { $0.text == "text Value: Quick start" })
+        #expect(compact.lines.filter { $0.text.contains("Help") }.map(\.text) == ["link Help, URL: example.com/help"])
+        let listID = full.lines.first { $0.text == "list parts" }?.id
+        #expect(listID.flatMap { compact.more[$0] } == 1)
+        #expect(!compact.lines.contains { $0.text == "button Part 101" })
+        #expect(StateText.find("Part 101", in: full, limit: 10).text.contains("button Part 101"))
+    }
+
     @Test func noChangeIsOneLine() throws {
         let (first, second) = revisions([group("w", [button("a")])], [group("w", [button("a")])])
         let diff = try #require(StateText.diff(second, since: StateText.Baseline(first), seen: first.ids))
