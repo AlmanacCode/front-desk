@@ -40,10 +40,12 @@ To choose from a menu you are about to open, open and choose in one line: `menu 
 
 ## Read the output
 
-- The first look at a window is the full tree: `Window "General" in Slack.`, then one line per
+- The first look shows the window tree: `Window "General" in Slack.`, then one line per
   element, indented by depth. After that you get what changed since your last output: `~` changed,
   `+` added, and `Removed IDs: 12-40`. Unmentioned elements are unchanged and their IDs
   still work.
+- A long list can show a preview. Use `computer find <words>` or `computer state --full` for the rest.
+  If full state links to the saved tree, read that file in sections.
 - `No changes in window` means the tree still looks the same. `No visible change yet after …`
   says an action was delivered but nothing in the window shows its effect; many have none you can
   see (an operator key, a checkbox in a page). Judge from the state, and don't repeat it blindly:

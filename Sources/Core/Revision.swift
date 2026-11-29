@@ -312,6 +312,7 @@ public struct Revision: Sendable {
             var element = element
             element.children = simplified(element.children)
             guard structuralRoles.contains(element.role), !element.focused,
+                element.locator == nil, element.actions.isEmpty,
                 ElementText.states(element).isEmpty, ElementText.detail(element, cut: { $0 }).isEmpty
             else { return [element] }
             return element.children.count <= 1 ? element.children : [element]

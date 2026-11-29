@@ -118,14 +118,21 @@ extension Call {
         let window = revision.window
         if await mac.pointsMiss(window) == .stageStrip { parts.insert(CallError.stageStripNotice, at: 0) }
         let baseline = run.state.baselines[window]
-        let diff = baseline.flatMap { run.printFull ? nil : StateText.diff(revision, since: $0, seen: run.state.seen) }
+        let view = WindowText(revision)
+        let diff = baseline.flatMap {
+            run.printFull ? nil : StateText.diff(revision, since: $0, seen: run.state.seen, view: view)
+        }
+        // A fresh window needs a whole view. An explicit full state bypasses the preview.
+        let showEveryChild = run.repeatInstructions
+        let overflow = showEveryChild ? [] : view.overflowText(since: diff == nil ? nil : baseline?.more)
         var body: [String]
         if let diff {
-            body = [diff.text(for: revision)]
+            body = diff.isEmpty && !overflow.isEmpty ? [StateText.header(revision)] : [diff.text(for: revision)]
         } else {
-            body = [StateText.header(revision)] + StateText.full(revision)
+            let lines = showEveryChild ? revision.lines : view.lines
+            body = [StateText.header(revision)] + StateText.full(lines)
         }
-        body = cut(body, revision)
+        body = cut(body + overflow, revision)
         run.trace.add("render", since: started, now: clock.now())
         started = clock.now()
         let selection: FocusReading
@@ -141,8 +148,8 @@ extension Call {
         parts.append(body.joined(separator: "\n"))
         if commit {
             run.state.baselines[window] = StateText.Baseline(
-                revision, focused: StateText.focusedElement(in: revision, focus: selection))
-            run.state.seen.formUnion(revision.ids)
+                revision, focused: StateText.focusedElement(in: revision, focus: selection), view: view)
+            run.state.seen.formUnion(showEveryChild ? revision.lines.map(\.id) : view.lines.map(\.id))
         }
         if run.screenshotWithState {
             let shot = try await screenshot(focus, &run)
