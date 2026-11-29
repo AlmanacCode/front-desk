@@ -1,0 +1,198 @@
+From: Front Desk contributors <59282751+rohans0509@users.noreply.github.com>
+Subject: [PATCH] Clip grouped sheets and popovers without moving the target
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+index 2573fae..b9d6bfc 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/overlay.rs
+@@ -990,10 +990,12 @@ impl RenderState {
+         );
+         let tile = paint_tile_from(|| std::iter::once(&self.core), geometry)?;
+         let [left, top, w, h] = tile.frame;
++        let top = geometry.frame.y + dy + top;
+         Some(CursorFrame {
+             pin,
+             x: geometry.frame.x + dx + left,
+-            y: layout.primary_height()? - (geometry.frame.y + dy + top + h),
++            y: layout.primary_height()? - (top + h),
++            top,
+             w,
+             h,
+             scale: tile.scale,
+@@ -1179,14 +1181,14 @@ fn render_loop(mut layout: DisplayLayout, rx: std::sync::mpsc::Receiver<OverlayM
+                     frames.push((key.clone(), frame));
+                 }
+             }
+-            let stack = refresh.then(|| scene.windows.clone());
++            let stack = scene.windows.as_slice();
+             drop(guard);
+             surfaces = super::surface::on_appkit(move || {
+                 let mut current = HashMap::new();
+                 for (key, frame) in frames {
+                     let surface = surfaces.remove(&key).or_else(CursorSurface::new);
+                     if let Some(mut surface) = surface {
+-                        surface.present(frame, stack.as_deref());
++                        surface.present(frame, stack, refresh);
+                         current.insert(key, surface);
+                     }
+                 }
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs b/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
+index 763847d..a828b3b 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/cursor/surface.rs
+@@ -21,6 +21,7 @@ pub(super) struct CursorFrame {
+     pub pin: WindowPin,
+     pub x: f64,
+     pub y: f64,
++    pub top: f64,
+     pub w: f64,
+     pub h: f64,
+     pub scale: f64,
+@@ -98,7 +99,12 @@ impl CursorSurface {
+         self.shown
+     }
+ 
+-    pub fn present(&mut self, frame: CursorFrame, stack: Option<&[WindowDescription]>) {
++    pub fn present(
++        &mut self,
++        mut frame: CursorFrame,
++        stack: &[WindowDescription],
++        refresh: bool,
++    ) {
+         let window = self.window as *mut AnyObject;
+         let layer = self.layer as *mut AnyObject;
+         let rect = NSRect::new(
+@@ -113,10 +119,12 @@ impl CursorSurface {
+             }
+ 
+             let pin = frame.pin;
+-            let order = if self.pin == Some(pin) {
+-                stack.and_then(|stack| required_order(self.id, pin, stack))
+-            } else {
++            let order = if self.pin != Some(pin) {
+                 Some((1, pin.wid))
++            } else if refresh {
++                required_order(self.id, pin, stack)
++            } else {
++                None
+             };
+             if let Some((position, relative_to)) = order {
+                 // A WindowServer order is only observable after AppKit has
+@@ -169,31 +177,53 @@ impl Drop for CursorSurface {
+     }
+ }
+ 
+-/// Request a new order until the compositor confirms the cursor is above
+-/// its target and below every opaque or translucent window in front of it.
++impl CursorFrame {
++    /// AppKit may keep a window and its sheets together when ordering
++    /// relative to another app. Leave those pixels clear when the cursor
++    /// sits above the group. The target's exposed parts can still show it.
++    fn clip(&mut self, bounds: &crate::windows::WindowBounds) {
++        let width = self.pixels.width() as usize;
++        let height = self.pixels.height() as usize;
++        let pixel = |p: f64, origin: f64| (p - origin) * self.scale;
++        let left = pixel(bounds.x, self.x).floor().clamp(0.0, width as f64) as usize;
++        let right = pixel(bounds.x + bounds.width, self.x).ceil().clamp(0.0, width as f64) as usize;
++        let top = pixel(bounds.y, self.top).floor().clamp(0.0, height as f64) as usize;
++        let bottom = pixel(bounds.y + bounds.height, self.top).ceil().clamp(0.0, height as f64) as usize;
++        if left >= right || top >= bottom {
++            return;
++        }
++        let pixels = self.pixels.data_mut();
++        for row in top..bottom {
++            let offset = row * width;
++            pixels[(offset + left) * 4..(offset + right) * 4].fill(0);
++        }
++    }
++}
++
++fn stack_gap(
++    cursor_id: u32,
++    pin: WindowPin,
++    stack: &[WindowDescription],
++) -> Option<(i32, &[WindowDescription])> {
++    let target = stack.iter().position(|window| window.window_id == pin.wid)?;
++    let cursor = stack[..target]
++        .iter()
++        .position(|window| window.window_id == cursor_id && window.layer == pin.level)?;
++    Some((stack[target].pid, &stack[cursor + 1..target]))
++}
++
++/// Require compositor order below every other app. A cursor above
++/// target-owned companion windows clips against their bounds before painting.
+ fn required_order(
+     cursor_id: u32,
+     pin: WindowPin,
+     stack: &[WindowDescription],
+ ) -> Option<(i64, u32)> {
+-    let above_target = Some((1, pin.wid));
+-    let Some(target) = stack.iter().position(|window| window.window_id == pin.wid) else {
+-        return above_target;
+-    };
+-    let Some(cursor) = stack[..target]
+-        .iter()
+-        .position(|window| window.window_id == cursor_id && window.layer == pin.level)
+-    else {
+-        return above_target;
++    let Some((target_pid, between)) = stack_gap(cursor_id, pin, stack) else {
++        return Some((1, pin.wid));
+     };
+-    let target_pid = stack[target].pid;
+     let owner = std::process::id() as i32;
+-    let between = stack[cursor + 1..target].iter().rev().find(|window| {
+-        // A fullscreen title-bar helper can remain in the list at zero alpha.
+-        // Its owner's actual windows still count, including sheets and popovers.
+-        window.pid != owner && (window.pid != target_pid || window.alpha > 0.0)
+-    });
+-    between.map(|window| {
++    between.iter().rev().find(|w| w.pid != owner && w.pid != target_pid).map(|window| {
+         if window.layer == pin.level {
+             (-1, window.window_id)
+         } else {
+@@ -208,7 +238,7 @@ mod tests {
+     use crate::windows::WindowBounds;
+ 
+     #[test]
+-    fn order_ignores_a_clear_title_bar_but_places_the_cursor_below_a_drawn_popover() {
++    fn order_allows_target_companions_and_keeps_the_cursor_below_other_apps() {
+         let window = |window_id, pid, alpha| WindowDescription {
+             window_id,
+             pid,
+@@ -225,12 +255,36 @@ mod tests {
+         let mut stack = vec![window(2, owner, 1.0), window(3, target_pid, 0.0), window(1, target_pid, 1.0)];
+         assert_eq!(required_order(2, pin, &stack), None);
+         stack[1].alpha = 1.0;
++        assert_eq!(required_order(2, pin, &stack), None);
++        stack[1].pid = target_pid + 1;
+         assert_eq!(required_order(2, pin, &stack), Some((-1, 3)));
+         stack.swap(0, 1);
+         assert_eq!(required_order(2, pin, &stack), None);
+         stack.swap(1, 2);
+         assert_eq!(required_order(2, pin, &stack), Some((1, 1)));
+     }
++
++    #[test]
++    fn clip_clears_only_the_part_of_the_cursor_inside_a_popover() {
++        let mut pixels = tiny_skia::Pixmap::new(12, 8).unwrap();
++        pixels.fill(tiny_skia::Color::WHITE);
++        let mut frame = CursorFrame {
++            pin: WindowPin { wid: 1, level: 0 },
++            x: -15.0,
++            y: 129.0,
++            top: -20.0,
++            w: 6.0,
++            h: 4.0,
++            scale: 2.0,
++            pixels,
++        };
++        frame.clip(&WindowBounds { x: -13.0, y: -19.0, width: 3.0, height: 2.0 });
++        assert_eq!(frame.pixels.pixel(3, 2).unwrap().alpha(), 255);
++        assert_eq!(frame.pixels.pixel(4, 1).unwrap().alpha(), 255);
++        assert_eq!(frame.pixels.pixel(4, 2).unwrap().alpha(), 0);
++        assert_eq!(frame.pixels.pixel(9, 5).unwrap().alpha(), 0);
++        assert_eq!(frame.pixels.pixel(10, 5).unwrap().alpha(), 255);
++    }
+ }
+ 
+ extern "C" {
