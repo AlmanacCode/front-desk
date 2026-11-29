@@ -9,6 +9,7 @@ extension Call {
         case receipt
         case change
         case navigation
+        case pageMenuBar
     }
 
     /// What the agent hears when the window shows no sign of the input's effect. A click on a web
@@ -38,13 +39,17 @@ extension Call {
 
     /// Web content can ignore a delivered click. For a navigation target,
     /// selection can also change while the main view stays on the same page.
-    static func clickEvidence(_ id: ElementID, button: Click.Button, in revision: Revision) -> ClickEvidence {
+    static func clickEvidence(_ id: ElementID, click: Click, in revision: Revision) -> ClickEvidence {
         var target: ElementID? = id
         var inNavigation = false
-        var inMenu = button == .right
+        var inMenu = click.button == .right
+        var inMenuBar = false
         while let current = target {
             switch revision.element(current)?.element.role {
-            case "AXWebArea": return inNavigation && !inMenu ? .navigation : .change
+            case "AXWebArea":
+                if inMenuBar && click == Click() { return .pageMenuBar }
+                return inNavigation && !inMenu ? .navigation : .change
+            case "AXMenuBar": inMenuBar = inMenu
             case "AXRow", "AXLink", "AXTab": inNavigation = true
             case "AXMenu", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton": inMenu = true
             default: break
@@ -90,7 +95,7 @@ extension Call {
             let urlsChanged = before.addresses != after.addresses
             if evidence == .navigation { return urlsChanged }
             let focusChanged: Bool
-            if evidence == .change {
+            if evidence == .change || evidence == .pageMenuBar {
                 // Background delivery can make focus readable without changing it.
                 // Compare identified elements, whose frames can also move independently.
                 let oldID = StateText.focusedElement(in: before, focus: focusedBefore)

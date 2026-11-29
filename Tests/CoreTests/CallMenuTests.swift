@@ -109,6 +109,37 @@ extension CallTests {
         #expect(await Array(engine.inputs.dropFirst()) == [.setValue(ElementLocator("category"), "Travel")])
     }
 
+    @Test func aPageMenuClickShowsItsOwnChoicesAndAViewerCannotPressDisabledImport() async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let file = Element(
+            role: "AXMenuItem", identity: ElementIdentity("file"), locator: ElementLocator("file"), title: "File")
+        let bar = Element(role: "AXMenuBar", identity: ElementIdentity("bar"), children: [file])
+        var page = Element(role: "AXWebArea", identity: ElementIdentity("page"), children: [bar])
+        _ = await call([line("app Notes", .app(name: "Notes"))], engine: engine, sessions: sessions).run()
+        await engine.showingSheet(onInput: 0, page)
+        _ = await call([line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))], engine: engine, sessions: sessions)
+            .run()
+        let unavailable = Element(
+            role: "AXMenuItem", identity: ElementIdentity("import"), locator: ElementLocator("import"),
+            title: "Import i", enabled: false)
+        page.children.append(Element(role: "AXMenu", identity: ElementIdentity("menu"), children: [unavailable]))
+        await engine.showingSheet(onInput: 1, page)
+        let other = Window(pid: 7, number: 72, title: "Other sheet", frame: engine.window.frame)
+        await engine.opening(WindowListing(window: other, zIndex: 3, onScreen: true))
+        let opened = await call(
+            [line("click 6", .click(target: .element(id: ElementID(6)), options: Click()))], engine: engine,
+            sessions: sessions
+        ).run()
+        #expect(opened.output.contains("Import i") && !opened.output.contains("Other sheet"))
+        let disabled = await call(
+            [line("click 8", .click(target: .element(id: ElementID(8)), options: Click()))], engine: engine,
+            sessions: sessions
+        ).run()
+        #expect(disabled.problem?.type == .menuNotFound && disabled.problem?.effect == Problem.Effect.none)
+        #expect(await engine.inputs.count == 2)
+    }
+
     enum SubmenuLayout: CaseIterable { case nested, separate, closed }
 
     @Test(arguments: SubmenuLayout.allCases)
@@ -146,6 +177,9 @@ extension CallTests {
         case .closed:
             break
         }
+        // A new sibling can appear while File is opening. Its controls belong to another page.
+        let siblingWindow = Window(pid: 7, number: 72, title: "Another document", frame: engine.window.frame)
+        await engine.opening(WindowListing(window: siblingWindow, zIndex: 3, onScreen: true))
         let choose = line("menu 5 > Download > Format", .menu(path: ["5", "Download", "Format"]))
         let result = await call([choose], engine: engine, sessions: sessions).run()
         if layout == .closed {
@@ -155,6 +189,8 @@ extension CallTests {
             return
         }
         #expect(result.problem == nil)
+        #expect(!result.output.contains("Another document"))
+        #expect(await engine.destinations.allSatisfy { $0 == .window(engine.window) })
         #expect(
             await Array(engine.inputs.dropFirst()) == [
                 .clickElement(ElementLocator("file"), Click()), .press(ElementLocator("download"), action: "AXPick"),

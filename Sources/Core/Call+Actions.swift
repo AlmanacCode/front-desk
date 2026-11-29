@@ -21,6 +21,12 @@ extension Call {
             try await observing(
                 focus, &run, target: (id, line), effect: .click, step: Self.clicking(node.element, id: id)
             ) { refreshed in
+                if click == Click(), let element = refreshed?.element, element.enabled == false,
+                    element.role == "AXMenuItem" || element.role == "AXMenuBarItem"
+                {
+                    throw CallError.menuItemDisabled(
+                        app: focus.app.name, title: Self.label(element) ?? id.description, effect: .none)
+                }
                 let locator = try locator(refreshed, id)
                 if let window = focus.window, await mac.pointsMiss(window) == .minimized {
                     guard click.button == .left, click.count == 1, click.modifiers.isEmpty,
@@ -241,7 +247,8 @@ extension Call {
     /// happened (the engine's own uncertainty, a crash, a timeout) is `outcome_unknown`.
     func observing(
         _ focus: SessionState.Focus, _ run: inout Progress, target: (id: ElementID, line: Int?)? = nil,
-        effect: ExpectedEffect, step: String, input: (Revision.Rendered?) async throws -> EngineInput
+        effect: ExpectedEffect, step: String, stayInWindow: Bool = false,
+        input: (Revision.Rendered?) async throws -> EngineInput
     ) async throws {
         let window = try focus.openWindow()
         try await clearToAct(focus, &run, for: nil)
@@ -275,7 +282,7 @@ extension Call {
         case .clickElement(_, let click):
             evidence =
                 if let target, let before {
-                    Self.clickEvidence(target.id, button: click.button, in: before)
+                    Self.clickEvidence(target.id, click: click, in: before)
                 } else {
                     .receipt
                 }
@@ -309,7 +316,7 @@ extension Call {
             let observingAt = clock.now()
             let after: Revision?
             do {
-                (_, after) = try await look(&run, exactWindow: false)
+                (_, after) = try await look(&run, exactWindow: stayInWindow || evidence == .pageMenuBar)
             } catch {
                 if await stoppedMeanwhile(error) { throw SessionError.stoppedAfterRunning }
                 throw CallError.unreadAfterInput(app: focus.app.name)
