@@ -49,7 +49,7 @@ class CLI:
         )
         sample = measured(started, process.stderr)
         result = json.loads(process.stdout) if process.stdout else {}
-        if process.returncode or not result.get("ok"):
+        if process.returncode or not result or result.get("ok") is False:
             problem = (result.get("problem") or {}).get("type", "no result")
             raise RuntimeError(f"CLI call failed ({process.returncode}, {problem})")
         return result["output"], sample
@@ -131,12 +131,13 @@ def require_display(output, value):
         raise RuntimeError(f"Calculator did not show the expected value {value}")
 
 
-def sample(rows, action, call):
+def sample(rows, action, call, expected=None):
     output, timings = call
+    if expected is not None:
+        require_display(output, expected)
     entry = {"action": action, "at": time.time(), "bytes": len(output.encode()), **timings}
     rows.append(entry)
     print(json.dumps(entry), flush=True)
-    return output
 
 
 def benchmark(cli, mode, repetitions, rows, js=None):
@@ -149,14 +150,14 @@ def benchmark(cli, mode, repetitions, rows, js=None):
         sample(rows, "state", js(STATE) if js is not None else cli.run("state"))
     for _ in range(repetitions):
         if js is not None:
-            require_display(sample(rows, "click", js(f"calc.click({seven})")), "7")
-            require_display(sample(rows, "click", js(f"calc.click({clear})")), "0")
+            sample(rows, "click", js(f"calc.click({seven})"), "7")
+            sample(rows, "click", js(f"calc.click({clear})"), "0")
         elif mode == "batch":
-            require_display(sample(rows, "two_clicks", cli.run(batch=f"click {seven}\nclick {seven}\n")), "77")
+            sample(rows, "two_clicks", cli.run(batch=f"click {seven}\nclick {seven}\n"), "77")
             require_display(cli.run("click", clear)[0], "0")
         else:
-            require_display(sample(rows, "click", cli.run("click", seven)), "7")
-            require_display(sample(rows, "click", cli.run("click", clear)), "0")
+            sample(rows, "click", cli.run("click", seven), "7")
+            sample(rows, "click", cli.run("click", clear), "0")
 
 
 def main():
