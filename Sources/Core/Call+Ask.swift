@@ -234,6 +234,8 @@ extension Call {
         let need: AskError.Need
         switch error {
         case CallError.needsFront, EngineError.refused(.needsForeground), EngineError.refused(.notReachable):
+            // Reading a background window gives the person no step to perform.
+            guard command?.acts == true else { return error }
             need = .front(line: line)
         case PasswordField.write(let id):
             need = .secureField(id: id, line: line)

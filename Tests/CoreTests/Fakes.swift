@@ -72,6 +72,9 @@ actor ScriptedEngine: Engine {
     var quitsOnNextInput = false
     func quitting() { quit = true }
     func quittingDuringNextInput() { quitsOnNextInput = true }
+    private var readRefusal: EngineError.Refusal?
+    func refusingReads(_ refusal: EngineError.Refusal) { readRefusal = refusal }
+
     func refusingBackground(_ refusal: EngineError.Refusal?) { backgroundRefusal = refusal }
     /// Refuses every Accessibility insert, like an app whose fields take text only as keys.
     func refusingInserts() { refusesInserts = true }
@@ -137,6 +140,7 @@ actor ScriptedEngine: Engine {
 
     func read(_ window: Window, nameTag: String, deadline: Deadline) async throws(EngineError) -> WindowRead {
         treeReads += 1
+        if let readRefusal { throw .refused(readRefusal) }
         lastReadBudget = deadline.remaining
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
         if quit { throw .refused(.appGone) }
