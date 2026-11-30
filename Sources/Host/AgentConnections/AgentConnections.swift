@@ -125,8 +125,8 @@ struct AgentConnections: Sendable {
         return result
     }
 
-    /// Only the Chrome extension's host file, written at each launch, so an update that brings it,
-    /// or a Chrome installed since setup, needs no new setup.
+    /// Only the Chrome extension's host file, written at each launch while Front Desk may use apps,
+    /// so an update that brings it, or a Chrome installed since setup, needs no new setup.
     func connectChrome() {
         var written = record.load()
         _ = ChromeHostManifest(home: home, command: commandPath).install(written: &written)

@@ -472,7 +472,7 @@ final class Setup {
     }
 
     func connectChrome() {
-        guard installed, decision.allowsApps, isFinished else { return }
+        guard installed, decision.allowsApps else { return }
         AgentConnections(supportDirectory: supportDirectory).connectChrome()
     }
 
