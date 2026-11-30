@@ -79,6 +79,7 @@ A single `computer` command prints what changed. When several steps are known, s
 |---|---|---|
 | `computer app <name>` | Pick an app (open it in the background if needed) and print its window. | `computer app Notes` |
 | `computer apps` | List running and installed apps and their windows. | `computer apps` |
+| `computer open <url>` | Open a web page in a new window of your Chrome, behind your app, and pick that window. Needs [Front Desk's Chrome extension](#chrome-extension). | `computer open https://example.com` |
 | `computer state` | Print what changed since the last output (`--full` prints the whole tree). | `computer state --full` |
 | `computer find <words>` | List elements whose line contains all given words. | `computer find Save` |
 | `computer screenshot` | Save an image of the current window and print its file path. | `computer screenshot` |
@@ -103,6 +104,22 @@ EOF
 ```
 
 Run `computer --help` for all commands and options (`window`, `drag`, `action`, `end`, and `--json`). Every error returns a stable RFC 9457 problem type and exit status ([docs/problems.md](docs/problems.md)).
+
+## Chrome extension
+
+A window Chrome opens from its own menus or shortcuts (New Window, New Tab, a link from another
+app) comes to the front and takes your keyboard. Front Desk's Chrome extension opens the pages your
+agents ask for (`computer open <url>`) in new windows that do not take the focus: your app stays in
+front, and with Stage Manager on the window waits in the strip until you look. The windows are in
+your own Chrome profile, so the agent's page is signed in as you are.
+
+To add it until it is in the Chrome Web Store: open `chrome://extensions` in the Chrome profile your
+agents should use, turn on **Developer mode**, click **Load unpacked**, and choose
+`/Applications/Front Desk.app/Contents/Resources/chrome-extension`. Chrome finds Front Desk through a
+file setup writes in `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`, which allows
+only this extension; Remove takes it away. The extension asks only for native messaging: it reads
+no page and keeps nothing. Without it, `computer open` answers `browser_extension_missing` and opens
+nothing.
 
 ## Safety and privacy
 

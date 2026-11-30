@@ -138,7 +138,7 @@ extension Call {
                 throw CallError.menuNotFound(app: focus.app.name, path: path)
             }
             return .menu(path)
-        case .app, .apps, .window, .state, .find, .screenshot, .wait, .ask:
+        case .app, .open, .apps, .window, .state, .find, .screenshot, .wait, .ask:
             return nil
         }
     }

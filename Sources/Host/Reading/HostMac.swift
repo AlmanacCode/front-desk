@@ -8,7 +8,9 @@ import Darwin
 /// The host's side of a call, beside the engine.
 enum HostMac {
     @MainActor
-    static func access(tap: UserActivityTap, keeper: KeyboardKeeper, opening: AppOpening) -> MacAccess {
+    static func access(
+        tap: UserActivityTap, keeper: KeyboardKeeper, opening: AppOpening, browser: BrowserBridge
+    ) -> MacAccess {
         MacAccess(
             focus: { await AppReader.focus($0) },
             focusedWindow: { await AppReader.focusedWindow($0) },
@@ -33,6 +35,7 @@ enum HostMac {
             },
             launch: { app throws(EngineError) in try await opening.open(app) },
             opensInFront: { await opening.opensInFront($0) },
+            openPage: { url, vet in try await ChromePages.open(url, vet: vet, browser: browser) },
             runningApp: { pid in
                 await MainActor.run {
                     if let app = NSRunningApplication(processIdentifier: pid), let id = app.bundleIdentifier {

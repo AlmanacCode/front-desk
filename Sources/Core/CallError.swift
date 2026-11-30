@@ -55,9 +55,41 @@ public enum CallError: Error, Sendable, Equatable {
     case unreadAfterInput(app: String)
     /// `wait` or `ask` in a batch, from a client that skipped the CLI's own check.
     case standsAlone(verb: String)
+    /// `open`: Front Desk's Chrome extension is not connected (not added, Chrome not running, or
+    /// turned off), so nothing was asked of Chrome.
+    case chromeExtensionMissing
+    /// `open`: Chrome refused to make the window, for this reason.
+    case pageRefused(reason: String)
+    /// `open`: Chrome took the order but did not answer, so the window may exist.
+    case pageUnanswered
+    /// `open`: Chrome made the window but it did not appear where Front Desk reads windows.
+    case pageWindowMissing
 
     public var problem: Problem {
         switch self {
+        case .chromeExtensionMissing:
+            Problem(
+                .browserExtensionMissing,
+                detail: "Front Desk's Chrome extension is not connected, so no page opened. Ask the user to add the "
+                    + "Front Desk extension to Chrome and keep Chrome open, or to open the page themselves.")
+        case .pageRefused(let reason):
+            Problem(
+                .invalidCommand,
+                detail: "Chrome did not open the page (\(reason)), so nothing opened. Check the address and run "
+                    + "`computer open` again.")
+        case .pageUnanswered:
+            Problem(
+                .outcomeUnknown,
+                detail:
+                    "Chrome did not say whether it opened the page, so it may have. Run `computer app Google Chrome` "
+                    + "and look for the window before opening the page again.",
+                effect: .unknown)
+        case .pageWindowMissing:
+            Problem(
+                .windowNotVisible,
+                detail: "Chrome opened the page in a new window, but the window did not appear yet. Run "
+                    + "`computer app Google Chrome` and choose the window with `computer window <title>`.",
+                effect: .applied)
         case .standsAlone(let verb):
             Problem(
                 .invalidCommand,

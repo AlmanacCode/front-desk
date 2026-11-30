@@ -15,6 +15,7 @@ enum CommandParser {
             switch verb {
             case "app": required(rest, "app", example: "computer app TextEdit").map { .app(name: $0) }
             case "apps": noArguments(rest, "apps").map { .apps }
+            case "open": open(rest)
             case "window": required(rest, "window", example: "computer window Untitled").map { .window(title: $0) }
             case "state": state(rest)
             case "find": required(rest, "find", example: "computer find Save").map { .find(words: $0) }
@@ -352,6 +353,23 @@ enum CommandParser {
         rest.isEmpty ? .failure(missing(verb, example: example)) : .success(rest)
     }
 
+    /// `open <url>`: a web address only. An app name is what `app` takes, which agents reach for
+    /// with this verb.
+    private static func open(_ rest: String) -> Result<Command, Problem> {
+        let address = rest.trimmingCharacters(in: .whitespaces)
+        guard !address.isEmpty else { return .failure(missing("open", example: "computer open https://example.com")) }
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+            ["http", "https"].contains(scheme),
+            url.host != nil
+        else {
+            return .failure(
+                invalid(
+                    "`open` takes a web address starting with https:// or http://, so nothing ran. To open an app, "
+                        + "run `computer app \(address)`."))
+        }
+        return .success(.open(url: address))
+    }
+
     private static func noArguments(_ rest: String, _ verb: String) -> Result<Void, Problem> {
         rest.trimmingCharacters(in: .whitespaces).isEmpty
             ? .success(()) : .failure(invalid("`\(verb)` takes no arguments, so nothing ran."))
@@ -363,8 +381,8 @@ enum CommandParser {
 
     private static func unknownCommand(_ verb: String) -> Problem {
         let known = [
-            "app", "apps", "window", "state", "find", "screenshot", "click", "set", "type", "paste", "key", "scroll",
-            "drag", "select", "action", "menu", "wait", "ask", "end", "doctor",
+            "app", "apps", "window", "open", "state", "find", "screenshot", "click", "set", "type", "paste", "key",
+            "scroll", "drag", "select", "action", "menu", "wait", "ask", "end", "doctor",
         ]
         let suggestion = suggestions[verb.lowercased()] ?? known.first { $0 == verb.lowercased() }
         var detail = "Unknown command “\(verb)”, so nothing ran."
@@ -375,7 +393,8 @@ enum CommandParser {
     /// Words agents reach for, from other tools, and the command that does it here.
     private static let suggestions: [String: String] = [
         "tap": "click", "press": "key", "presskey": "key", "hotkey": "key", "typetext": "type", "setvalue": "set",
-        "getapp": "app", "launch": "app", "open": "app", "listapps": "apps", "getaxstate": "state", "look": "state",
+        "getapp": "app", "launch": "app", "openurl": "open", "navigate": "open", "listapps": "apps",
+        "getaxstate": "state", "look": "state",
         "read": "state", "getscreenshot": "screenshot", "selecttext": "select", "performsecondaryaction": "action",
         "search": "find", "write": "type", "doubleclick": "click", "rightclick": "click",
     ]

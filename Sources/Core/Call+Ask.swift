@@ -291,6 +291,7 @@ extension Call {
         case .action(_, let name): return "use “\(name)”"
         case .scroll: return "scroll"
         case .drag: return "drag in the window"
+        case .open: return "open a web page"
         case .app, .apps, .window, .state, .find, .screenshot, .wait, .ask: return "go on"
         }
     }

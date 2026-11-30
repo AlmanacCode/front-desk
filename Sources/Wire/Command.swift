@@ -8,6 +8,9 @@ public enum Command: Sendable, Equatable, Codable {
     case app(name: String)
     /// `apps`: running and recently used apps.
     case apps
+    /// `open <url>`: open a web page in a new window of the person's Chrome, behind their app, through
+    /// Front Desk's Chrome extension, and choose that window.
+    case open(url: String)
     /// `window <title>`: switch to another window of the current app.
     case window(title: String)
     /// `state [--full] [--screenshot]`.
@@ -47,7 +50,7 @@ public enum Command: Sendable, Equatable, Codable {
     public var acts: Bool {
         switch self {
         case .app, .apps, .window, .state, .find, .screenshot, .wait, .ask: false
-        case .click, .set, .type, .paste, .key, .scroll, .drag, .select, .action, .menu: true
+        case .open, .click, .set, .type, .paste, .key, .scroll, .drag, .select, .action, .menu: true
         }
     }
 }

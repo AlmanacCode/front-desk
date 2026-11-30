@@ -25,11 +25,15 @@ struct Removal {
         var written = WrittenFiles(file: paths.supportDirectory.appending(path: "written.json")).load()
         // The config is shared. Remove only our sections through CodexConfig.
         written.remove(AgentConnections.codexConfigPath(in: home))
-        var left = Self.undo(
-            written,
-            home: home,
-            command: bundle.appending(path: "Contents/Helpers/computer").path(percentEncoded: false),
-            skill: bundledSkill())
+        let command = bundle.appending(path: "Contents/Helpers/computer").path(percentEncoded: false)
+        let chromeHost: Data?
+        do {
+            chromeHost = try ChromeHostManifest(home: home, command: command).contents()
+        } catch {
+            Log.setup.error("Could not describe the Chrome extension's host file: \(error, privacy: .public)")
+            chromeHost = nil
+        }
+        var left = Self.undo(written, home: home, command: command, skill: bundledSkill(), chromeHost: chromeHost)
         left += CodexConfig(home: home).remove()
         let library = home.appending(path: "Library", directoryHint: .isDirectory)
         let folders = [
@@ -61,7 +65,9 @@ struct Removal {
 
     /// A record can be edited by other programs. Only fixed setup paths can be removed.
     /// Ancestors are opened without following links, and folders are removed only if empty.
-    static func undo(_ written: Set<String>, home: URL, command: String, skill: Data?) -> [String] {
+    static func undo(
+        _ written: Set<String>, home: URL, command: String, skill: Data?, chromeHost: Data? = nil
+    ) -> [String] {
         let root = home.path(percentEncoded: false)
         let homeDescriptor = open(
             home.resolvingSymlinksInPath().path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
@@ -71,11 +77,13 @@ struct Removal {
         let skills = [".claude", ".agents", ".gemini"].map { "\($0)/skills/computer" }
         let skillFiles = Set(skills.map { "\($0)/SKILL.md" })
         let commandFile = ".local/bin/computer"
+        let hostFile = ChromeHostManifest.relativePath
+        // Only the manifests folder itself: Front Desk never creates Chrome's own folders.
         let directories = Set(
             (skills + [".local/bin"]).flatMap { path in
                 let parts = path.split(separator: "/")
                 return parts.indices.map { parts[...$0].joined(separator: "/") }
-            })
+            } + [ChromeHostManifest.folder])
         var left: [String] = []
         for path in written.sorted(by: { $0.count == $1.count ? $0 > $1 : $0.count > $1.count }) {
             guard path.hasPrefix(root + "/") else {
@@ -83,7 +91,10 @@ struct Removal {
                 continue
             }
             let relative = String(path.dropFirst(root.count + 1))
-            guard skillFiles.contains(relative) || relative == commandFile || directories.contains(relative) else {
+            guard
+                skillFiles.contains(relative) || relative == commandFile || relative == hostFile
+                    || directories.contains(relative)
+            else {
                 left.append(path)
                 continue
             }
@@ -105,7 +116,11 @@ struct Removal {
             if relative == commandFile, type == S_IFLNK, linkTarget(leaf, in: parent) == command {
                 flag = 0
             } else if skillFiles.contains(relative), type == S_IFREG, let skill,
-                info.st_size == skill.count, matchesSkill(skill, named: leaf, in: parent)
+                info.st_size == skill.count, matchesContents(skill, named: leaf, in: parent)
+            {
+                flag = 0
+            } else if relative == hostFile, type == S_IFREG, let chromeHost,
+                info.st_size == chromeHost.count, matchesContents(chromeHost, named: leaf, in: parent)
             {
                 flag = 0
             } else if directories.contains(relative), type == S_IFDIR {
@@ -140,7 +155,7 @@ struct Removal {
         return String(decoding: buffer.prefix(length).map(UInt8.init(bitPattern:)), as: UTF8.self)
     }
 
-    private static func matchesSkill(_ skill: Data, named name: String, in parent: Int32) -> Bool {
+    private static func matchesContents(_ skill: Data, named name: String, in parent: Int32) -> Bool {
         let descriptor = openat(parent, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { return false }
         defer { close(descriptor) }

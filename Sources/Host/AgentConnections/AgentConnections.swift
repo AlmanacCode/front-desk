@@ -93,6 +93,7 @@ struct AgentConnections: Sendable {
             command = nil
             Log.setup.error("Could not install the command link: \(error, privacy: .private)")
         }
+        _ = ChromeHostManifest(home: home, command: commandPath).install(written: &written)
         var result = Result(agents: agents, command: command)
         if let codex = agents.firstIndex(where: { $0.name == "Codex" && $0.connected }) {
             let config = CodexConfig(home: home)
@@ -122,6 +123,14 @@ struct AgentConnections: Sendable {
             codexSandboxOn: result.codexSandboxOn, codexMCPOn: result.codexMCPOn)
         record.save(written)
         return result
+    }
+
+    /// Only the Chrome extension's host file, written at each launch while Front Desk may use apps,
+    /// so an update that brings it, or a Chrome installed since setup, needs no new setup.
+    func connectChrome() {
+        var written = record.load()
+        _ = ChromeHostManifest(home: home, command: commandPath).install(written: &written)
+        record.save(written)
     }
 
     private func recordCodexMCP(_ on: Bool, in written: inout Set<String>) {

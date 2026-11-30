@@ -28,6 +28,7 @@ public struct RequestEnvelope: Sendable, Equatable, Codable {
         case .evaluate: request = .evaluate(try container.decode(EvaluateRequest.self, forKey: .params))
         case .forget: request = .forget(try container.decode(ForgetRequest.self, forKey: .params))
         case .setup: request = .setup(try container.decode(SetupRequest.self, forKey: .params))
+        case .browser: request = .browser(try container.decode(BrowserRequest.self, forKey: .params))
         }
     }
 
@@ -44,6 +45,7 @@ public struct RequestEnvelope: Sendable, Equatable, Codable {
         case .evaluate(let params): try container.encode(params, forKey: .params)
         case .forget(let params): try container.encode(params, forKey: .params)
         case .setup(let params): try container.encode(params, forKey: .params)
+        case .browser(let params): try container.encode(params, forKey: .params)
         }
     }
 }

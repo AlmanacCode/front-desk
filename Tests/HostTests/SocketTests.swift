@@ -123,7 +123,7 @@ struct SocketTests {
                     await ClientConnection(
                         client: client, doctor: doctor, sessions: sessions, engine: engine, mac: .quiet,
                         instructions: AppInstructions(texts: [:]), scripts: scripts, setup: .done,
-                        caches: home.appending(path: "caches"), callers: VerifiedCallers()
+                        caches: home.appending(path: "caches"), callers: VerifiedCallers(), browser: BrowserBridge()
                     ).serve()
                 }
             }

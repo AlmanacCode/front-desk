@@ -22,6 +22,10 @@ enum HelpText {
           apps                     running processes with PIDs and windows, and installed apps.
                                    Agents are kept out of apps marked (protected).
           window <title>           switch to a matching window across the app's processes
+          open <url>               open a web page in a new window of the user's Chrome, behind
+                                   the user's app, and pick that window. Needs Front Desk's
+                                   Chrome extension; Chrome's own New Window or New Tab would
+                                   bring Chrome to the front
 
         Read
           state                    what changed since your last output

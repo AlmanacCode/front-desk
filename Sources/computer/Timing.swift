@@ -36,6 +36,15 @@ enum Timing {
         return .seconds(seconds)
     }
 
+    /// The Chrome extension's relay: the host holds its request up to 20 s waiting for an order
+    /// (the host's `BrowserTiming.relayWait`), so the relay waits a little longer for the answer.
+    static let browserRequest: Duration = .seconds(30)
+    /// How long the relay waits for the extension's answer to one order.
+    static let browserAnswer: Duration = .seconds(5)
+    /// How long the relay waits before it looks for Front Desk again while Front Desk is not running.
+    static let browserReconnect: Duration = .seconds(5)
+    static let browserHello: Duration = .seconds(2)
+
     static let mcpDefaultMilliseconds = 30_000
     static let mcpMaximumMilliseconds = 55_000
 

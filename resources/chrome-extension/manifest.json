@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Front Desk",
+  "version": "1.0.0",
+  "description": "Opens the pages your agents ask for in new windows that stay behind your work.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuaKBT9CBjQmSxq9OaHdKvdYMGQUfY5tecVL3pXMCh5DLMWvOKfcoLcZvYGhWx7JK8C2ydVKNTVXUi8Cu6rEWJGXGvACRIG3DTjifWesjnWJyThhzI8S/g8Fdw1p8PEWbGWRneNe18RwF5kqaEMd2aWio+a1DN73ySv8NWUp/Uj+0fImSj1jr37RjD2gpq3aX5oWMR4ys0YW+V6WNEINpfFqunAprNpFTM1E+GJPW576DUcSpO6RYz0ycTJ+hjskSBYuJ3jXmC0Gz1zeiuGJbaQJ4M/9PBV9wUlzKrz7VFeehUnkUbrCZG57ADRgeSTcio5L+DGZsKaak1eFFNuQfkQIDAQAB",
+  "minimum_chrome_version": "116",
+  "background": {"service_worker": "service-worker.js"},
+  "permissions": ["nativeMessaging"]
+}
