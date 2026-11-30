@@ -471,6 +471,11 @@ final class Setup {
         connections = AgentConnections(supportDirectory: supportDirectory, codexMCPEnabled: codexMCPEnabled).connect()
     }
 
+    func connectChrome() {
+        guard installed, decision.allowsApps, isFinished else { return }
+        AgentConnections(supportDirectory: supportDirectory).connectChrome()
+    }
+
     func setCodexMCPEnabled(_ enabled: Bool) {
         let on = AgentConnections(supportDirectory: supportDirectory).setCodexMCP(enabled: enabled)
         if let on { connections.codexMCPOn = on }

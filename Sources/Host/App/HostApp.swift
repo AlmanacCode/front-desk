@@ -130,6 +130,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         let setup = Setup(supportDirectory: paths.supportDirectory)
         let gate = SetupGate(setup: setup, card: card)
         self.setup = setup
+        setup.connectChrome()
         startSocket(setup: setup, access: .gate(gate))
         if socket != nil { Updates.clearMarker(paths.updatingMarker) }
         let menu = StatusMenu(

@@ -125,6 +125,14 @@ struct AgentConnections: Sendable {
         return result
     }
 
+    /// Only the Chrome extension's host file, written at each launch, so an update that brings it,
+    /// or a Chrome installed since setup, needs no new setup.
+    func connectChrome() {
+        var written = record.load()
+        _ = ChromeHostManifest(home: home, command: commandPath).install(written: &written)
+        record.save(written)
+    }
+
     private func recordCodexMCP(_ on: Bool, in written: inout Set<String>) {
         let path = Self.codexConfigPath(in: home)
         if on { written.insert(path) } else { written.remove(path) }
