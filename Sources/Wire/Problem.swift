@@ -126,6 +126,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case screenshotContextMissing = "screenshot_context_missing"
     case screenshotTitleRedacted = "screenshot_title_redacted"
     case needsFront = "needs_front"
+    case browserExtensionMissing = "browser_extension_missing"
     case elementGone = "element_gone"
     case elementCovered = "element_covered"
     case elementUnknown = "element_unknown"
@@ -176,6 +177,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .screenshotContextMissing: "A new screenshot is needed"
         case .screenshotTitleRedacted: "The window title contains private information"
         case .needsFront: "The app must be in front"
+        case .browserExtensionMissing: "Front Desk's Chrome extension is not connected"
         case .elementGone: "The element no longer exists"
         case .elementCovered: "A sheet or dialog covers the element"
         case .elementUnknown: "No element has that ID"
@@ -206,7 +208,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
             .windowNotVisible, .screenshotTitleRedacted, .diskFull, .askExpired:
             .unavailable
         case .sandboxBlocked, .userStopped, .inputBlocked, .permissionMissing, .screenAccessOff, .setupDeclined,
-            .needsFront, .windowInStageManagerStrip, .appNeedsOpen, .declinedByPerson:
+            .needsFront, .windowInStageManagerStrip, .appNeedsOpen, .declinedByPerson, .browserExtensionMissing:
             .needsAuth
         case .invalidCommand, .appProtected, .appNotFound, .appAmbiguous, .appNotChosen, .windowNotFound,
             .elementUnknown, .screenshotContextMissing,

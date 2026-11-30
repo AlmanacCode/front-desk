@@ -262,7 +262,7 @@ extension Call {
         _ command: Command, emit: Bool, _ run: inout Progress, keyboardTarget: ElementID? = nil
     ) async throws -> ScriptAnswer {
         switch command {
-        case .app:
+        case .app, .open:
             try await note(perform(command, line: nil, &run), &run)
             let focus = try currentFocus(run)
             if emit {

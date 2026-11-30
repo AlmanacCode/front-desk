@@ -11,6 +11,9 @@ public enum Request: Sendable, Equatable {
     case evaluate(EvaluateRequest)
     case forget(ForgetRequest)
     case setup(SetupRequest)
+    /// Front Desk's Chrome extension, through the `computer` CLI that Chrome starts as its native
+    /// messaging host.
+    case browser(BrowserRequest)
 
     public var method: Method {
         switch self {
@@ -21,6 +24,7 @@ public enum Request: Sendable, Equatable {
         case .evaluate: .evaluate
         case .forget: .forget
         case .setup: .setup
+        case .browser: .browser
         }
     }
 
@@ -32,5 +36,6 @@ public enum Request: Sendable, Equatable {
         case evaluate
         case forget
         case setup
+        case browser
     }
 }

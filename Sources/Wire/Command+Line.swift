@@ -9,6 +9,7 @@ extension Command {
         switch self {
         case .app(let name): "app \(name)"
         case .apps: "apps"
+        case .open(let url): "open \(url)"
         case .window(let title): "window \(title)"
         case .state(let full, let screenshot): "state" + (full ? " --full" : "") + (screenshot ? " --screenshot" : "")
         case .find(let words): "find \(words)"

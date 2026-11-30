@@ -63,6 +63,16 @@ public struct MacAccess: Sendable {
     /// app is never opened by Front Desk; the person opens it.
     public var opensInFront: @Sendable (_ app: App) async -> Bool
 
+    /// Opens a web page in a new window of the person's Chrome through Front Desk's Chrome
+    /// extension. The window does not take the focus, so the person's app stays in front (with
+    /// Stage Manager on and Chrome behind, it waits in the strip). `vet` sees Chrome before anything
+    /// is asked of it and may refuse. Returns Chrome and the new window's number. Throws
+    /// `CallError.chromeExtensionMissing`, `.pageRefused`, `.pageUnanswered` or `.pageWindowMissing`.
+    public var openPage:
+        @Sendable (_ url: String, _ vet: @Sendable (App) async throws -> Void) async throws -> (
+            app: App, window: Int
+        )
+
     /// The current identity of a window owner or app process, supplied by the host.
     public var runningApp: @Sendable (_ pid: Int32) async -> App?
     /// Whether the app is hidden (⌘H, or opened hidden). Its windows are still there to read
@@ -87,6 +97,9 @@ public struct MacAccess: Sendable {
             throw .refused(.appNotFound)
         },
         opensInFront: @escaping @Sendable (App) async -> Bool = { _ in false },
+        openPage: @escaping @Sendable (String, @Sendable (App) async throws -> Void) async throws -> (
+            app: App, window: Int
+        ) = { _, _ in throw CallError.chromeExtensionMissing },
         runningApp: @escaping @Sendable (Int32) async -> App? = { _ in nil },
         isHidden: @escaping @Sendable (Int32) async -> Bool = { _ in false },
         pointsMiss: @escaping @Sendable (Window) async -> PointsMiss? = { _ in nil },
@@ -116,6 +129,7 @@ public struct MacAccess: Sendable {
         self.runningApps = runningApps
         self.launch = launch
         self.opensInFront = opensInFront
+        self.openPage = openPage
         self.runningApp = runningApp
         self.isHidden = isHidden
         self.pointsMiss = pointsMiss

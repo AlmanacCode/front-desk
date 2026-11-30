@@ -37,6 +37,7 @@ struct TranscriptTests {
                 try expectSameBytes(decodeReply(RunReply.self, lines[index + 1]), lines[index + 1], file)
             case .forget: try expectSameBytes(decodeReply(ForgetReply.self, lines[index + 1]), lines[index + 1], file)
             case .setup: try expectSameBytes(decodeReply(SetupReply.self, lines[index + 1]), lines[index + 1], file)
+            case .browser: try expectSameBytes(decodeReply(BrowserReply.self, lines[index + 1]), lines[index + 1], file)
             }
         }
     }

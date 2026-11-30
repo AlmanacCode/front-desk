@@ -10,6 +10,12 @@ let enteredAt = CLITrace.now()
 // A host that dies mid-reply must end this command with a Problem, not a signal.
 signal(SIGPIPE, SIG_IGN)
 
+// Chrome starts this program as the native messaging host of Front Desk's Chrome extension, with
+// the extension's origin as its argument.
+if CommandLine.arguments.count >= 2, CommandLine.arguments[1].hasPrefix("chrome-extension://") {
+    exit(BrowserRelay.run(origin: CommandLine.arguments[1]))
+}
+
 let environment = ProcessInfo.processInfo.environment
 let shell = AgentShell(environment: environment)
 let deadline = Deadline(fromNow: Timing.callBudget(for: shell))

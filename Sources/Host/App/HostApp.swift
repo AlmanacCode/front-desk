@@ -396,8 +396,10 @@ final class HostApp: NSObject, NSApplicationDelegate {
             doctor.facts = { await setup.facts }
             let sessions = sessions
             let engine = engine
+            let browser = BrowserBridge()
             var mac = HostMac.access(
-                tap: tap, keeper: keeper, opening: AppOpening(store: paths.opensInFront, front: front))
+                tap: tap, keeper: keeper, opening: AppOpening(store: paths.opensInFront, front: front),
+                browser: browser)
             mac.screenProblem = { await setup.screenProblem }
             let instructions = instructions
             let scripts = scripts
@@ -407,7 +409,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 Task {
                     await ClientConnection(
                         client: client, doctor: doctor, sessions: sessions, engine: engine, mac: mac,
-                        instructions: instructions, scripts: scripts, setup: access, caches: caches, callers: callers
+                        instructions: instructions, scripts: scripts, setup: access, caches: caches, callers: callers,
+                        browser: browser
                     ).serve()
                 }
             }

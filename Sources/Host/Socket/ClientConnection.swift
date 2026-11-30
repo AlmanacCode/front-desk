@@ -24,18 +24,21 @@ struct ClientConnection: Sendable {
     let caches: URL
     /// Agents named earlier from their signatures, for a command one of them started detached.
     let callers: VerifiedCallers
+    /// Front Desk's Chrome extension, for a connection from its relay.
+    let browser: BrowserBridge
 
     func serve() async {
         var lines = LineBuffer()
         var greeted = false
         var ending = false
         var agent: Agent?
+        var relay: Int?
         // After `shutdown` the stream still delivers what was in flight; drain it, then close, so
         // the descriptor is closed only once its reader thread is done with it.
         for await chunk in client.chunks(threadName: "host client \(client.rawValue)") where !ending {
             do {
                 for line in try lines.append(chunk) where !ending {
-                    ending = !(await answer(line, greeted: &greeted, agent: &agent))
+                    ending = !(await answer(line, greeted: &greeted, agent: &agent, relay: &relay))
                 }
             } catch {
                 send(ReplyEnvelope<NoResult>(id: nil, outcome: .failure(Self.unreadable)))
@@ -43,11 +46,12 @@ struct ClientConnection: Sendable {
             }
             if ending { client.shutdown() }
         }
+        if let relay { await browser.detach(relay) }
         client.close()
     }
 
     /// Answers one line. Returns false when the connection should end.
-    private func answer(_ line: Data, greeted: inout Bool, agent: inout Agent?) async -> Bool {
+    private func answer(_ line: Data, greeted: inout Bool, agent: inout Agent?, relay: inout Int?) async -> Bool {
         let started = ContinuousClock.now
         let envelope: RequestEnvelope
         do {
@@ -163,6 +167,16 @@ struct ClientConnection: Sendable {
                 return false
             }
             send(ReplyEnvelope(id: envelope.id, outcome: .success(SetupReply(output: await setup.open()))))
+        case .browser(let request):
+            guard greeted else {
+                send(ReplyEnvelope<NoResult>(id: envelope.id, outcome: .failure(Self.notGreeted)))
+                return false
+            }
+            let number: Int
+            if let relay { number = relay } else { number = await browser.newRelay() }
+            relay = number
+            let order = await browser.exchange(request, from: number, wait: BrowserTiming.relayWait)
+            send(ReplyEnvelope(id: envelope.id, outcome: .success(BrowserReply(order: order))))
         case .forget(let request):
             guard greeted else {
                 send(ReplyEnvelope<NoResult>(id: envelope.id, outcome: .failure(Self.notGreeted)))

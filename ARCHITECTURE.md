@@ -80,14 +80,17 @@ windows can accept independent input and reads. Keyboard and menu commands share
 `Socket/` (listener, peer uid check, caller identity from code signatures), `Activity/` (the
 listen-only tap that notices the user, secure input, lock state, the display kept on while
 agents work), `Stop/` (⌃⌘⎋), `Reading/` and
-`Control/` (the Mac side of reading and acting, the screen hold, kept-out choices in the
+`Browser/` (Front Desk's Chrome extension: the relay connection, the host manifest, `open`'s
+windows), `Control/` (the Mac side of reading and acting, the screen hold, kept-out choices in the
 keychain, opening apps behind the person's app, putting the person's app back in front), `Script/` (one runner per code-mode session, with its limits), `Setup/`,
 `AgentConnections/` (skills and the `computer` link, every write recorded), `Menu/` (`HostModel`,
 the one projection of session events the UI reads), `LiveView/`, `Settings/` (incl. Remove),
 `Permissions/`, `Report/`.
 
 **`Sources/computer`**: the CLI. A hand-written parser (`CommandParser`) and help (`HelpText`),
-a socket client that starts the host if needed, text and JSON output.
+a socket client that starts the host if needed, text and JSON output. Chrome also starts it as the
+Chrome extension's native messaging host (`BrowserRelay`): it carries the extension's messages to
+the host unchanged and never starts Front Desk.
 
 **`Sources/Script`**: code mode's runner. One JavaScriptCore context per session; the `computer`
 object; a rewrite of top-level declarations on [acorn](https://github.com/acornjs/acorn) so
@@ -126,6 +129,9 @@ exchanges: the wire contract. `Tests/EngineTests/Replies` holds recorded engine 
   that still comes forward because of an agent (its input, an app Front Desk opened, an app started
   just after an agent's input) is put back at once by `Control/FrontKeeper`, through the keyboard
   keeper's give-back, unless the person clicked or pressed a key just before.
+  A web page an agent needs opens in a new window of the person's Chrome made by Front Desk's
+  Chrome extension with `focused: false` (`Browser/ChromePages`), which Chrome shows inactive and
+  macOS keeps behind the person's app; Chrome's own New Window and New Tab would bring it forward.
 - **The engine serves only the host.** It runs as the host's child over stdio, patch 0009 makes
   its socket refuse every other process, and patch 0014 makes the binary refuse to start unless the
   app started it (macOS charges a copy in `Contents/MacOS` that runs on its own to the app, switches

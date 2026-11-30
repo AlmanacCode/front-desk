@@ -57,6 +57,7 @@ improve, the types are [public API](public-api.md).
 | <a id="screenshot_context_missing"></a>`screenshot_context_missing` | A new screenshot is needed | `invalid` | 64 |
 | <a id="screenshot_title_redacted"></a>`screenshot_title_redacted` | The window title contains private information | `unavailable` | 69 |
 | <a id="needs_front"></a>`needs_front` | The app must be in front | `needs_auth` | 77 |
+| <a id="browser_extension_missing"></a>`browser_extension_missing` | Front Desk's Chrome extension is not connected | `needs_auth` | 77 |
 | <a id="element_gone"></a>`element_gone` | The element no longer exists | `conflict` | 80 |
 | <a id="element_covered"></a>`element_covered` | A sheet or dialog covers the element | `conflict` | 80 |
 | <a id="element_unknown"></a>`element_unknown` | No element has that ID | `invalid` | 64 |

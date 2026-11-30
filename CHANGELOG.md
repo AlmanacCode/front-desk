@@ -6,6 +6,13 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+- `computer open <url>` opens a web page for an agent in a new window of your own Chrome, signed in
+  as you are, without taking your front app: Front Desk's Chrome extension makes the window with
+  Chrome's "don't focus" flag, and your app stays in front (with Stage Manager on, the window waits
+  in the strip). Add the extension once from `Front Desk.app/Contents/Resources/chrome-extension`
+  (see the README). Without it the command answers the new problem type
+  `browser_extension_missing`.
+
 - When an app comes to the front because of an agent (Chrome opening a tab, an app another app
   started on the agent's click), your app is put back at once instead of a second or two later. A
   click or key press of yours just before always wins.

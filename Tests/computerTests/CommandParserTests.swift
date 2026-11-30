@@ -154,3 +154,30 @@ struct CommandParserTests {
 extension Command {
     fileprivate var description: String { String(describing: self) }
 }
+
+/// `open` takes a web address; an app name is what `app` takes.
+struct OpenCommandTests {
+    @Test func aWebAddressOpensAPage() throws {
+        let parsed = try CommandParser.parse("open https://example.com/a?b=c").get()
+        #expect(parsed.command == .open(url: "https://example.com/a?b=c"))
+        #expect(parsed.command.line == "open https://example.com/a?b=c")
+    }
+
+    @Test(arguments: ["open Notes", "open file:///etc/hosts", "open example.com"])
+    func anythingElseIsRefusedWithTheRightCommand(_ line: String) {
+        guard case .failure(let problem) = CommandParser.parse(line) else {
+            Issue.record("\(line) parsed")
+            return
+        }
+        #expect(problem.type == .invalidCommand)
+        #expect(problem.detail.contains("computer app"))
+    }
+
+    @Test func aBareOpenShowsAnExample() {
+        guard case .failure(let problem) = CommandParser.parse("open") else {
+            Issue.record("bare open parsed")
+            return
+        }
+        #expect(problem.detail.contains("computer open https://example.com"))
+    }
+}

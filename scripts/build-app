@@ -137,6 +137,9 @@ cp vendor/cua-driver/DEPENDENCY-NOTICES.md "$contents/Resources/DriverDependency
 # The skill setup gives each agent it finds.
 mkdir -p "$contents/Resources/skill"
 cp resources/skill/SKILL.md "$contents/Resources/skill/SKILL.md"
+# The Chrome extension, so the person can add it from the installed app (chrome://extensions, Load
+# unpacked) until it is in the Chrome Web Store.
+cp -R resources/chrome-extension "$contents/Resources/chrome-extension"
 
 # The icon, drawn by scripts/draw-icon.swift and kept until the drawing changes. Development builds
 # carry a "DEV" plate so they are never mistaken for the release.

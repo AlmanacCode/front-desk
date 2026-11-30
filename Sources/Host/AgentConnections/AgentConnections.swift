@@ -93,6 +93,7 @@ struct AgentConnections: Sendable {
             command = nil
             Log.setup.error("Could not install the command link: \(error, privacy: .private)")
         }
+        _ = ChromeHostManifest(home: home, command: commandPath).install(written: &written)
         var result = Result(agents: agents, command: command)
         if let codex = agents.firstIndex(where: { $0.name == "Codex" && $0.connected }) {
             let config = CodexConfig(home: home)

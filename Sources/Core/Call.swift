@@ -206,6 +206,26 @@ public struct Call: Sendable {
             run.printState = true
             run.printFull = true
             run.appSelectionPending = true
+        case .open(let url):
+            let opening = clock.now()
+            // Chrome is checked before anything is asked of it: a kept-out Chrome opens nothing.
+            let (app, number) = try await mac.openPage(url) { [sessions, session, agent, clock] chrome in
+                try await sessions.check(chrome, for: session)
+                guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
+            }
+            run.trace.add("page-open", since: opening, now: clock.now())
+            let windows = try await finder.appWindows(of: app.pid, deadline: deadline)
+            guard let window = windows.all.first(where: { $0.window.number == number })?.window else {
+                throw CallError.pageWindowMissing
+            }
+            run.notes.append("Opened the page in a new \(ElementText.clean(app.name)) window, behind the user's app.")
+            try await sessions.acquire(
+                app, window: window, observing: true, for: session, agent: agent, at: clock.now())
+            run.state.apps[app.pid] = app
+            run.state.current = SessionState.Focus(app: app, window: window)
+            run.printState = true
+            run.printFull = true
+            run.appSelectionPending = true
         case .apps:
             run.notes.append(try await appsList())
             return nil
