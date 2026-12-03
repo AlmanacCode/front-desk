@@ -40,4 +40,29 @@ struct BrowserCommandTests {
             try Invocation.parse(["tab", "webmcp", "search", "{\"q\":\"ok\"}"]).get().command
                 == .browser(.webmcpCall(tabID: nil, tool: "search", inputJSON: "{\"q\":\"ok\"}")))
     }
+
+    @Test("parses multi-line browser heredoc batches including end")
+    func parsesBrowserBatch() throws {
+        let batch = """
+            # Upload and submit in one batch
+            tab 42 upload 100009 /tmp/report.txt
+            tab 42 set 100010 "Draft Q4 plan"
+            tab 42 click 100011
+            tab 42 close
+            end
+            """
+        let parsed = try Invocation.parse([], batch: batch).get()
+        #expect(
+            parsed.command
+                == .browserBatch([
+                    .browser(.upload(tabID: 42, target: .element(id: ElementID(100_009)), files: ["/tmp/report.txt"])),
+                    .browser(.set(tabID: 42, id: ElementID(100_010), text: "Draft Q4 plan")),
+                    .browser(
+                        .click(
+                            tabID: 42, target: .element(id: ElementID(100_011)),
+                            options: Click(button: .left, count: 1, modifiers: []))),
+                    .browser(.close(tabID: 42)),
+                    .end,
+                ]))
+    }
 }

@@ -94,19 +94,21 @@ extension BrowserDesk {
                 updateTabs(for: key, from: value)
             }
         }
-        let profiles = connectedProfiles()
-        let lines = profiles.map { p in
-            let uploads = p.fileAccessAllowed ? "uploads:ready" : "uploads:enable-file-urls"
-            return "\(p.browser) — \(p.profile)  (\(p.tabCount) tabs, \(uploads))"
+        let orderedLinks = links.values.sorted { ($0.browser, $0.profile) < ($1.browser, $1.profile) }
+        let lines = orderedLinks.map { link in
+            let uploads = link.fileAccessAllowed ? "uploads:ready" : "uploads:enable-file-urls"
+            return "\(link.slug)  \(link.browser) — \(link.profile)  (\(link.tabs.count) tabs, \(uploads))"
         }
         let data = JSONValue.array(
-            profiles.map { p in
+            orderedLinks.map { link in
                 .object([
-                    "id": .string(p.id),
-                    "browser": .string(p.browser),
-                    "profile": .string(p.profile),
-                    "fileAccessAllowed": .bool(p.fileAccessAllowed),
-                    "tabCount": .number(Double(p.tabCount)),
+                    "id": .string(link.slug),
+                    "key": .string(link.key),
+                    "browser": .string(link.browser),
+                    "profile": .string(link.profile),
+                    "profileDirectory": .string(link.directory),
+                    "fileAccessAllowed": .bool(link.fileAccessAllowed),
+                    "tabCount": .number(Double(link.tabs.count)),
                 ])
             })
         return BrowserReply(output: lines.joined(separator: "\n"), data: data)

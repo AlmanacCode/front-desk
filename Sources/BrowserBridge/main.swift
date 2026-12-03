@@ -146,6 +146,7 @@ enum BrowserBridgeMain {
             }
             dict["browser"] = .string(identity.browser)
             dict["profile"] = .string(identity.profile)
+            dict["profileDirectory"] = .string(identity.directory)
             return try WireCoding.encodeLine(JSONValue.object(dict))
         } catch {
             var line = frame

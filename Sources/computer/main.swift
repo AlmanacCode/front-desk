@@ -56,5 +56,9 @@ case .success(let invocation):
         exit(
             await BrowserCommand(output: output, shell: shell, deadline: deadline, session: session, action: action)
                 .run())
+    case .browserBatch(let steps):
+        exit(
+            await BrowserCommand.runBatch(
+                output: output, shell: shell, deadline: deadline, session: session, steps: steps))
     }
 }

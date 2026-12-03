@@ -4,6 +4,12 @@
 import Foundation
 import Wire
 
+/// One step inside a multi-line browser heredoc batch.
+enum BrowserBatchStep: Equatable {
+    case browser(BrowserAction)
+    case end
+}
+
 /// Parses and executes `computer browsers`, `computer tabs`, and `computer tab ...` commands.
 struct BrowserCommand {
     let output: Output
@@ -36,6 +42,124 @@ struct BrowserCommand {
             }
             return 0
         }
+    }
+
+    /// Executes a multi-line browser heredoc batch over one persistent host connection, stopping
+    /// at the first error and printing the final step's output.
+    static func runBatch(
+        output: Output, shell: AgentShell, deadline: Deadline, session: SessionKey?, steps: [BrowserBatchStep]
+    ) async -> Int32 {
+        guard let app = AppInstall.enclosingThisExecutable() else { return output.fail(HostClient.notInsideApp) }
+        let connection: HostConnection
+        switch await HostClient(app: app, deadline: deadline, shell: shell).connect() {
+        case .success(let connected): connection = connected
+        case .failure(let problem): return output.fail(problem)
+        }
+        var lastBrowserReply: BrowserReply?
+        var lastEndReply: EndReply?
+        for step in steps {
+            switch step {
+            case .browser(let action):
+                let request = BrowserRequest(
+                    session: session?.rawValue,
+                    shell: shell,
+                    deadline: deadline.earlier(by: Timing.replyGrace),
+                    action: action)
+                switch connection.call(.browser(request), expecting: BrowserReply.self, deadline: deadline) {
+                case .failure(let problem):
+                    return output.fail(problem)
+                case .success(let reply):
+                    if let problem = reply.problem {
+                        return output.fail(problem)
+                    }
+                    lastBrowserReply = reply
+                    lastEndReply = nil
+                }
+            case .end:
+                switch connection.call(.end(EndRequest(session: session)), expecting: EndReply.self, deadline: deadline)
+                {
+                case .failure(let problem):
+                    return output.fail(problem)
+                case .success(let reply):
+                    lastEndReply = reply
+                }
+            }
+        }
+        if let lastEndReply, lastBrowserReply == nil || output.json {
+            output.result(lastEndReply, text: lastEndReply.output)
+        } else if let lastBrowserReply, output.json || !lastBrowserReply.output.isEmpty {
+            output.result(lastBrowserReply, text: lastBrowserReply.output)
+        } else if let lastEndReply, !lastEndReply.output.isEmpty {
+            output.result(lastEndReply, text: lastEndReply.output)
+        }
+        return 0
+    }
+
+    static func isBrowserBatch(_ batch: String) -> Bool {
+        let lines =
+            batch
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        guard let first = lines.first else { return false }
+        let verb = first.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        return verb == "tab" || verb == "tabs" || verb == "browsers"
+    }
+
+    static func parseBatch(_ batch: String) -> Result<[BrowserBatchStep], Problem> {
+        let lines =
+            batch
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        guard !lines.isEmpty else {
+            return .failure(CommandParser.invalid("The batch is empty, so nothing ran."))
+        }
+        var steps: [BrowserBatchStep] = []
+        for line in lines {
+            let tokens = tokenizeLine(line)
+            guard let verb = tokens.first else { continue }
+            if verb == "end" {
+                guard tokens.count == 1 else {
+                    return .failure(CommandParser.invalid("`end` takes no arguments, so nothing ran."))
+                }
+                steps.append(.end)
+                continue
+            }
+            switch parse(verb: verb, args: Array(tokens.dropFirst())) {
+            case .failure(let problem): return .failure(problem)
+            case .success(let action): steps.append(.browser(action))
+            }
+        }
+        return .success(steps)
+    }
+
+    private static func tokenizeLine(_ line: String) -> [String] {
+        var tokens: [String] = []
+        var current = ""
+        var quote: Character?
+        var escaping = false
+        for ch in line {
+            if escaping {
+                current.append(ch)
+                escaping = false
+            } else if ch == "\\", quote != "'" {
+                escaping = true
+            } else if let q = quote {
+                if ch == q { quote = nil } else { current.append(ch) }
+            } else if ch == "\"" || ch == "'" {
+                quote = ch
+            } else if ch.isWhitespace {
+                if !current.isEmpty {
+                    tokens.append(current)
+                    current = ""
+                }
+            } else {
+                current.append(ch)
+            }
+        }
+        if !current.isEmpty { tokens.append(current) }
+        return tokens
     }
 
     /// Parses `browsers`, `tabs`, or `tab ...` CLI arguments into a typed `BrowserAction`.

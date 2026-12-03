@@ -23,6 +23,8 @@ struct Invocation: Equatable {
         case forget
         /// `browsers`, `tabs`, or `tab ...`.
         case browser(BrowserAction)
+        /// Multi-line heredoc batch of browser commands (`tab ...`, optional `end`).
+        case browserBatch([BrowserBatchStep])
     }
 
     /// `computer` alone (with nothing on stdin) and `--help` print help. For `js`, `stdin` is the code
@@ -52,6 +54,9 @@ struct Invocation: Equatable {
         if help { return .success(Invocation(command: .help, json: json)) }
         guard let verb = words.first else {
             guard let batch else { return .success(Invocation(command: .help, json: json)) }
+            if BrowserCommand.isBrowserBatch(batch) {
+                return BrowserCommand.parseBatch(batch).map { Invocation(command: .browserBatch($0), json: json) }
+            }
             return CommandParser.parseBatch(batch).map { Invocation(command: .run($0), json: json) }
         }
         switch verb {
