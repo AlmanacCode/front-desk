@@ -51,6 +51,8 @@ public enum ScriptOperation: Sendable, Equatable, Codable {
     case windows
     /// `computer.end()`.
     case end
+    /// `computer.browsers()`, `computer.tabs()`, `computer.tab(...)`, and `tab.*` calls.
+    case browser(action: BrowserAction, emit: Bool)
 }
 
 public enum ScriptAnswer: Sendable, Equatable, Codable {
@@ -68,6 +70,7 @@ public enum ScriptValue: Sendable, Equatable, Codable {
     case titles(titles: [String])
     case screenshot(file: ScreenshotFile)
     case image(jpeg: String)
+    case json(value: JSONValue, text: String)
 }
 
 /// An emitted screenshot, with bytes for MCP and a cache path for shell callers.

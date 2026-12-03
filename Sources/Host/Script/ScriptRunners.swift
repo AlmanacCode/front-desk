@@ -16,6 +16,7 @@ import Wire
 actor ScriptRunners {
     private let executable: URL
     private let stops: StopSwitch
+    private let browser: BrowserDesk?
     private var runners: [SessionKey: Entry] = [:]
     /// Why each session's variables went away, until its next `js` call says so.
     private var resets: [SessionKey: ScriptReset] = [:]
@@ -31,10 +32,11 @@ actor ScriptRunners {
     /// restarted host can tell the agent they are gone.
     static let marker = "variables"
 
-    init(executable: URL, stops: StopSwitch, restarted: Set<String> = []) {
+    init(executable: URL, stops: StopSwitch, restarted: Set<String> = [], browser: BrowserDesk? = nil) {
         self.executable = executable
         self.stops = stops
         self.restarted = restarted
+        self.browser = browser
     }
 
     /// Runs `code` in the session's runner and renders the whole `js` output.
@@ -120,7 +122,20 @@ actor ScriptRunners {
             exchange: while let line = await runner.next() {
                 switch line {
                 case .call(let request):
-                    let answer = await call.serve(request, &run)
+                    let answer: ScriptAnswer
+                    if case .browser(let action, let emit) = request.operation, let browser {
+                        let reply = await browser.run(action, session: call.session, agent: call.agent)
+                        if let problem = reply.problem {
+                            answer = .failed(problem: problem)
+                        } else {
+                            if emit && !reply.output.isEmpty { call.console(reply.output, &run) }
+                            answer = .done(
+                                value: .json(value: reply.data ?? .null, text: reply.output),
+                                printed: emit && !reply.output.isEmpty)
+                        }
+                    } else {
+                        answer = await call.serve(request, &run)
+                    }
                     guard await runner.send(.answer(answer: answer)) else { break exchange }
                 case .console(let text):
                     call.console(text, &run)

@@ -109,7 +109,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         // Read before the caches are cleared at launch: which sessions had JavaScript variables.
         scripts = ScriptRunners(
             executable: Bundle.main.bundleURL.appending(path: "Contents/Helpers/computer-use-script"), stops: stops,
-            restarted: SessionCaches.marked(paths.sessionCaches, file: ScriptRunners.marker))
+            restarted: SessionCaches.marked(paths.sessionCaches, file: ScriptRunners.marker), browser: browserDesk)
         let shortcut = hotKeys.state(.stop)
         let awake = awake
         doctor = Doctor(

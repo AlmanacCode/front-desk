@@ -68,6 +68,7 @@ final class ScriptBridge {
         var titles: [String]?
         var screenshot: ScreenshotFile?
         var jpeg: String?
+        var data: JSONValue?
         var none: Bool?
         var error: Failure?
 
@@ -82,6 +83,9 @@ final class ScriptBridge {
             case .titles(let titles): self.titles = titles
             case .screenshot(let file): screenshot = file
             case .image(let jpeg): self.jpeg = jpeg
+            case .json(let json, let text):
+                self.data = json
+                self.text = text
             }
         }
 

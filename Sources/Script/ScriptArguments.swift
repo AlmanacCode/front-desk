@@ -15,6 +15,9 @@ enum ScriptArguments {
     > {
         let parsed = Parsed(method: method, arguments: arguments)
         if app == nil {
+            if method.hasPrefix("browser.") {
+                return browserOperation(method, arguments)
+            }
             switch method {
             case "app":
                 return parsed.text(0, "a name such as \"TextEdit\"").flatMap { name in

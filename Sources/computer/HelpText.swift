@@ -106,6 +106,10 @@ enum HelpText {
           js --reset               forget your variables (apps and windows stay as they are)
           computer.app(name)       print the window like `app`; return an app
           computer.apps()          return [{name, bundleId, running, windows, protected}]
+          computer.browsers()      return connected browser profiles [{id, browser, profile, tabCount}]
+          computer.tabs(profile)   return open browser tabs; computer.tab(idOrUrl, {profile, foreground})
+                                   returns a tab with state, find, screenshot, click, set, type, key,
+                                   scroll, drag, upload, goto, eval, selection, webmcp, focus, close
           app.state()              print what changed and return it ({full: true},
                                    {screenshot: true}; {emit: false} returns without printing)
           app.find(words)          return every matching element; app.elements(): all of them.
