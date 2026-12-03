@@ -3,9 +3,9 @@
 
 /// The apps agents never operate, read or not. Three tiers:
 ///
-/// - `builtIn`: Front Desk itself, terminals, code editors and agent apps, and the macOS
-///   processes that ask for passwords and consent. An agent in any of these could approve its own
-///   actions or read what it should not, so the user cannot remove them.
+/// - `builtIn`: Front Desk itself and the macOS processes that ask for passwords and consent.
+///   An agent in any of these could approve its own OS prompts or alter Front Desk itself, so
+///   the user cannot remove them.
 /// - `byDefault`: password managers, Keychain Access, iPhone Mirroring and System Settings. Out
 ///   from the start; the user may let agents in, one listing at a time.
 /// - `chosen`: apps the user added.
@@ -27,8 +27,8 @@ public struct ProtectedApps: Sendable, Equatable {
         case chosen
     }
 
-    /// One listing: an app, or a family of apps that share a bundle ID prefix (`com.openai.codex*`
-    /// covers its beta and nightly builds).
+    /// One listing: an app, or a family of apps that share a bundle ID prefix (`com.1password.*`
+    /// covers its variants).
     public struct Listing: Sendable, Equatable, Identifiable {
         /// Stable across releases: the user's choices name entries by it.
         public let id: String
@@ -118,31 +118,8 @@ public struct ProtectedApps: Sendable, Equatable {
         choices.added.removeAll { $0.bundleID == bundleID }
     }
 
-    /// Kept out always. Bundle IDs as each app ships them; a test checks every listing.
+    /// Kept out always. Bundle IDs as macOS ships them; a test checks every listing.
     public static let builtIn: [Listing] = [
-        Listing(id: "terminal", name: "Terminal", bundleIDs: ["com.apple.Terminal"], tier: .builtIn),
-        Listing(id: "iterm2", name: "iTerm2", bundleIDs: ["com.googlecode.iterm2"], tier: .builtIn),
-        Listing(id: "ghostty", name: "Ghostty", bundleIDs: ["com.mitchellh.ghostty"], tier: .builtIn),
-        Listing(id: "warp", name: "Warp", bundleIDs: ["dev.warp.Warp*"], tier: .builtIn),
-        Listing(id: "alacritty", name: "Alacritty", bundleIDs: ["org.alacritty"], tier: .builtIn),
-        Listing(id: "kitty", name: "kitty", bundleIDs: ["net.kovidgoyal.kitty"], tier: .builtIn),
-        Listing(id: "hyper-terminal", name: "Hyper", bundleIDs: ["co.zeit.hyper"], tier: .builtIn),
-        Listing(id: "wezterm", name: "WezTerm", bundleIDs: ["com.github.wez.wezterm"], tier: .builtIn),
-        Listing(id: "tabby", name: "Tabby", bundleIDs: ["org.tabby"], tier: .builtIn),
-        Listing(id: "rio", name: "Rio", bundleIDs: ["com.raphaelamorim.rio"], tier: .builtIn),
-        Listing(id: "wave", name: "Wave", bundleIDs: ["dev.commandline.waveterm"], tier: .builtIn),
-        Listing(id: "cmux", name: "cmux", bundleIDs: ["com.cmuxterm.app"], tier: .builtIn),
-        Listing(id: "t3code", name: "T3 Code", bundleIDs: ["com.t3tools.t3code*"], tier: .builtIn),
-        Listing(id: "cursor", name: "Cursor", bundleIDs: ["com.todesktop.230313mzl4w4u92"], tier: .builtIn),
-        Listing(id: "vscode", name: "Visual Studio Code", bundleIDs: ["com.microsoft.VSCode*"], tier: .builtIn),
-        Listing(id: "windsurf", name: "Windsurf", bundleIDs: ["com.exafunction.windsurf*"], tier: .builtIn),
-        Listing(id: "zed", name: "Zed", bundleIDs: ["dev.zed.Zed*"], tier: .builtIn),
-        Listing(id: "claude", name: "Claude", bundleIDs: ["com.anthropic.claudefordesktop*"], tier: .builtIn),
-        Listing(id: "chatgpt", name: "ChatGPT", bundleIDs: ["com.openai.chat*", "com.openai.codex*"], tier: .builtIn),
-        Listing(id: "antigravity", name: "Antigravity", bundleIDs: ["com.google.antigravity*"], tier: .builtIn),
-        Listing(
-            id: "almanac", name: "Almanac", bundleIDs: ["com.usealmanac.desktop*", "org.openalmanac.gui"],
-            tier: .builtIn),
         Listing(
             id: "security-agent", name: "macOS security prompts", bundleIDs: ["com.apple.SecurityAgent"], tier: .builtIn
         ),

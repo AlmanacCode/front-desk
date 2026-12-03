@@ -13,16 +13,9 @@ struct ProtectedAppsTests {
         (apps ?? self.apps).listing(for: bundleID)?.tier
     }
 
-    /// Bundle IDs as these apps ship, read from installed copies where one was at hand.
+    /// Bundle IDs that are always protected (Front Desk itself and macOS OS security prompts).
     @Test(arguments: [
         "com.usealmanac.computeruse", "com.usealmanac.computeruse.dev",
-        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
-        "org.alacritty", "net.kovidgoyal.kitty", "co.zeit.hyper", "com.github.wez.wezterm", "org.tabby",
-        "com.raphaelamorim.rio", "dev.commandline.waveterm", "com.cmuxterm.app",
-        "com.t3tools.t3code", "com.t3tools.t3code.helper", "com.todesktop.230313mzl4w4u92", "com.microsoft.VSCode",
-        "com.microsoft.VSCodeInsiders", "com.exafunction.windsurf", "dev.zed.Zed", "dev.zed.Zed-Preview",
-        "com.anthropic.claudefordesktop", "com.openai.chat", "com.openai.codex", "com.openai.codex.beta",
-        "com.google.antigravity", "com.usealmanac.desktop",
         "com.apple.SecurityAgent", "com.apple.UserNotificationCenter", "com.apple.LocalAuthenticationRemoteService",
         "com.apple.LocalAuthentication.UIAgent", "com.apple.loginwindow",
     ])
@@ -39,10 +32,11 @@ struct ProtectedAppsTests {
         #expect(tier(bundleID) == .byDefault)
     }
 
-    @Test func everydayAppsAndOurPracticeAppAreFine() {
+    @Test func everydayAppsAndDeveloperAppsAreFine() {
         for bundleID in [
             "com.apple.TextEdit", "com.apple.Notes", "com.tinyspeck.slackmacgap", "com.usealmanac.computeruse.practice",
-            "com.s.hyper",
+            "com.s.hyper", "com.openai.chat", "com.openai.codex", "com.anthropic.claudefordesktop",
+            "com.apple.Terminal", "com.microsoft.VSCode", "com.t3tools.t3code",
         ] {
             #expect(tier(bundleID) == nil, "\(bundleID)")
         }
@@ -51,9 +45,9 @@ struct ProtectedAppsTests {
     @Test func theUserLetsADefaultInButNeverOneThatIsAlwaysOut() {
         var apps = apps
         apps.allow("system-settings")
-        apps.allow("terminal")
+        apps.allow("security-agent")
         #expect(tier("com.apple.systempreferences", in: apps) == nil)
-        #expect(tier("com.apple.Terminal", in: apps) == .builtIn)
+        #expect(tier("com.apple.SecurityAgent", in: apps) == .builtIn)
         apps.keepOut("system-settings")
         #expect(tier("com.apple.systempreferences", in: apps) == .byDefault)
     }
@@ -61,7 +55,7 @@ struct ProtectedAppsTests {
     @Test func theUserAddsAndRemovesApps() throws {
         var apps = apps
         apps.add(ProtectedApps.ChosenApp(bundleID: "com.bank.app", name: "Bank"))
-        apps.add(ProtectedApps.ChosenApp(bundleID: "com.apple.Terminal", name: "Terminal"))
+        apps.add(ProtectedApps.ChosenApp(bundleID: "com.apple.SecurityAgent", name: "SecurityAgent"))
         #expect(apps.choices.added.map(\.bundleID) == ["com.bank.app"])
         #expect(throws: SessionError.appProtected(app: "Bank")) {
             try apps.check(App(pid: 9, name: "Bank", bundleID: "com.bank.app"))
