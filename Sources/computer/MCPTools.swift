@@ -8,13 +8,16 @@ enum MCPTools {
         tool(
             "js",
             """
-            Operate Mac apps in a persistent JavaScript session. Start with cua.getApp(name) or cua.listApps().
-            Batch known actions, then read app.getAXState() and verify the result. Prefer IDs from the latest tree.
-            Use app.getScreenshot() for pixels. Do not sleep. Reads emit by default. Silence them with {emit:false}
-            or write your own text with nodeRepl.write(value).
+            Operate Mac apps and background Chrome tabs in a persistent JavaScript session.
+            Apps: cua.getApp(name) or cua.listApps(). Batch known actions, then read app.getAXState() and verify.
+            Browser tabs (true background tabs across signed-in Chrome profiles, zero focus steal):
+            computer.browsers(), computer.tabs(), computer.newTab(url, {profile}), computer.tab(tabId).
+            Tab methods: state/getAXState, find(words), click(id|[x,y]), set/setValue(id, text),
+            type/typeText(text), key/pressKey(keys), upload(id, path), goto(url), screenshot/getScreenshot(),
+            eval(expr), close().
 
-            Actions: click(id or [x,y], options?), typeText(text), pressKey(key), setValue(id, text),
-            selectText(id, text, options?), scroll(id or [x,y], direction, pages?), performSecondaryAction(id, action).
+            Prefer IDs from the latest tree. Use screenshot() for pixels. Do not sleep. Reads emit by default;
+            silence them with {emit:false} or write text with nodeRepl.write(value).
             """,
             properties: [
                 "code": .object([

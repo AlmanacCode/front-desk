@@ -10,6 +10,7 @@ enum BrowserProfileDiscovery {
     struct Identity: Sendable, Equatable {
         let browser: String
         let profile: String
+        let directory: String
     }
 
     private struct LocalState: Decodable {
@@ -74,39 +75,72 @@ enum BrowserProfileDiscovery {
         let matched = knownBrowsers.first { parentPath.contains($0.matchToken) }
         let browserName = matched?.displayName ?? "Chrome"
         guard let rel = matched?.userDataRelativePath else {
-            return Identity(browser: browserName, profile: "Default")
+            return Identity(browser: browserName, profile: "Default", directory: "Default")
         }
         let userData = home.appending(path: rel, directoryHint: .isDirectory)
-        let profileDir = detectProfileDirectory(userData: userData)
-        let label = resolveProfileLabel(userData: userData, directory: profileDir)
-        return Identity(browser: browserName, profile: label)
+        let profileDir =
+            detectProfileDirectory(userData: userData) ?? detectExtensionProfileDirectory(userData: userData)
+        let resolved = resolveProfile(userData: userData, directory: profileDir)
+        return Identity(browser: browserName, profile: resolved.label, directory: resolved.directory)
     }
 
     /// Reads Chrome's `Local State` to turn a directory name like `Profile 1` into its human name.
-    static func resolveProfileLabel(userData: URL, directory: String?) -> String {
+    static func resolveProfile(userData: URL, directory: String?) -> (label: String, directory: String) {
         let localStateURL = userData.appending(path: "Local State")
+        let fallbackDir = directory ?? "Default"
         let decoded: LocalState
         do {
             let data = try Data(contentsOf: localStateURL)
             decoded = try JSONDecoder().decode(LocalState.self, from: data)
         } catch {
-            return directory ?? "Default"
+            return (fallbackDir, fallbackDir)
         }
         guard let cache = decoded.profile?.infoCache else {
-            return directory ?? "Default"
+            return (fallbackDir, fallbackDir)
         }
         let key = directory ?? decoded.profile?.lastUsed ?? "Default"
-        guard let entry = cache[key] else { return key }
+        guard let entry = cache[key] else { return (key, key) }
         let name = entry.name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let gaia = entry.gaiaName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let name, !name.isEmpty, let gaia, !gaia.isEmpty, !name.contains("—"),
-            name.lowercased() != gaia.lowercased()
-        {
-            return "\(name) — \(gaia)"
+        if let name, !name.isEmpty, let gaia, !gaia.isEmpty, !name.contains("—") {
+            let lowerName = name.lowercased()
+            let gaiaWords = gaia.lowercased().split(separator: " ").map(String.init)
+            let overlaps =
+                lowerName == gaia.lowercased() || gaiaWords.contains { $0.count >= 3 && lowerName.contains($0) }
+            if !overlaps {
+                return ("\(name) — \(gaia)", key)
+            }
         }
-        if let name, !name.isEmpty { return name }
-        if let gaia, !gaia.isEmpty { return gaia }
-        return key
+        if let name, !name.isEmpty { return (name, key) }
+        if let gaia, !gaia.isEmpty { return (gaia, key) }
+        return (key, key)
+    }
+
+    /// Finds profile directories in `userData` where Front Desk's extension is installed. When
+    /// only one profile has the extension, this identifies it unambiguously even if Chrome's
+    /// `last_used` points at another profile.
+    private static func detectExtensionProfileDirectory(userData: URL) -> String? {
+        let fm = FileManager.default
+        let entries: [URL]
+        do {
+            entries = try fm.contentsOfDirectory(
+                at: userData, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
+        } catch {
+            return nil
+        }
+        let extID = BrowserIdentity.extensionID
+        var matches: [String] = []
+        for entry in entries {
+            let name = entry.lastPathComponent
+            guard name == "Default" || name.hasPrefix("Profile ") else { continue }
+            let prefs = entry.appending(path: "Preferences")
+            guard let data = fm.contents(atPath: prefs.path(percentEncoded: false)),
+                let text = String(data: data, encoding: .utf8),
+                text.contains(extID)
+            else { continue }
+            matches.append(name)
+        }
+        return matches.count == 1 ? matches[0] : nil
     }
 
     /// Attempts to infer the profile directory from the current working directory or environment.

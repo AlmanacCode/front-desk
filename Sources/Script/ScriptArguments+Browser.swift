@@ -178,6 +178,9 @@ extension ScriptArguments {
     private static func parseBrowserTarget(_ value: JSONValue?) -> Target? {
         guard let value else { return nil }
         if let n = value.numberValue { return .element(id: ElementID(Int(n))) }
+        if let s = value.stringValue, let n = Int(s.trimmingCharacters(in: .whitespaces)) {
+            return .element(id: ElementID(n))
+        }
         if let obj = dict(value), let n = obj["id"]?.numberValue { return .element(id: ElementID(Int(n))) }
         if let pt = parseBrowserPoint(value) { return .point(at: pt) }
         return nil

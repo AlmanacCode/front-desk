@@ -101,16 +101,18 @@ When Chrome has the Front Desk extension connected, work directly in real backgr
 all signed-in profiles without touching the user's active tab, window, or mouse:
 
 - `computer browsers` lists connected profiles (`chrome:Profile 1`, `chrome:Default`, …).
-- `computer tabs [--profile <id>]` lists open tabs with their IDs (`<profile>:<tabId>`).
+- `computer tabs [--profile <id>]` lists open tabs with their IDs (`<tabId>`).
 - `computer tab new <url> [--profile <id>]` opens a new background tab and prints its accessibility tree.
 - `computer tab <tabId> state [--full]`, `click <ref|x,y>`, `set <ref> <text>`, `type <text>`,
-  `key <keys>`, `scroll <direction> [pages]`, `navigate <url>`, `upload <ref> <path>`,
+  `key <keys>`, `scroll <ref|x,y> <direction> [pages]`, `goto <url>`, `upload <ref> <path>`,
   `screenshot`, `eval <js>`, `webmcp [tool] [json]`, `close`.
+- Batch multiple `tab <tabId> ...` commands in a single `computer <<'EOF'` heredoc (or in `computer js`)
+  for speed.
 - Tabs return compact accessibility diffs (`~` changed, `+` added, `Removed IDs`) just like native
   apps. Actions on banking, password-manager, or Chrome internal pages are refused unless allowed.
-- In `computer js`, use `computer.browsers()`, `computer.tabs()`, `computer.newTab(url)` and
-  `computer.tab(id)` (`state`, `find`, `elements`, `click`, `set`, `type`, `key`, `scroll`,
-  `navigate`, `upload`, `screenshot`, `eval`, `webmcp`, `close`).
+- In `computer js`, use `computer.browsers()`, `computer.tabs()`, `computer.newTab(url, {profile})`
+  and `computer.tab(id)` (`state`, `find`, `click`, `set`, `type`, `key`, `scroll`,
+  `goto`, `upload`, `screenshot`, `eval`, `webmcp`, `close`).
 
 ## Code mode: `computer js`
 

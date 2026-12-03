@@ -52,8 +52,13 @@ actor BrowserDesk {
         let descriptor: Descriptor
         var browser: String = "Chrome"
         var profile: String = "Default"
+        var directory: String = "Default"
         var fileAccessAllowed = false
         var tabs: [BrowserTabInfo] = []
+
+        var slug: String {
+            "\(browser.lowercased()):\(directory)"
+        }
 
         init(key: String, descriptor: Descriptor) {
             self.key = key
@@ -193,6 +198,7 @@ actor BrowserDesk {
             guard let link = links[profileKey] else { return }
             if case .string(let browser) = dict["browser"], !browser.isEmpty { link.browser = browser }
             if case .string(let profile) = dict["profile"], !profile.isEmpty { link.profile = profile }
+            if case .string(let dir) = dict["profileDirectory"], !dir.isEmpty { link.directory = dir }
             if case .bool(let allowed) = dict["fileAccessAllowed"] { link.fileAccessAllowed = allowed }
             updateTabs(for: profileKey, from: decoded)
             Log.ui.info(
@@ -293,10 +299,15 @@ actor BrowserDesk {
         guard let filter, !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return Array(links.keys)
         }
-        let needle = filter.lowercased()
+        let needle = filter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let exact = links.values.filter {
+            $0.slug.lowercased() == needle || $0.directory.lowercased() == needle
+                || $0.profile.lowercased() == needle || $0.key.lowercased() == needle
+        }
+        if !exact.isEmpty { return exact.map(\.key) }
         return links.values.filter {
-            $0.profile.lowercased().contains(needle) || $0.browser.lowercased().contains(needle)
-                || $0.key.lowercased() == needle
+            $0.slug.lowercased().contains(needle) || $0.directory.lowercased().contains(needle)
+                || $0.profile.lowercased().contains(needle) || $0.browser.lowercased().contains(needle)
         }.map(\.key)
     }
 
