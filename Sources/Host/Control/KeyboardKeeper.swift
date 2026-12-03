@@ -56,12 +56,14 @@ final class KeyboardKeeper: Sendable {
     }
 
     private let senses: Senses
+    private let shield: FocusShield?
     private let onReport: @Sendable (Report) -> Void
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let queue = DispatchQueue(label: "keyboard keeper", qos: .userInteractive)
 
-    init(senses: Senses, onReport: @escaping @Sendable (Report) -> Void) {
+    init(senses: Senses, shield: FocusShield? = nil, onReport: @escaping @Sendable (Report) -> Void) {
         self.senses = senses
+        self.shield = shield
         self.onReport = onReport
     }
 
@@ -88,6 +90,7 @@ final class KeyboardKeeper: Sendable {
         state.withLock { state in
             for pid in targets { state.watched[pid] = until }
         }
+        shield?.watch(targets, until: until)
         return await now()
     }
 
@@ -178,6 +181,7 @@ final class KeyboardKeeper: Sendable {
     /// Stop: ends every call in flight, and gives the keyboard back to the app in front if it is
     /// anywhere else.
     func stop() {
+        shield?.clearWatched()
         queue.async { [self] in
             Task {
                 await senses.cancelEngine()

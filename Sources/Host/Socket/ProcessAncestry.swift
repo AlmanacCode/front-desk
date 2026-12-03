@@ -80,6 +80,12 @@ enum ProcessAncestry {
         pid > 0 && bsdInfo(pid) != nil
     }
 
+    /// The immediate parent pid of `pid`, if the process is running.
+    static func parentProcess(_ pid: Int32) -> Int32? {
+        guard pid > 0, let info = bsdInfo(pid) else { return nil }
+        return Int32(info.pbi_ppid)
+    }
+
     private static func bsdInfo(_ pid: pid_t) -> proc_bsdinfo? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
