@@ -22,7 +22,7 @@ struct TripView: View {
         VStack(spacing: 0) {
             NameTag(spots: Self.spots(stamps: setup.stamps), width: 300)
                 .scaleEffect(0.86, anchor: .top)
-                .frame(height: 126, alignment: .top)
+                .frame(height: 146, alignment: .top)
             VStack(spacing: 8) {
                 TripWords.title(setup.current)
                     .font(Ink.display(26))

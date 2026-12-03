@@ -255,6 +255,9 @@ extension Call {
             let released = try await sessions.end(session, agent: agent, at: clock.now()).map(\.name)
             run.script.printed.append(Sessions.releaseText(released))
             return .done(value: .none, printed: true)
+        case .browser:
+            return .failed(
+                problem: Problem(.appNotFound, detail: "Browser control is unavailable in this host instance."))
         }
     }
 

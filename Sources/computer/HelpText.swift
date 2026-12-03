@@ -23,6 +23,19 @@ enum HelpText {
                                    Agents are kept out of apps marked (protected).
           window <title>           switch to a matching window across the app's processes
 
+        Browser tabs (zero-flag multi-profile Chrome/Brave/Edge/Arc, runs in background)
+          browsers                 list connected browser profiles and upload readiness
+          tabs [--profile name]    list open tabs across connected browser profiles
+          tab new <url> [--profile name] [--foreground]
+                                   open a background tab (grouped under Front Desk) and print state
+          tab <id> [--profile name]
+                                   select an open tab and print its state
+          tab [id] state [--full] [--screenshot] · find <words> · screenshot [--out file]
+          tab [id] click <id|x,y> · set <id> <text> · type <text> · paste <text> · key <keys>
+          tab [id] scroll <id|x,y> <dir> [pages] · drag <x,y> <x,y> · upload <id|x,y> <file...>
+          tab [id] goto <url> · back · forward · reload · eval <js> · selection · webmcp [tool json]
+          tab [id] focus · close · detach
+
         Read
           state                    what changed since your last output
           state --full             the whole tree again (IDs stay the same) and the app's
@@ -93,6 +106,10 @@ enum HelpText {
           js --reset               forget your variables (apps and windows stay as they are)
           computer.app(name)       print the window like `app`; return an app
           computer.apps()          return [{name, bundleId, running, windows, protected}]
+          computer.browsers()      return connected browser profiles [{id, browser, profile, tabCount}]
+          computer.tabs(profile)   return open browser tabs; computer.tab(idOrUrl, {profile, foreground})
+                                   returns a tab with state, find, screenshot, click, set, type, key,
+                                   scroll, drag, upload, goto, eval, selection, webmcp, focus, close
           app.state()              print what changed and return it ({full: true},
                                    {screenshot: true}; {emit: false} returns without printing)
           app.find(words)          return every matching element; app.elements(): all of them.

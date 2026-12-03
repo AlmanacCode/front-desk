@@ -18,6 +18,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
     private let stops: StopSwitch
     private let sessions: Sessions
     private let tap: UserActivityTap
+    private let shield: FocusShield
     private let keeper: KeyboardKeeper
     private let model: HostModel
     private let hotKeys: HotKeys
@@ -35,6 +36,9 @@ final class HostApp: NSObject, NSApplicationDelegate {
     /// Why this copy started, read while the event that opened the app is current.
     private var launch = SetupLaunch.user
     private var liveView: LiveView?
+    private var browserLive: BrowserLiveDeck?
+    private let browserDesk: BrowserDesk
+    private var browserSocket: BrowserSocket?
     private var askDesk: AskDesk?
     private let askNotices = AskNotices()
     /// Nil in development builds, which have no appcast.
@@ -72,32 +76,40 @@ final class HostApp: NSObject, NSApplicationDelegate {
             running: { ProcessAncestry.isRunning($0) })
         self.stops = stops
         self.sessions = sessions
+        let shield = FocusShield()
+        self.shield = shield
         let keeper = KeyboardKeeper(
-            senses: Self.senses(engine: engine),
+            senses: Self.senses(engine: engine, shield: shield),
+            shield: shield,
             onReport: { report in
                 Task { @MainActor in model.keyboard(elsewhere: !report.returned) }
                 guard report.why == .personActed, !report.from.isEmpty else { return }
                 Task { await sessions.pause(holding: report.from, at: .now) }
             })
         self.keeper = keeper
-        front = FrontKeeper(keyboard: keeper)
+        front = FrontKeeper(keyboard: keeper, shield: shield)
         // The person's key press into an app an agent used means their keyboard went there.
         tap = UserActivityTap(onUserInput: { typing, target in
             keeper.personActed(typing: typing, target: target)
         })
+        let browserDesk = BrowserDesk(stops: stops, caches: paths.sessionCaches)
+        self.browserDesk = browserDesk
         stopAll = {
             let marks = stops.stopAll(at: .now)
             Log.sessions.notice("The user stopped all agents (\(marks.count, privacy: .public) sessions)")
-            // Everything Front Desk holds goes at once: the calls in flight and the keyboard.
+            // Everything Front Desk holds goes at once: the calls in flight, browser debuggers and the keyboard.
             keeper.stop()
-            Task { await sessions.stopped(marks, at: .now) }
+            Task {
+                await browserDesk.detachAll()
+                await sessions.stopped(marks, at: .now)
+            }
         }
         hotKeys = HotKeys(stop: stopAll)
         instructions = AppInstructions(folder: Bundle.main.bundleURL.appending(path: "Contents/Resources/instructions"))
         // Read before the caches are cleared at launch: which sessions had JavaScript variables.
         scripts = ScriptRunners(
             executable: Bundle.main.bundleURL.appending(path: "Contents/Helpers/computer-use-script"), stops: stops,
-            restarted: SessionCaches.marked(paths.sessionCaches, file: ScriptRunners.marker))
+            restarted: SessionCaches.marked(paths.sessionCaches, file: ScriptRunners.marker), browser: browserDesk)
         let shortcut = hotKeys.state(.stop)
         let awake = awake
         doctor = Doctor(
@@ -107,6 +119,9 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 Doctor.safety(
                     shortcut: shortcut, tap: tap, mac: MacStatus.current(), keyboard: await keeper.state(),
                     displayAwake: await awake.isHolding)
+            },
+            browserProfiles: { [browserDesk] in
+                await browserDesk.connectedProfiles()
             })
     }
 
@@ -130,6 +145,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         let setup = Setup(supportDirectory: paths.supportDirectory)
         let gate = SetupGate(setup: setup, card: card)
         self.setup = setup
+        startBrowserDesk()
         startSocket(setup: setup, access: .gate(gate))
         if socket != nil { Updates.clearMarker(paths.updatingMarker) }
         let menu = StatusMenu(
@@ -191,6 +207,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         }
         setup.closedUnfinished = { gate.declined() }
         setup.menuItem = { [weak menu] in (menu?.seenFrame, menu?.notched ?? false) }
+        setup.readBrowsers = { [browserDesk] in await browserDesk.connectedProfiles() }
         observers.append(
             NotificationCenter.default.addObserver(forName: HotKeys.menuPressed, object: nil, queue: .main) {
                 [weak menu] _ in
@@ -255,8 +272,11 @@ final class HostApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Task { [engine, keeper] in
+        shield.end()
+        let browser = browserDesk
+        Task { [engine, keeper, browser] in
             // The keyboard is the person's before Front Desk goes, wherever an input left it.
+            await browser.detachAll()
             let focus = await keeper.now()
             if !focus.isWithFront { _ = await keeper.giveBack(to: focus, .stop) }
             await engine.shutdown()
@@ -268,7 +288,9 @@ final class HostApp: NSObject, NSApplicationDelegate {
     /// Keeps the activity tap and the menu glyph in line with the switches. Runs every sweep, after
     /// the sessions released idle apps and lifted Stops whose agent went quiet.
     private func refreshSwitches(at now: ContinuousClock.Instant) {
-        tap.refresh(trusted: AXIsProcessTrusted(), at: now)
+        let trusted = AXIsProcessTrusted()
+        tap.refresh(trusted: trusted, at: now)
+        shield.refresh(trusted: trusted)
         let switches = Permissions.status()
         model.update(switches)
         liveView?.screenAccess = setup?.decision.allowsScreen == true
@@ -334,7 +356,11 @@ final class HostApp: NSObject, NSApplicationDelegate {
         // Other agents' calls keep running; the screen and the keyboard are the person's again.
         keeper.release()
         Log.sessions.notice("The user stopped one agent")
-        Task { [sessions] in await sessions.stopped([mark], at: .now) }
+        let browser = browserDesk
+        Task { [sessions, browser] in
+            await browser.release(session: session)
+            await sessions.stopped([mark], at: .now)
+        }
     }
 
     /// The activity tap replaces itself whenever an Accessibility switch changes, and its test key
@@ -344,8 +370,9 @@ final class HostApp: NSObject, NSApplicationDelegate {
         // macOS skips the notification, and catches changes to Screen Recording.
         let changed = DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name("com.apple.accessibility.api"), object: nil, queue: .main
-        ) { [weak self, tap] _ in
+        ) { [weak self, tap, shield] _ in
             tap.end()
+            shield.end()
             MainActor.assumeIsolated {
                 self?.setup?.permissionChanged(.accessibility)
                 self?.refreshSwitches(at: .now)
@@ -358,13 +385,15 @@ final class HostApp: NSObject, NSApplicationDelegate {
     }
 
     /// What the keyboard keeper reads and does on this Mac.
-    private static func senses(engine: any Engine) -> KeyboardKeeper.Senses {
+    private static func senses(engine: any Engine, shield: FocusShield) -> KeyboardKeeper.Senses {
         KeyboardKeeper.Senses(
             read: { KeyboardReading.now() },
             activate: { pid in
                 // Without "all windows": only the app's key window comes forward, and it takes the
                 // keyboard back from a panel that held it while the app stayed in front.
-                _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+                shield.withUpdatesDisabled {
+                    _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [])
+                }
             },
             throughEngine: { pid, window in
                 do {
@@ -389,6 +418,40 @@ final class HostApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func startBrowserDesk() {
+        let bridge = Bundle.main.bundleURL.appending(path: "Contents/Helpers/\(BrowserIdentity.bridgeExecutableName)")
+        let registered = BrowserManifests.register(bridgeExecutable: bridge)
+        if !registered.isEmpty {
+            Log.ui.info(
+                "Registered browser native host for: \(registered.joined(separator: ", "), privacy: .public)")
+        }
+        let desk = browserDesk
+        let deck = BrowserLiveDeck(
+            stop: { [weak self] session in self?.stop(session) },
+            focus: { profileID, tabID in
+                Task { await desk.focusTab(profileID: profileID, tabID: tabID) }
+            })
+        browserLive = deck
+        Task {
+            await desk.setLiveHandlers(
+                onFrame: { frame in
+                    Task { @MainActor in deck.show(frame) }
+                },
+                onEnded: { session in
+                    Task { @MainActor in deck.dismiss(session) }
+                })
+        }
+        do {
+            let sock = try BrowserSocket(socketURL: paths.browserSocket)
+            sock.acceptForever { client in
+                Task { await desk.serve(client) }
+            }
+            browserSocket = sock
+        } catch {
+            Log.socket.error("Browser bridge socket unavailable: \(error.description, privacy: .public)")
+        }
+    }
+
     private func startSocket(setup: Setup, access: SetupAccess) {
         do {
             let socket = try HostSocket(paths: paths)
@@ -403,11 +466,13 @@ final class HostApp: NSObject, NSApplicationDelegate {
             let scripts = scripts
             let caches = paths.sessionCaches
             let callers = VerifiedCallers()
-            socket.acceptForever { [mac, doctor] client in
+            let browser = browserDesk
+            socket.acceptForever { [mac, doctor, browser] client in
                 Task {
                     await ClientConnection(
                         client: client, doctor: doctor, sessions: sessions, engine: engine, mac: mac,
-                        instructions: instructions, scripts: scripts, setup: access, caches: caches, callers: callers
+                        instructions: instructions, scripts: scripts, setup: access, caches: caches, callers: callers,
+                        browser: browser
                     ).serve()
                 }
             }

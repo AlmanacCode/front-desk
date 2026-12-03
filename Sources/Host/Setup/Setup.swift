@@ -19,6 +19,7 @@ final class Setup {
         case hello
         case trip
         case watch
+        case browser
         case ready
         /// A switch turned off later is back on.
         case fixed
@@ -51,11 +52,11 @@ final class Setup {
         case stamped(at: ContinuousClock.Instant)
     }
 
-    private(set) var screen: Screen = .hello
-    private(set) var mode: Mode = .firstRun
-    private(set) var current: Permission = .accessibility
-    private(set) var phase: Phase = .announce(at: nil)
-    private(set) var stamps: Set<Permission> = []
+    var screen: Screen = .hello
+    var mode: Mode = .firstRun
+    var current: Permission = .accessibility
+    var phase: Phase = .announce(at: nil)
+    var stamps: Set<Permission> = []
     private(set) var stuck = false
     private(set) var needsReopen = false
     private(set) var checkingScreen = false
@@ -73,10 +74,10 @@ final class Setup {
     private var pendingProbes: Set<Permission> = []
     private var probing = false
     private var restartPending = false
-    private var installed = InstalledApp.isAllowed(Bundle.main.bundleURL)
+    var installed = InstalledApp.isAllowed(Bundle.main.bundleURL)
     var screenProblem: Problem? { decision.allowsScreen ? nil : .screenAccessOff }
     let appPath = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
-    var holdsUpdate: Bool { isWindowVisible && (screen == .trip || screen == .watch) }
+    var holdsUpdate: Bool { isWindowVisible && (screen == .trip || screen == .watch || screen == .browser) }
     var limited: Bool { !decision.allowsScreen }
     private var loginStatusChanged = false
     var loginEnabled: Bool {
@@ -88,15 +89,17 @@ final class Setup {
         var tagsPrinted = 0
     #endif
     /// Whether the user can see the menu bar item; nil until the last screen has looked.
-    private(set) var menuItemSeen: Bool?
+    var menuItemSeen: Bool?
     /// Whether the menu bar's display has a notch, for the words that say why the item is hidden.
-    private(set) var menuBarNotched = false
+    var menuBarNotched = false
     /// The agents found on this Mac and what setup wrote for them.
     private(set) var codexMCPEnabled = UserDefaults.standard.bool(forKey: Saved.codexMCPEnabled)
-    private(set) var connections = AgentConnections.Result(agents: [], command: nil)
-    private(set) var practice: PracticeRun?
+    var connections = AgentConnections.Result(agents: [], command: nil)
+    /// Connected browser profiles reported live by `BrowserDesk`.
+    var browserProfiles: [BrowserProfileInfo] = []
+    var practice: PracticeRun?
     /// What the ring points at in System Settings: our row, or the + button when there is none.
-    private(set) var target: SettingsRowFinder.Target?
+    var target: SettingsRowFinder.Target?
 
     /// The name macOS shows in its lists: the app's own name, so the words match the row.
     let appName: String
@@ -117,6 +120,7 @@ final class Setup {
     @ObservationIgnored var closedUnfinished: @MainActor () -> Void = {}
     /// Where the menu bar item is when the user can see it, and whether its display has a notch.
     @ObservationIgnored var menuItem: @MainActor () -> (frame: NSRect?, notched: Bool) = { (nil, false) }
+    @ObservationIgnored var readBrowsers: @Sendable () async -> [BrowserProfileInfo] = { [] }
     @ObservationIgnored private let pointer = MenuBarPointer()
 
     private enum Saved {
@@ -483,6 +487,7 @@ final class Setup {
 
     private func begin(welcome: Bool) {
         copies = installed ? AppLocation.otherCopies() : []
+        refreshBrowsers()
         if welcome, decision.step == .permission(.accessibility), !Permissions.live(.screenRecording) {
             screen = .hello
         } else {
@@ -493,10 +498,26 @@ final class Setup {
 
     private var screenAfterTrip: Screen {
         switch mode {
-        case .fix: finished ? .fixed : .ready
-        case .forAgent: .ready
+        case .fix: return finished ? .fixed : .ready
+        case .forAgent: return .ready
         case .firstRun:
-            practiceOutcome != nil || UserDefaults.standard.bool(forKey: Saved.practiceSeen) ? .ready : .watch
+            if practiceOutcome == nil && !UserDefaults.standard.bool(forKey: Saved.practiceSeen) { return .watch }
+            if !browserConnected && !UserDefaults.standard.bool(forKey: "setupBrowserLater") { return .browser }
+            return .ready
+        }
+    }
+
+    func presentWindow() { show() }
+
+    func finishBrowserTransition() {
+        if browserConnected { UserDefaults.standard.set(false, forKey: "setupBrowserLater") }
+        if finished {
+            window?.close()
+        } else {
+            screen = .ready
+            window?.settle()
+            connectAgents()
+            changed()
         }
     }
 
@@ -518,11 +539,17 @@ final class Setup {
     }
 
     private func startLoop() {
-        guard screen == .trip, loop == nil else { return }
+        guard screen == .trip || screen == .browser, loop == nil else { return }
         loop = Task { [weak self] in
-            while !Task.isCancelled, self?.screen == .trip {
-                await self?.tick()
-                guard self?.screen == .trip else { break }
+            while !Task.isCancelled, let screen = self?.screen, screen == .trip || screen == .browser {
+                if screen == .trip {
+                    await self?.tick()
+                } else {
+                    if let reader = self?.readBrowsers {
+                        self?.browserProfiles = await reader()
+                    }
+                }
+                guard let current = self?.screen, current == .trip || current == .browser else { break }
                 do {
                     try await Task.sleep(for: Timing.setupTick)
                 } catch {
@@ -556,40 +583,3 @@ final class Setup {
         window?.close()
     }
 }
-
-#if DEBUG
-    extension Setup {
-        /// Setup held on one screen, for drawing every screen in tests: the switches themselves
-        /// can only be turned on by a person.
-        static func preview(
-            screen: Screen, mode: Mode = .firstRun, current: Permission = .accessibility,
-            phase: Phase = .announce(at: nil), stamps: Set<Permission> = [], agents: [String] = [],
-            practice: PracticeRun? = nil, target: SettingsRowFinder.Target? = nil, menuItemSeen: Bool? = true,
-            notched: Bool = true
-        ) -> Setup {
-            let home = FileManager.default.homeDirectoryForCurrentUser
-            let setup = Setup(
-                supportDirectory: URL(filePath: NSTemporaryDirectory()), appName: "Front Desk")
-            setup.installed = true
-            setup.screen = screen
-            setup.mode = mode
-            setup.current = current
-            setup.phase = phase
-            setup.stamps = stamps
-            setup.practice = practice
-            setup.target = target
-            setup.connections = AgentConnections.Result(
-                agents: agents.map {
-                    AgentConnections.Agent(
-                        name: $0,
-                        skill: AgentConnections.skillFolder(for: $0, home: home)?.appending(path: "SKILL.md"))
-                },
-                command: home.appending(path: ".local/bin/computer"),
-                codexConfig: agents.contains("Codex") ? home.appending(path: ".codex/config.toml") : nil)
-            setup.tagsPrinted = agents.count
-            setup.menuItemSeen = menuItemSeen
-            setup.menuBarNotched = notched
-            return setup
-        }
-    }
-#endif

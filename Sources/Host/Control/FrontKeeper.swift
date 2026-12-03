@@ -23,6 +23,7 @@ import Core
 @MainActor
 final class FrontKeeper {
     private let keyboard: KeyboardKeeper
+    private let shield: FocusShield?
     /// The ordinary app the person last had in front. Nil while none is (only the login window, say):
     /// then any app may take the front, and there is nothing of theirs to put back.
     private var person: NSRunningApplication?
@@ -32,13 +33,15 @@ final class FrontKeeper {
     private var expected: [Int32: ContinuousClock.Instant] = [:]
     private var observers: [any NSObjectProtocol] = []
 
-    init(keyboard: KeyboardKeeper) {
+    init(keyboard: KeyboardKeeper, shield: FocusShield? = nil) {
         self.keyboard = keyboard
+        self.shield = shield
     }
 
     func start() {
         guard observers.isEmpty else { return }
         person = NSWorkspace.shared.frontmostApplication.flatMap { $0.activationPolicy == .regular ? $0 : nil }
+        shield?.setFrontApp(person?.processIdentifier)
         let center = NSWorkspace.shared.notificationCenter
         observers.append(
             center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) {
@@ -78,7 +81,10 @@ final class FrontKeeper {
         let ordinary = app.activationPolicy == .regular
         switch Self.response(agents: agents, taker: taker, ordinary: ordinary) {
         case .personsChoice:
-            if ordinary { person = app }
+            if ordinary {
+                person = app
+                shield?.setFrontApp(app.processIdentifier)
+            }
             return
         case .leave:
             return

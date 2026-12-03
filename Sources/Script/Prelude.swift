@@ -123,13 +123,64 @@ enum Prelude {
             return Object.freeze(app);
           }
 
+          function makeTab(tabId) {
+            const on = (method, ...args) => call(null, 'browser.' + method, [tabId, ...args]);
+            const tab = { tabId };
+            const methods = {
+              state: (options) => printedText(on('state', options)),
+              find: (words) => on('find', words).text,
+              screenshot: (options) => {
+                const answer = on('screenshot', options);
+                const shot = answer.data || { text: answer.text };
+                if (answer.printed) printedValues.add(shot);
+                return shot;
+              },
+              click: (target, options) => printedText(on('click', target, options)),
+              set: (target, text) => printedText(on('set', target, text)),
+              type: (text) => printedText(on('type', text)),
+              paste: (text) => printedText(on('paste', text)),
+              key: (keys) => printedText(on('key', keys)),
+              scroll: (target, direction, pages) => printedText(on('scroll', target, direction, pages)),
+              drag: (from, to) => printedText(on('drag', from, to)),
+              upload: (target, files) => printedText(on('upload', target, files)),
+              goto: (url) => printedText(on('goto', url)),
+              back: () => printedText(on('back')),
+              forward: () => printedText(on('forward')),
+              reload: () => printedText(on('reload')),
+              eval: (expression) => on('eval', expression).data?.value,
+              selection: () => on('selection').data?.selectedText ?? null,
+              webmcp: (tool, input) => on('webmcp', tool, input).data,
+              focus: () => { on('focus'); },
+              close: () => { on('close'); },
+              detach: () => { on('detach'); },
+            };
+            for (const name of Object.keys(methods)) Object.defineProperty(tab, name, { value: methods[name] });
+            return Object.freeze(tab);
+          }
+
+          function openOrSelectTab(target, options) {
+            const answer = typeof target === 'number'
+              ? call(null, 'browser.selectTab', [target, options])
+              : call(null, 'browser.openTab', [target, options]);
+            if (answer.printed && answer.text) printedTexts.add(answer.text);
+            const match = typeof answer.text === 'string' ? answer.text.match(/^Tab (\d+):/) : null;
+            const resolvedId = typeof target === 'number' ? target : (match ? Number(match[1]) : null);
+            return makeTab(resolvedId);
+          }
+
           const computer = {
             app: (name, options) => makeApp(call(null, 'app', [name, options]).app),
             apps: () => call(null, 'apps', []).apps,
+            browsers: () => call(null, 'browser.browsers', []).data || [],
+            tabs: (profile) => call(null, 'browser.tabs', profile ? [profile] : []).data || [],
+            tab: (target, options) => openOrSelectTab(target, options),
             end: () => { call(null, 'end', []); },
           };
           computer.getApp = computer.app;
           computer.listApps = computer.apps;
+          computer.listBrowsers = computer.browsers;
+          computer.listTabs = computer.tabs;
+          computer.getTab = computer.tab;
 
           const cua = {
             getApp: (name, options) => {
@@ -147,6 +198,9 @@ enum Prelude {
               }
               return apps;
             },
+            listBrowsers: computer.browsers,
+            listTabs: computer.tabs,
+            getTab: computer.tab,
           };
 
           // JavaScriptCore contexts have no atob, and older macOS has no Uint8Array.fromBase64.

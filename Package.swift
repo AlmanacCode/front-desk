@@ -33,6 +33,7 @@ let package = Package(
         .executable(name: "Host", targets: ["Host"]),
         .executable(name: "Practice", targets: ["Practice"]),
         .executable(name: "Script", targets: ["Script"]),
+        .executable(name: "BrowserBridge", targets: ["BrowserBridge"]),
     ],
     // One dependency: Sparkle, the standard macOS updater (EdDSA-signed appcasts). Its binary
     // target carries a checksum, and the exact pin is recorded in Package.resolved.
@@ -54,6 +55,7 @@ let package = Package(
         .executableTarget(
             name: "Script", dependencies: ["Wire"], swiftSettings: strict,
             linkerSettings: [.unsafeFlags(runnerSections), .linkedFramework("JavaScriptCore")]),
+        .executableTarget(name: "BrowserBridge", dependencies: ["Wire"], swiftSettings: strict),
 
         .testTarget(name: "WireTests", dependencies: ["Wire"], swiftSettings: strict),
         .testTarget(name: "CoreTests", dependencies: ["Core", "Wire"], swiftSettings: strict),

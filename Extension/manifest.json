@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Front Desk",
+  "description": "Lets agents operate tabs across your browser profiles in the background, under Front Desk's Stop switch.",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxzFZWZ9ufZOysj3Q5LfxSelRLqN1cu0piN/bbsuoOD4pJ+yt+65qbDukDC3WgORiVlEDw5rns1Wyw2aEHDFuC5m7kz5USsGthy+TQM+MQcnrV+9EeQhXnySVkO8xb77kaqEmLpvZcOWPS1NbXHpN3z5w12drZ2AN/CLobJnXvUiVTsNzblO6E78NQb6pV2Qb2YltohfS2agyzLdcL0oJMQSpuCjwkD9XXJP+aOMUpSbkqAaEE5Yni/wkhxP/VWSFJwJKJ4DpWGkECfQVwRhWCA5Q86z4CqtHz6l9y9EFrcxMJgJu2yMYX/jfmNNy+ziAivxZBEn6YfDEJiTLJCwN6QIDAQAB",
+  "permissions": [
+    "alarms",
+    "debugger",
+    "nativeMessaging",
+    "offscreen",
+    "scripting",
+    "storage",
+    "tabGroups",
+    "tabs",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "icons": {
+    "16": "images/icon16.png",
+    "32": "images/icon32.png",
+    "48": "images/icon48.png",
+    "128": "images/icon128.png"
+  },
+  "action": {
+    "default_title": "Front Desk",
+    "default_icon": {
+      "16": "images/icon16.png",
+      "32": "images/icon32.png",
+      "48": "images/icon48.png"
+    }
+  }
+}

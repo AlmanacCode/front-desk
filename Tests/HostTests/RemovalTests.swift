@@ -72,4 +72,38 @@ struct RemovalTests {
                 theirs.path, elsewhere.appending(path: "computer").path, home.appending(path: "gone.md").path,
             ])
     }
+
+    @Test func unregistersOnlyOurOwnBrowserNativeManifests() throws {
+        let files = FileManager.default
+        let home = files.temporaryDirectory.appending(path: "cu-manifest-removal-\(UUID().uuidString.prefix(8))")
+        defer { try? files.removeItem(at: home) }
+        let chromeDir = home.appending(path: "Library/Application Support/Google/Chrome", directoryHint: .isDirectory)
+        let braveDir = home.appending(
+            path: "Library/Application Support/BraveSoftware/Brave-Browser", directoryHint: .isDirectory)
+        try files.createDirectory(at: chromeDir, withIntermediateDirectories: true)
+        try files.createDirectory(at: braveDir, withIntermediateDirectories: true)
+
+        let bridge = home.appending(path: "front-desk-browser-bridge")
+        try Data("#!/bin/sh\n".utf8).write(to: bridge)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bridge.path)
+
+        let registered = BrowserManifests.register(bridgeExecutable: bridge, home: home)
+        #expect(Set(registered) == ["Chrome", "Brave"])
+
+        // Point Brave's manifest at a different app copy: unregister must leave it alone.
+        let braveManifest = braveDir.appending(
+            path: "NativeMessagingHosts/com.usealmanac.frontdesk.browser.json")
+        let other = Data(
+            """
+            {"allowed_origins":[],"description":"Other","name":"com.usealmanac.frontdesk.browser","path":"/Other/bridge","type":"stdio"}
+            """.utf8)
+        try other.write(to: braveManifest)
+
+        let left = BrowserManifests.unregister(bridgeExecutable: bridge, home: home)
+        #expect(left.isEmpty)
+        let chromeManifest = chromeDir.appending(
+            path: "NativeMessagingHosts/com.usealmanac.frontdesk.browser.json")
+        #expect(!files.fileExists(atPath: chromeManifest.path))
+        #expect(files.fileExists(atPath: braveManifest.path))
+    }
 }

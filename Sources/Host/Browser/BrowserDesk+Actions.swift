@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Core
+import Foundation
+import Wire
+
+extension BrowserDesk {
+    /// Executes one browser request from `computer` CLI or `computer js`.
+    func run(
+        _ action: BrowserAction,
+        session: SessionKey,
+        agent: Agent
+    ) async -> BrowserReply {
+        let nameTag = agent.name
+        guard stops.admit(session, agent: agent, at: .now) else {
+            return BrowserReply(
+                output: "",
+                problem: Problem(
+                    .userStopped, detail: "Stopped by the user. Start a new task or wait until they ask again."))
+        }
+        guard !links.isEmpty else {
+            return BrowserReply(
+                output: "",
+                problem: Problem(
+                    .appNotFound,
+                    detail:
+                        "No browser extension is connected. Load the Front Desk extension in Chrome (chrome://extensions) and make sure Chrome is open."
+                ))
+        }
+
+        switch action {
+        case .listBrowsers:
+            return await handleListBrowsers()
+        case .listTabs(let profileFilter):
+            return await handleListTabs(profileFilter: profileFilter)
+        case .openTab(let url, let profileFilter, let foreground):
+            return await handleOpenTab(
+                url: url, profileFilter: profileFilter, foreground: foreground, session: session, nameTag: nameTag)
+        case .selectTab(let tabID, let profileFilter):
+            return await handleSelectTab(tabID: tabID, profileFilter: profileFilter, session: session, nameTag: nameTag)
+        case .state(let tabID, let full, let withShot):
+            return await handleState(
+                tabID: tabID, full: full, withScreenshot: withShot, session: session, nameTag: nameTag)
+        case .find(let tabID, let words):
+            return await handleFind(tabID: tabID, words: words, session: session, nameTag: nameTag)
+        case .screenshot(let tabID, let outFile):
+            return await handleScreenshot(tabID: tabID, file: outFile, session: session)
+        case .click(let tabID, let target, let options):
+            return await handleClick(tabID: tabID, target: target, options: options, session: session, nameTag: nameTag)
+        case .set(let tabID, let id, let text):
+            return await handleSet(tabID: tabID, id: id, text: text, session: session, nameTag: nameTag)
+        case .type(let tabID, let text):
+            return await handleText(tabID: tabID, method: "tab.type", text: text, session: session)
+        case .paste(let tabID, let text):
+            return await handleText(tabID: tabID, method: "tab.paste", text: text, session: session)
+        case .key(let tabID, let chords):
+            return await handleKey(tabID: tabID, chords: chords, session: session)
+        case .scroll(let tabID, let target, let direction, let pages):
+            return await handleScroll(
+                tabID: tabID, target: target, direction: direction, pages: pages, session: session, nameTag: nameTag)
+        case .drag(let tabID, let from, let to):
+            return await handleDrag(tabID: tabID, from: from, to: to, session: session, nameTag: nameTag)
+        case .upload(let tabID, let target, let files):
+            return await handleUpload(tabID: tabID, target: target, files: files, session: session, nameTag: nameTag)
+        case .goto(let tabID, let url):
+            return await handleGoto(tabID: tabID, url: url, session: session, nameTag: nameTag)
+        case .back(let tabID):
+            return await handleNav(tabID: tabID, method: "tab.back", session: session, nameTag: nameTag)
+        case .forward(let tabID):
+            return await handleNav(tabID: tabID, method: "tab.forward", session: session, nameTag: nameTag)
+        case .reload(let tabID):
+            return await handleNav(tabID: tabID, method: "tab.reload", session: session, nameTag: nameTag)
+        case .eval(let tabID, let expression):
+            return await handleEval(tabID: tabID, expression: expression, session: session)
+        case .readSelection(let tabID):
+            return await handleReadSelection(tabID: tabID, session: session)
+        case .webmcpList(let tabID):
+            return await handleWebMCPList(tabID: tabID, session: session)
+        case .webmcpCall(let tabID, let tool, let inputJSON):
+            return await handleWebMCPCall(tabID: tabID, tool: tool, inputJSON: inputJSON, session: session)
+        case .focus(let tabID):
+            return await handleSimple(tabID: tabID, method: "tabs.focus", label: "Focused tab.", session: session)
+        case .close(let tabID):
+            return await handleClose(tabID: tabID, session: session)
+        case .detach(let tabID):
+            return await handleDetach(tabID: tabID, session: session)
+        }
+    }
+
+    func handleListBrowsers() async -> BrowserReply {
+        for key in Array(links.keys) {
+            if case .success(let value) = await sendRPC(to: key, method: "tabs.list", params: .object([:])) {
+                updateTabs(for: key, from: value)
+            }
+        }
+        let profiles = connectedProfiles()
+        let lines = profiles.map { p in
+            let uploads = p.fileAccessAllowed ? "uploads:ready" : "uploads:enable-file-urls"
+            return "\(p.browser) — \(p.profile)  (\(p.tabCount) tabs, \(uploads))"
+        }
+        let data = JSONValue.array(
+            profiles.map { p in
+                .object([
+                    "id": .string(p.id),
+                    "browser": .string(p.browser),
+                    "profile": .string(p.profile),
+                    "fileAccessAllowed": .bool(p.fileAccessAllowed),
+                    "tabCount": .number(Double(p.tabCount)),
+                ])
+            })
+        return BrowserReply(output: lines.joined(separator: "\n"), data: data)
+    }
+
+    func handleListTabs(profileFilter: String?) async -> BrowserReply {
+        var all: [BrowserTabInfo] = []
+        for key in matchingProfileKeys(filter: profileFilter) {
+            if case .success(let value) = await sendRPC(to: key, method: "tabs.list", params: .object([:])) {
+                updateTabs(for: key, from: value)
+            }
+            if let link = links[key] { all.append(contentsOf: link.tabs) }
+        }
+        let lines = all.map { tab in
+            let flags = [tab.active ? "active" : nil, tab.attached ? "attached" : nil].compactMap { $0 }
+            let suffix = flags.isEmpty ? "" : " [\(flags.joined(separator: ","))]"
+            return "\(tab.tabID)  [\(tab.browser) — \(tab.profile)]  \(tab.title)  (\(tab.url))\(suffix)"
+        }
+        let data = JSONValue.array(
+            all.map { tab in
+                .object([
+                    "profileId": .string(tab.profileID),
+                    "browser": .string(tab.browser),
+                    "profile": .string(tab.profile),
+                    "tabId": .number(Double(tab.tabID)),
+                    "title": .string(tab.title),
+                    "url": .string(tab.url),
+                    "active": .bool(tab.active),
+                    "attached": .bool(tab.attached),
+                ])
+            })
+        return BrowserReply(
+            output: lines.isEmpty ? "No open tabs found." : lines.joined(separator: "\n"), data: data)
+    }
+
+    func handleOpenTab(
+        url: String,
+        profileFilter: String?,
+        foreground: Bool,
+        session: SessionKey,
+        nameTag: String
+    ) async -> BrowserReply {
+        if let blocked = protection.match(urlString: url) {
+            return BrowserReply(output: "", problem: Problem(.appProtected, detail: blocked.reason))
+        }
+        guard let profileID = resolveProfileKey(filter: profileFilter) else {
+            return BrowserReply(
+                output: "",
+                problem: Problem(.appNotFound, detail: "No connected browser profile matched that name."))
+        }
+        let params: JSONValue = .object([
+            "url": .string(url),
+            "foreground": .bool(foreground),
+            "group": .bool(true),
+        ])
+        switch await sendRPC(to: profileID, method: "tabs.open", params: params) {
+        case .failure(let problem):
+            return BrowserReply(output: "", problem: problem)
+        case .success(let value):
+            guard let tabID = intField(value, "tabId") else {
+                return BrowserReply(
+                    output: "", problem: Problem(.internalError, detail: "Browser did not return a tab ID."))
+            }
+            let title = stringField(value, "title")
+            let finalURL = stringField(value, "url")
+            sessionTabs[session] = SessionTabState(
+                profileID: profileID, tabID: tabID, title: title, url: finalURL, nameTag: nameTag)
+            _ = await sendRPC(
+                to: profileID,
+                method: "tab.attach",
+                params: .object(["tabId": .number(Double(tabID)), "nameTag": .string(nameTag)]))
+            if !foreground {
+                _ = await sendRPC(
+                    to: profileID,
+                    method: "tab.screencast.start",
+                    params: .object(["tabId": .number(Double(tabID))]))
+            }
+            return await handleState(
+                tabID: tabID, full: true, withScreenshot: false, session: session, nameTag: nameTag)
+        }
+    }
+
+    func handleSelectTab(
+        tabID: Int,
+        profileFilter: String?,
+        session: SessionKey,
+        nameTag: String
+    ) async -> BrowserReply {
+        guard let (profileID, tab) = await findTab(tabID: tabID, profileFilter: profileFilter) else {
+            return BrowserReply(
+                output: "",
+                problem: Problem(
+                    .appNotFound, detail: "Tab \(tabID) was not found. Run `computer tabs` to list open tabs."))
+        }
+        if let blocked = protection.match(urlString: tab.url) {
+            return BrowserReply(output: "", problem: Problem(.appProtected, detail: blocked.reason))
+        }
+        sessionTabs[session] = SessionTabState(
+            profileID: profileID, tabID: tabID, title: tab.title, url: tab.url, nameTag: nameTag)
+        _ = await sendRPC(
+            to: profileID,
+            method: "tab.attach",
+            params: .object(["tabId": .number(Double(tabID)), "nameTag": .string(nameTag)]))
+        if !tab.active {
+            _ = await sendRPC(
+                to: profileID,
+                method: "tab.screencast.start",
+                params: .object(["tabId": .number(Double(tabID))]))
+        }
+        return await handleState(
+            tabID: tabID, full: true, withScreenshot: false, session: session, nameTag: nameTag)
+    }
+
+    func handleState(
+        tabID: Int?,
+        full: Bool,
+        withScreenshot: Bool,
+        session: SessionKey,
+        nameTag: String
+    ) async -> BrowserReply {
+        guard let target = await resolveTarget(tabID: tabID, session: session, nameTag: nameTag) else {
+            return noTabSelected()
+        }
+        switch await sendRPC(
+            to: target.profileID,
+            method: "tab.state",
+            params: .object(["tabId": .number(Double(target.tabID))]))
+        {
+        case .failure(let problem):
+            return BrowserReply(output: "", problem: problem)
+        case .success(let value):
+            let title = stringField(value, "title")
+            let url = stringField(value, "url")
+            if let blocked = protection.match(urlString: url) {
+                return BrowserReply(output: "", problem: Problem(.appProtected, detail: blocked.reason))
+            }
+            var state = sessionTabs[session] ?? target
+            state.title = title
+            state.url = url
+            let elements = decodeElements(from: value, state: &state)
+            let previous = state.lastElements
+            state.lastElements = elements
+            let yieldedNote = state.userActed ? "\n[note] User interacted with this tab." : ""
+            state.userActed = false
+            sessionTabs[session] = state
+
+            var out: [String] = ["Tab \(state.tabID): \(title) (\(url))"]
+            if case .object(let obj) = value, case .string(let cell) = obj["selectedCell"], !cell.isEmpty {
+                out.append("Selected cell: \(cell)")
+            }
+            if case .object(let obj) = value, case .object(let ws) = obj["googleWorkspace"],
+                case .string(let exportURL) = ws["exportURL"]
+            {
+                out.append("Google Workspace export: \(exportURL)")
+            }
+            if case .object(let obj) = value, case .object(let dlg) = obj["lastDialog"],
+                case .string(let msg) = dlg["message"], !msg.isEmpty
+            {
+                out.append("Dismissed dialog: \"\(msg)\"")
+            }
+
+            if full || previous.isEmpty {
+                out.append(contentsOf: elements.map(\.line))
+            } else {
+                let diffLines = diff(previous: previous, current: elements)
+                if diffLines.isEmpty {
+                    out.append("(no changes)")
+                } else {
+                    out.append(contentsOf: diffLines)
+                }
+            }
+
+            if withScreenshot {
+                let shotReply = await handleScreenshot(tabID: state.tabID, file: nil, session: session)
+                if shotReply.problem == nil { out.append(shotReply.output) }
+            }
+            return BrowserReply(output: out.joined(separator: "\n") + yieldedNote)
+        }
+    }
+
+    func handleFind(tabID: Int?, words: String, session: SessionKey, nameTag: String) async -> BrowserReply {
+        guard let target = await resolveTarget(tabID: tabID, session: session, nameTag: nameTag) else {
+            return noTabSelected()
+        }
+        if target.lastElements.isEmpty {
+            let reply = await handleState(
+                tabID: target.tabID, full: true, withScreenshot: false, session: session, nameTag: nameTag)
+            if reply.problem != nil { return reply }
+        }
+        let needles = words.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        let current = sessionTabs[session]?.lastElements ?? []
+        let matches = current.filter { el in
+            let hay = el.line.lowercased()
+            return needles.allSatisfy { hay.contains($0) }
+        }
+        if matches.isEmpty {
+            return BrowserReply(output: "No elements matched \"\(words)\".")
+        }
+        return BrowserReply(output: matches.map(\.line).joined(separator: "\n"))
+    }
+
+    func handleScreenshot(tabID: Int?, file: String?, session: SessionKey) async -> BrowserReply {
+        guard let target = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+            return noTabSelected()
+        }
+        switch await sendRPC(
+            to: target.profileID,
+            method: "tab.screenshot",
+            params: .object(["tabId": .number(Double(target.tabID)), "quality": .number(80)]))
+        {
+        case .failure(let problem):
+            return BrowserReply(output: "", problem: problem)
+        case .success(let value):
+            let b64 = stringField(value, "jpegBase64")
+            guard let bytes = Data(base64Encoded: b64) else {
+                return BrowserReply(
+                    output: "", problem: Problem(.internalError, detail: "Browser returned an invalid screenshot."))
+            }
+            let width = intField(value, "width") ?? 1280
+            let height = intField(value, "height") ?? 800
+            let destination: URL
+            if let file {
+                destination = URL(filePath: file)
+            } else {
+                let dir = caches.appending(path: "browser-\(target.tabID)", directoryHint: .isDirectory)
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                } catch {
+                    return BrowserReply(
+                        output: "", problem: Problem(.internalError, detail: "Could not save screenshot."))
+                }
+                destination = dir.appending(path: "tab-\(target.tabID)-\(Int(Date().timeIntervalSince1970)).jpg")
+            }
+            do {
+                try bytes.write(to: destination, options: .atomic)
+            } catch {
+                return BrowserReply(
+                    output: "", problem: Problem(.internalError, detail: "Could not write screenshot file."))
+            }
+            let path = destination.path(percentEncoded: false)
+            return BrowserReply(
+                output: "Screenshot: \(path) (\(width)x\(height))",
+                data: .object([
+                    "path": .string(path),
+                    "width": .number(Double(width)),
+                    "height": .number(Double(height)),
+                ]))
+        }
+    }
+}

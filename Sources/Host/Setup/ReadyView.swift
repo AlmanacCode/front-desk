@@ -239,6 +239,7 @@ struct ReadyView: View {
                 // A marked section, so agents in Codex's sandbox can reach Front Desk.
                 row("Codex sandbox", config.path(percentEncoded: false) + ", a Front Desk section")
             }
+            row("Browser", "Native Messaging host for Chrome, Arc, Brave, Edge")
         }
         .padding(16)
         .frame(width: 440, alignment: .leading)

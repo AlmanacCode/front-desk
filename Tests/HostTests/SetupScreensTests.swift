@@ -63,6 +63,17 @@ struct SetupScreensTests {
                 "26-watch-never-stopped",
                 .preview(screen: .watch, practice: .preview(stage: .failed(.neverStopped, attempts: 2)))
             ),
+            ("28-browser-waiting", .preview(screen: .browser)),
+            (
+                "29-browser-connected",
+                .preview(
+                    screen: .browser,
+                    browserProfiles: [
+                        BrowserProfileInfo(
+                            id: "chrome:Profile 1", browser: "Chrome", profile: "Personal — Kushagra",
+                            fileAccessAllowed: true, tabCount: 7, attachedCount: 0)
+                    ])
+            ),
             ("30-ready", .preview(screen: .ready, agents: ["Claude Code", "Codex", "Gemini"])),
             ("31-ready-none", .preview(screen: .ready)),
             (
@@ -78,6 +89,18 @@ struct SetupScreensTests {
             for (appearance, suffix) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
                 let size = setup.screen == .watch ? SetupWindow.watchSize : SetupWindow.size
                 let image = render(SetupView(setup: setup), size: size, appearance: appearance)
+                #expect(image != nil, "\(name) did not render")
+                try write(image, "\(name)-\(suffix)")
+            }
+        }
+    }
+
+    @Test func browserSetupScreensRenderInLightAndDark() throws {
+        let targets = Set(["12-trip-announce", "16-trip-screen", "28-browser-waiting", "29-browser-connected"])
+        let selected = Self.screens.filter { targets.contains($0.0) }
+        for (name, setup) in selected {
+            for (appearance, suffix) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+                let image = render(SetupView(setup: setup), size: SetupWindow.size, appearance: appearance)
                 #expect(image != nil, "\(name) did not render")
                 try write(image, "\(name)-\(suffix)")
             }

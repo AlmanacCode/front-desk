@@ -9,6 +9,7 @@ public enum Request: Sendable, Equatable {
     case end(EndRequest)
     case run(RunRequest)
     case evaluate(EvaluateRequest)
+    case browser(BrowserRequest)
     case forget(ForgetRequest)
     case setup(SetupRequest)
 
@@ -19,6 +20,7 @@ public enum Request: Sendable, Equatable {
         case .end: .end
         case .run: .run
         case .evaluate: .evaluate
+        case .browser: .browser
         case .forget: .forget
         case .setup: .setup
         }
@@ -30,6 +32,7 @@ public enum Request: Sendable, Equatable {
         case end
         case run
         case evaluate
+        case browser
         case forget
         case setup
     }

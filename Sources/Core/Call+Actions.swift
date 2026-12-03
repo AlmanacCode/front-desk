@@ -498,7 +498,8 @@ extension Call {
         try await checkForNewUserInput(focus, run, input: input)
         do {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
-        } catch .refused(.needsForeground) {
+        } catch let error {
+            guard case .refused(.needsForeground) = error else { throw error }
             try await checkPlacement(.keyboard, focus)
             // A hidden app would have to be shown first, which is the person's alone: say that.
             if await mac.isHidden(focus.app.pid) { throw CallError.appHidden(app: focus.app.name, line: nil) }

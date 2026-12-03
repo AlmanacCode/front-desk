@@ -52,5 +52,9 @@ case .success(let invocation):
         exit(await MCPServer.run(shell: shell, session: session))
     case .forget:
         exit(await Script(output: output, shell: shell, session: session).forget(deadline: deadline))
+    case .browser(let action):
+        exit(
+            await BrowserCommand(output: output, shell: shell, deadline: deadline, session: session, action: action)
+                .run())
     }
 }
