@@ -76,7 +76,7 @@ struct Invocation: Equatable {
             return .success(Invocation(command: kind, json: json))
         case "js":
             return script(Array(words.dropFirst()), stdin: batch).map { Invocation(command: $0, json: json) }
-        case "browsers", "tabs", "tab":
+        case "browsers", "tabs", "tab", "parallel", "skill", "jev":
             return BrowserCommand.parse(verb: verb, args: Array(words.dropFirst())).map {
                 Invocation(command: .browser($0), json: json)
             }
@@ -90,8 +90,10 @@ struct Invocation: Equatable {
     /// Commands whose last argument is free text, where `--json` may be the text itself.
     private static func takesText(_ verb: String?) -> Bool {
         verb.map {
-            ["set", "type", "paste", "find", "action", "app", "window", "menu", "select", "ask", "js", "tab"].contains(
-                $0)
+            [
+                "set", "type", "paste", "find", "action", "app", "window", "menu", "select", "ask", "js", "tab",
+                "parallel", "skill", "jev",
+            ].contains($0)
         }
             == true
     }

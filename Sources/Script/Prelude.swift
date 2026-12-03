@@ -151,6 +151,20 @@ enum Prelude {
               eval: (expression) => on('eval', expression).data?.value,
               selection: () => on('selection').data?.selectedText ?? null,
               webmcp: (tool, input) => on('webmcp', tool, input).data,
+              run: (steps, options) => {
+                const answer = on('tx', steps, options);
+                if (answer.printed && answer.text) printedTexts.add(answer.text);
+                return answer.data || { text: answer.text };
+              },
+              fill: (target, value, options) => printedText(on('fill', target, value, options)),
+              check: (target) => printedText(on('check', target)),
+              uncheck: (target) => printedText(on('uncheck', target)),
+              waitFor: (target, timeoutMs) => printedText(on('waitFor', target, timeoutMs)),
+              read: (what) => on('read', what).data,
+              ocr: (query) => on('ocr', query).data,
+              clickText: (text) => printedText(on('clickText', text)),
+              network: () => on('network').data || [],
+              fetch: (url, options) => on('fetch', url, options).data,
               focus: () => { on('focus'); },
               close: () => { on('close'); },
               detach: () => { on('detach'); },
@@ -192,6 +206,46 @@ enum Prelude {
             tabs: (profile) => call(null, 'browser.tabs', profile ? [profile] : []).data || [],
             tab: (target, options) => openOrSelectTab(target, options),
             newTab: (url, options) => openOrSelectTab(url, options),
+            run: (first, second, third) => {
+              const spec = typeof first === 'string'
+                ? { ...(third || {}), url: first, steps: second || [] }
+                : (first || {});
+              const answer = call(null, 'browser.run', [spec]);
+              if (answer.printed && answer.text) printedTexts.add(answer.text);
+              return answer.data || { text: answer.text };
+            },
+            parallel: (tasks, options) => {
+              const answer = call(null, 'browser.parallel', [tasks, options]);
+              if (answer.printed && answer.text) printedTexts.add(answer.text);
+              return answer.data || { text: answer.text };
+            },
+            skill: {
+              list: () => call(null, 'browser.skill', ['list']).data || [],
+              save: (name, spec) => call(null, 'browser.skill', ['save', name, spec]).data,
+              run: (name, params) => {
+                const answer = call(null, 'browser.skill', ['run', name, params || {}]);
+                if (answer.printed && answer.text) printedTexts.add(answer.text);
+                return answer.data || { text: answer.text };
+              },
+              delete: (name) => call(null, 'browser.skill', ['delete', name]).data,
+            },
+            jev: {
+              status: () => call(null, 'browser.jev', ['status', {}]).data,
+              enable: (apiKey) => call(null, 'browser.jev', ['enable', apiKey ? { apiKey } : {}]).data,
+              disable: () => call(null, 'browser.jev', ['disable', {}]).data,
+              choose: (state, instructions, criteria) =>
+                call(null, 'browser.jev', ['choose', { state, instructions, criteria }]).data,
+              verify: (state, assertion) =>
+                call(null, 'browser.jev', ['verify', { state, assertion }]).data,
+              locate: (target, instructions) => {
+                const payload = typeof target === 'number'
+                  ? { tabId: target, instructions }
+                  : (typeof target === 'object' && target !== null && target.tabId !== undefined
+                    ? { tabId: target.tabId, instructions }
+                    : { imageBase64: target, instructions });
+                return call(null, 'browser.jev', ['locate', payload]).data;
+              },
+            },
             end: () => { call(null, 'end', []); },
           };
           computer.getApp = computer.app;

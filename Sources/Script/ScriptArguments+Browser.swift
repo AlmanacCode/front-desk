@@ -31,6 +31,54 @@ extension ScriptArguments {
             let profile = opts?["profile"]?.stringValue
             let emit = opts?["emit"]?.boolValue ?? true
             return .success(.browser(action: .selectTab(tabID: Int(raw), profile: profile), emit: emit))
+        case "run":
+            guard let spec = dict(arguments.first) else {
+                return .failure(browserInvalid("computer.run(spec) needs { url?, steps, close?, profile? }."))
+            }
+            let stepsVal = spec["steps"] ?? .array([])
+            guard case .array = stepsVal else {
+                return .failure(browserInvalid("computer.run needs a steps array."))
+            }
+            let stepsJSON = encodeCompactJSON(stepsVal)
+            let tabID = spec["tabId"]?.numberValue.map(Int.init)
+            let profile = spec["profile"]?.stringValue
+            let url = spec["url"]?.stringValue
+            let foreground = spec["foreground"]?.boolValue ?? false
+            let closeAfter = spec["close"]?.boolValue ?? spec["closeAfter"]?.boolValue ?? false
+            let emit = spec["emit"]?.boolValue ?? true
+            return .success(
+                .browser(
+                    action: .transaction(
+                        tabID: tabID, profile: profile, url: url, foreground: foreground, closeAfter: closeAfter,
+                        stepsJSON: stepsJSON),
+                    emit: emit))
+        case "parallel":
+            guard let tasksVal = arguments.first, case .array = tasksVal else {
+                return .failure(browserInvalid("computer.parallel(tasks) needs an array of tab tasks."))
+            }
+            let opts = dict(arguments.dropFirst().first)
+            let profile = opts?["profile"]?.stringValue
+            let emit = opts?["emit"]?.boolValue ?? true
+            return .success(
+                .browser(
+                    action: .parallel(profile: profile, tasksJSON: encodeCompactJSON(tasksVal)),
+                    emit: emit))
+        case "skill":
+            guard let op = arguments.first?.stringValue, !op.isEmpty else {
+                return .failure(browserInvalid("computer.skill needs an operation (list, save, run, delete)."))
+            }
+            let skillName = arguments.dropFirst().first?.stringValue
+            let payload = arguments.dropFirst(2).first.map(encodeCompactJSON)
+            return .success(
+                .browser(
+                    action: .skill(op: op, name: skillName, payloadJSON: payload),
+                    emit: op == "run"))
+        case "jev":
+            guard let op = arguments.first?.stringValue, !op.isEmpty else {
+                return .failure(browserInvalid("computer.jev needs an operation."))
+            }
+            let payload = arguments.dropFirst().first.map(encodeCompactJSON) ?? "{}"
+            return .success(.browser(action: .jev(op: op, payloadJSON: payload), emit: false))
         default:
             return parseTabMethod(name, arguments)
         }
@@ -57,25 +105,40 @@ extension ScriptArguments {
             let emit = opts?["emit"]?.boolValue ?? true
             return .success(.browser(action: .screenshot(tabID: tabID, file: file), emit: emit))
         case "click":
-            guard let target = parseBrowserTarget(args.first) else {
-                return .failure(browserInvalid("tab.click(target) needs an element ID, element object, or [x, y]."))
+            if let target = parseBrowserTarget(args.first) {
+                let opts = dict(args.dropFirst().first)
+                let button =
+                    (opts?["mouseButton"]?.stringValue ?? opts?["button"]?.stringValue)
+                    .flatMap(Click.Button.init) ?? .left
+                let count = opts?["clickCount"]?.numberValue.map(Int.init) ?? 1
+                var modifiers: [KeyModifier] = []
+                if let keySpec = opts?["key"]?.stringValue {
+                    for part in keySpec.split(separator: "+").map(String.init) {
+                        if let mod = KeyNames.modifier(part) { modifiers.append(mod) }
+                    }
+                }
+                return .success(
+                    .browser(
+                        action: .click(
+                            tabID: tabID, target: target,
+                            options: Click(button: button, count: count, modifiers: modifiers)),
+                        emit: true))
+            }
+            guard let semantic = args.first, isSemanticLocator(semantic) else {
+                return .failure(
+                    browserInvalid("tab.click(target) needs an element ID, semantic label, locator object, or [x, y]."))
             }
             let opts = dict(args.dropFirst().first)
-            let button =
-                (opts?["mouseButton"]?.stringValue ?? opts?["button"]?.stringValue)
-                .flatMap(Click.Button.init) ?? .left
-            let count = opts?["clickCount"]?.numberValue.map(Int.init) ?? 1
-            var modifiers: [KeyModifier] = []
-            if let keySpec = opts?["key"]?.stringValue {
-                for part in keySpec.split(separator: "+").map(String.init) {
-                    if let mod = KeyNames.modifier(part) { modifiers.append(mod) }
-                }
+            var step: [String: JSONValue] = ["op": .string("click"), "target": semantic]
+            if let button = opts?["mouseButton"]?.stringValue ?? opts?["button"]?.stringValue {
+                step["button"] = .string(button)
             }
+            if let count = opts?["clickCount"]?.numberValue { step["count"] = .number(count) }
             return .success(
                 .browser(
-                    action: .click(
-                        tabID: tabID, target: target, options: Click(button: button, count: count, modifiers: modifiers)
-                    ),
+                    action: .transaction(
+                        tabID: tabID, profile: nil, url: nil, foreground: false, closeAfter: false,
+                        stepsJSON: encodeCompactJSON(.array([.object(step)]))),
                     emit: true))
         case "set":
             guard case .element(let id) = parseBrowserTarget(args.first),
@@ -116,9 +179,6 @@ extension ScriptArguments {
             }
             return .success(.browser(action: .drag(tabID: tabID, from: from, to: to), emit: true))
         case "upload":
-            guard let target = parseBrowserTarget(args.first) else {
-                return .failure(browserInvalid("tab.upload(target, files) needs a target element or [x, y]."))
-            }
             let filesArg = args.dropFirst().first
             let files: [String]
             if let one = filesArg?.stringValue {
@@ -128,7 +188,21 @@ extension ScriptArguments {
             } else {
                 return .failure(browserInvalid("tab.upload(target, files) needs a file path or array of paths."))
             }
-            return .success(.browser(action: .upload(tabID: tabID, target: target, files: files), emit: true))
+            if let target = parseBrowserTarget(args.first) {
+                return .success(.browser(action: .upload(tabID: tabID, target: target, files: files), emit: true))
+            }
+            let semantic = args.first ?? .string("file")
+            let step: JSONValue = .object([
+                "op": .string("upload"),
+                "target": semantic,
+                "files": .array(files.map(JSONValue.string)),
+            ])
+            return .success(
+                .browser(
+                    action: .transaction(
+                        tabID: tabID, profile: nil, url: nil, foreground: false, closeAfter: false,
+                        stepsJSON: encodeCompactJSON(.array([step]))),
+                    emit: true))
         case "goto":
             guard let url = args.first?.stringValue, !url.isEmpty else {
                 return .failure(browserInvalid("tab.goto(url) needs a URL."))
@@ -170,6 +244,102 @@ extension ScriptArguments {
             return .success(.browser(action: .close(tabID: tabID), emit: false))
         case "detach":
             return .success(.browser(action: .detach(tabID: tabID), emit: false))
+        case "tx":
+            guard let stepsVal = args.first, case .array = stepsVal else {
+                return .failure(browserInvalid("tab.run(steps) needs an array of steps."))
+            }
+            let opts = dict(args.dropFirst().first)
+            let closeAfter = opts?["close"]?.boolValue ?? opts?["closeAfter"]?.boolValue ?? false
+            let emit = opts?["emit"]?.boolValue ?? true
+            return .success(
+                .browser(
+                    action: .transaction(
+                        tabID: tabID, profile: nil, url: nil, foreground: false, closeAfter: closeAfter,
+                        stepsJSON: encodeCompactJSON(stepsVal)),
+                    emit: emit))
+        case "fill":
+            guard let target = args.first, let value = args.dropFirst().first?.stringValue else {
+                return .failure(browserInvalid("tab.fill(target, value) needs a target and text value."))
+            }
+            let opts = dict(args.dropFirst(2).first)
+            var step: [String: JSONValue] = ["op": .string("fill"), "target": target, "value": .string(value)]
+            if opts?["enter"]?.boolValue == true { step["enter"] = .bool(true) }
+            return .success(
+                .browser(
+                    action: .transaction(
+                        tabID: tabID, profile: nil, url: nil, foreground: false, closeAfter: false,
+                        stepsJSON: encodeCompactJSON(.array([.object(step)]))),
+                    emit: true))
+        case "check", "uncheck":
+            guard let target = args.first else {
+                return .failure(browserInvalid("tab.\(name)(target) needs a label or locator."))
+            }
+            let step: JSONValue = .object(["op": .string(name), "target": target])
+            return .success(
+                .browser(
+                    action: .transaction(
+                        tabID: tabID, profile: nil, url: nil, foreground: false, closeAfter: false,
+                        stepsJSON: encodeCompactJSON(.array([step]))),
+                    emit: true))
+        case "waitFor":
+            var step: [String: JSONValue] = ["op": .string("waitFor")]
+            if let text = args.first?.stringValue {
+                step["text"] = .string(text)
+            } else if let obj = dict(args.first) {
+                for (k, v) in obj { step[k] = v }
+            } else {
+                return .failure(
+                    browserInvalid("tab.waitFor(textOrOptions) needs text or { text, selector, timeoutMs }."))
+            }
+            if let ms = args.dropFirst().first?.numberValue { step["timeoutMs"] = .number(ms) }
+            return .success(
+                .browser(
+                    action: .transaction(
+                        tabID: tabID, profile: nil, url: nil, foreground: false, closeAfter: false,
+                        stepsJSON: encodeCompactJSON(.array([.object(step)]))),
+                    emit: true))
+        case "read":
+            if let raw = args.first?.stringValue, !raw.isEmpty {
+                let standard = ["affordances", "headings", "list", "links", "text", "title"]
+                if standard.contains(raw.lowercased()) {
+                    return .success(
+                        .browser(action: .read(tabID: tabID, what: raw.lowercased(), selector: nil), emit: false))
+                }
+                return .success(.browser(action: .read(tabID: tabID, what: "selector", selector: raw), emit: false))
+            }
+            if let obj = dict(args.first) {
+                let what = obj["what"]?.stringValue ?? "affordances"
+                let selector = obj["selector"]?.stringValue ?? obj["css"]?.stringValue
+                return .success(.browser(action: .read(tabID: tabID, what: what, selector: selector), emit: false))
+            }
+            return .success(.browser(action: .read(tabID: tabID, what: "affordances", selector: nil), emit: false))
+        case "ocr":
+            let query = args.first?.stringValue
+            return .success(.browser(action: .ocr(tabID: tabID, query: query), emit: false))
+        case "clickText":
+            guard let text = args.first?.stringValue, !text.isEmpty else {
+                return .failure(browserInvalid("tab.clickText(text) needs visible text to locate."))
+            }
+            return .success(.browser(action: .clickText(tabID: tabID, text: text), emit: true))
+        case "network":
+            return .success(.browser(action: .network(tabID: tabID), emit: false))
+        case "fetch":
+            guard let url = args.first?.stringValue, !url.isEmpty else {
+                return .failure(browserInvalid("tab.fetch(url, options) needs a URL."))
+            }
+            let opts = dict(args.dropFirst().first)
+            let method = opts?["method"]?.stringValue ?? "GET"
+            let body: String?
+            if let rawBody = opts?["body"] {
+                body = rawBody.stringValue ?? encodeCompactJSON(rawBody)
+            } else {
+                body = nil
+            }
+            let headersJSON = opts?["headers"].map(encodeCompactJSON)
+            return .success(
+                .browser(
+                    action: .fetch(tabID: tabID, url: url, method: method, body: body, headersJSON: headersJSON),
+                    emit: false))
         default:
             return .failure(browserInvalid("tab.\(name) is not a function of a tab."))
         }
@@ -196,6 +366,21 @@ extension ScriptArguments {
             let x = arr[0].numberValue, let y = arr[1].numberValue
         else { return nil }
         return ScreenshotPoint(x: x, y: y)
+    }
+
+    private static func isSemanticLocator(_ value: JSONValue) -> Bool {
+        if let s = value.stringValue, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        if case .object = value { return true }
+        return false
+    }
+
+    private static func encodeCompactJSON(_ value: JSONValue) -> String {
+        do {
+            let data = try WireCoding.encodeLine(value)
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
+        } catch {
+            return "{}"
+        }
     }
 
     private static func browserInvalid(_ detail: String) -> Problem {

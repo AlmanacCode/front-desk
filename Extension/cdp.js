@@ -7,11 +7,16 @@
 //   fallback) guarantees occluded background tabs never hang.
 // - File-chooser interception uploads local files silently with no OS Open panel.
 
-const ATTACHED = new Map(); // tabId -> { screencastActive, liveStream, lastDialog, waitScreencast }
+const ATTACHED = new Map(); // tabId -> { screencastActive, liveStream, lastDialog, overlayInjected, networkLog, pendingNet }
 const SCREECAST_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
 const FILE_CHOOSER_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
 let onLiveFrameCallback = null;
 let onDetachCallback = null;
+
+export function getNetworkLog(tabId) {
+  const info = ATTACHED.get(tabId);
+  return info ? info.networkLog.slice(-40) : [];
+}
 
 export function setCallbacks({ onLiveFrame, onDetach }) {
   onLiveFrameCallback = onLiveFrame;
@@ -62,6 +67,32 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     chrome.debugger
       .sendCommand(source, "Page.handleJavaScriptDialog", { accept })
       .catch(() => {});
+  } else if (method === "Page.frameNavigated" && params?.frame && !params.frame.parentId) {
+    if (info) info.overlayInjected = false;
+  } else if (method === "Network.requestWillBeSent" && params && info) {
+    const rtype = params.type || "";
+    if (rtype === "Fetch" || rtype === "XHR") {
+      const req = params.request || {};
+      const entry = {
+        requestId: params.requestId,
+        method: req.method || "GET",
+        url: String(req.url || "").slice(0, 500),
+        postDataPreview: req.postData ? String(req.postData).slice(0, 400) : null,
+        status: null,
+        mimeType: null,
+        at: Date.now(),
+      };
+      info.pendingNet.set(params.requestId, entry);
+      info.networkLog.push(entry);
+      if (info.networkLog.length > 50) info.networkLog.shift();
+    }
+  } else if (method === "Network.responseReceived" && params && info) {
+    const entry = info.pendingNet.get(params.requestId);
+    if (entry && params.response) {
+      entry.status = params.response.status;
+      entry.mimeType = params.response.mimeType || null;
+      info.pendingNet.delete(params.requestId);
+    }
   }
 });
 
@@ -112,7 +143,7 @@ export async function ensureAttached(tabId) {
       throw err;
     }
   }
-  const info = { liveStream: false, lastDialog: null };
+  const info = { liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [], pendingNet: new Map() };
   ATTACHED.set(tabId, info);
 
   await Promise.allSettled([
@@ -120,6 +151,7 @@ export async function ensureAttached(tabId) {
     cdp(tabId, "DOM.enable", {}, 4000),
     cdp(tabId, "Accessibility.enable", {}, 4000),
     cdp(tabId, "Runtime.enable", {}, 4000),
+    cdp(tabId, "Network.enable", { maxPostDataSize: 4096 }, 3000),
     cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }, 4000),
     cdp(tabId, "Page.setWebLifecycleState", { state: "active" }, 3000),
     cdp(tabId, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, 3000),
@@ -221,20 +253,30 @@ export async function captureScreenshot(tabId, { quality = 80 } = {}) {
 }
 
 export async function ensureOverlay(tabId) {
+  const info = ATTACHED.get(tabId);
+  if (info?.overlayInjected) return;
   await chrome.scripting
     .executeScript({ target: { tabId }, files: ["cursor.js"] })
+    .then(() => {
+      if (info) info.overlayInjected = true;
+    })
+    .catch(() => {});
+}
+
+export function moveCursorAsync(tabId, x, y, nameTag, clickPulse = false) {
+  ensureOverlay(tabId)
+    .then(() =>
+      chrome.scripting.executeScript({
+        target: { tabId },
+        func: (px, py, tag, pulse) => globalThis.__frontDeskOverlay?.moveTo(px, py, tag, pulse),
+        args: [x, y, nameTag || "Front Desk", clickPulse],
+      })
+    )
     .catch(() => {});
 }
 
 export async function moveCursor(tabId, x, y, nameTag, clickPulse = false) {
-  await ensureOverlay(tabId);
-  await chrome.scripting
-    .executeScript({
-      target: { tabId },
-      func: (px, py, tag, pulse) => globalThis.__frontDeskOverlay?.moveTo(px, py, tag, pulse),
-      args: [x, y, nameTag || "Front Desk", clickPulse],
-    })
-    .catch(() => {});
+  moveCursorAsync(tabId, x, y, nameTag, clickPulse);
 }
 
 export async function hideOverlay(tabId) {
@@ -587,11 +629,13 @@ const INTERACTIVE_ROLES = new Set([
   "rowheader",
 ]);
 
-export async function readState(tabId, tabMeta) {
+export async function readState(tabId, tabMeta, { compact = true, withBounds = false } = {}) {
   const info = await ensureAttached(tabId);
   const [axRes, snapRes] = await Promise.all([
     cdp(tabId, "Accessibility.getFullAXTree", { depth: 18 }, 8000),
-    cdp(tabId, "DOMSnapshot.captureSnapshot", { computedStyles: [] }, 6000).catch(() => null),
+    withBounds
+      ? cdp(tabId, "DOMSnapshot.captureSnapshot", { computedStyles: [] }, 6000).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   // Build backendDOMNodeId -> [x, y, w, h] map from DOMSnapshot layout bounds.
@@ -627,7 +671,7 @@ export async function readState(tabId, tabMeta) {
     return undefined;
   }
 
-  function walk(nodeId, depth, parentBackend) {
+  function walk(nodeId, depth, parentBackend, parentTitle = "") {
     if (elements.length >= MAX_ELEMENTS) return;
     const node = byAxId.get(nodeId);
     if (!node) return;
@@ -638,14 +682,18 @@ export async function readState(tabId, tabMeta) {
     const backendId = node.backendDOMNodeId ?? null;
     const interactive = INTERACTIVE_ROLES.has(role);
     const editable = Boolean(prop(node, "editable")) || role === "textbox" || role === "searchbox" || role === "combobox";
+    // Compact Affordance IR: drop redundant StaticText nodes that merely repeat their parent's label.
+    const redundantStatic = compact && role === "StaticText" && name && parentTitle && name === parentTitle;
     const keep =
       !node.ignored &&
+      !redundantStatic &&
       role &&
       !SKIP_ROLES.has(role) &&
       (interactive || editable || name.length > 0 || value.length > 0 || role === "heading" || role === "dialog" || role === "menu");
 
     let nextParent = parentBackend;
     let nextDepth = depth;
+    let nextTitle = parentTitle;
     if (keep && backendId != null && !emittedIds.has(backendId)) {
       emittedIds.add(backendId);
       const states = [];
@@ -671,9 +719,10 @@ export async function readState(tabId, tabMeta) {
       });
       nextParent = backendId;
       nextDepth = depth + 1;
+      if (name) nextTitle = name;
     }
     for (const childId of node.childIds || []) {
-      walk(childId, nextDepth, nextParent);
+      walk(childId, nextDepth, nextParent, nextTitle);
     }
   }
 

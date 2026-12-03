@@ -81,6 +81,7 @@ actor BrowserDesk {
     let stops: StopSwitch
     let protection: ProtectedDomains
     let caches: URL
+    let skills: SkillStore
     var onLiveFrame: @Sendable (BrowserLiveFrame) -> Void
     var onLiveEnded: @Sendable (SessionKey) -> Void
     var links: [String: ProfileLink] = [:]
@@ -93,12 +94,14 @@ actor BrowserDesk {
         stops: StopSwitch,
         protection: ProtectedDomains = ProtectedDomains(),
         caches: URL,
+        skills: SkillStore = SkillStore(),
         onLiveFrame: @escaping @Sendable (BrowserLiveFrame) -> Void = { _ in },
         onLiveEnded: @escaping @Sendable (SessionKey) -> Void = { _ in }
     ) {
         self.stops = stops
         self.protection = protection
         self.caches = caches
+        self.skills = skills
         self.onLiveFrame = onLiveFrame
         self.onLiveEnded = onLiveEnded
     }

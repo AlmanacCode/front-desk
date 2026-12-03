@@ -103,7 +103,8 @@ struct BrowserCommand {
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
         guard let first = lines.first else { return false }
         let verb = first.split(whereSeparator: \.isWhitespace).first.map(String.init)
-        return verb == "tab" || verb == "tabs" || verb == "browsers"
+        return verb == "tab" || verb == "tabs" || verb == "browsers" || verb == "parallel" || verb == "skill"
+            || verb == "jev"
     }
 
     static func parseBatch(_ batch: String) -> Result<[BrowserBatchStep], Problem> {
@@ -174,6 +175,12 @@ struct BrowserCommand {
             return parseListTabs(args)
         case "tab":
             return parseTab(args)
+        case "parallel":
+            return parseParallel(args)
+        case "skill":
+            return parseSkill(args)
+        case "jev":
+            return parseJev(args)
         default:
             return .failure(CommandParser.invalid("Unknown browser command “\(verb)”."))
         }
@@ -270,12 +277,19 @@ struct BrowserCommand {
             return .success(.drag(tabID: explicitTabID, from: from, to: to))
         case "upload":
             guard rest.count >= 2 else {
-                return .failure(CommandParser.invalid("`tab upload` needs `<id|x,y> <filePath> [...]`."))
+                return .failure(CommandParser.invalid("`tab upload` needs `<id|x,y|label> <filePath> [...]`."))
             }
+            let files = Array(rest.dropFirst())
             switch parseTarget(rest[0]) {
-            case .failure(let problem): return .failure(problem)
             case .success(let target):
-                return .success(.upload(tabID: explicitTabID, target: target, files: Array(rest.dropFirst())))
+                return .success(.upload(tabID: explicitTabID, target: target, files: files))
+            case .failure:
+                let step: JSONValue = .object([
+                    "op": .string("upload"),
+                    "target": .string(rest[0]),
+                    "files": .array(files.map(JSONValue.string)),
+                ])
+                return .success(singleStepTransaction(tabID: explicitTabID, step: step))
             }
         case "goto":
             guard rest.count == 1 else { return .failure(CommandParser.invalid("`tab goto` needs `<url>`.")) }
@@ -296,6 +310,57 @@ struct BrowserCommand {
             let tool = rest[0]
             let json = rest.count > 1 ? rest.dropFirst().joined(separator: " ") : "{}"
             return .success(.webmcpCall(tabID: explicitTabID, tool: tool, inputJSON: json))
+        case "run":
+            return parseTabRun(tabID: explicitTabID, args: rest)
+        case "read":
+            return parseTabRead(tabID: explicitTabID, args: rest)
+        case "ocr":
+            let query = rest.isEmpty ? nil : rest.joined(separator: " ")
+            return .success(.ocr(tabID: explicitTabID, query: query))
+        case "click-text":
+            let text = rest.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty else {
+                return .failure(CommandParser.invalid("`tab click-text` needs visible text to locate."))
+            }
+            return .success(.clickText(tabID: explicitTabID, text: text))
+        case "network":
+            return .success(.network(tabID: explicitTabID))
+        case "fetch":
+            return parseTabFetch(tabID: explicitTabID, args: rest)
+        case "fill":
+            guard rest.count >= 2 else {
+                return .failure(CommandParser.invalid("`tab fill` needs `<label> <value> [--enter]`."))
+            }
+            var parts = rest
+            let target = parts.removeFirst()
+            var pressEnter = false
+            if parts.last == "--enter" {
+                pressEnter = true
+                parts.removeLast()
+            }
+            var step: [String: JSONValue] = [
+                "op": .string("fill"),
+                "target": .string(target),
+                "value": .string(CommandParser.unescape(parts.joined(separator: " "))),
+            ]
+            if pressEnter { step["enter"] = .bool(true) }
+            return .success(singleStepTransaction(tabID: explicitTabID, step: .object(step)))
+        case "check", "uncheck":
+            let target = rest.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            guard !target.isEmpty else {
+                return .failure(CommandParser.invalid("`tab \(sub)` needs a checkbox label."))
+            }
+            return .success(
+                singleStepTransaction(
+                    tabID: explicitTabID, step: .object(["op": .string(sub), "target": .string(target)])))
+        case "wait":
+            let text = rest.joined(separator: " ").trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty else {
+                return .failure(CommandParser.invalid("`tab wait` needs text to wait for."))
+            }
+            return .success(
+                singleStepTransaction(
+                    tabID: explicitTabID, step: .object(["op": .string("waitFor"), "text": .string(text)])))
         case "focus":
             return .success(.focus(tabID: explicitTabID))
         case "close":
@@ -337,12 +402,9 @@ struct BrowserCommand {
 
     private static func parseClick(tabID: Int?, args: [String]) -> Result<BrowserAction, Problem> {
         var words = args
-        guard !words.isEmpty else { return .failure(CommandParser.invalid("`tab click` needs `<id|x,y>`.")) }
-        let target: Target
-        switch parseTarget(words.removeFirst()) {
-        case .success(let parsed): target = parsed
-        case .failure(let problem): return .failure(problem)
-        }
+        guard !words.isEmpty else { return .failure(CommandParser.invalid("`tab click` needs `<id|x,y|label>`.")) }
+        let rawTarget = words.removeFirst()
+        let parsedTarget = parseTarget(rawTarget)
         var button = Click.Button.left
         var count = 1
         var modifiers: [KeyModifier] = []
@@ -373,8 +435,23 @@ struct BrowserCommand {
                 return .failure(CommandParser.invalid("Unknown click option “\(opt)”."))
             }
         }
-        return .success(
-            .click(tabID: tabID, target: target, options: Click(button: button, count: count, modifiers: modifiers)))
+        switch parsedTarget {
+        case .success(let target):
+            return .success(
+                .click(tabID: tabID, target: target, options: Click(button: button, count: count, modifiers: modifiers))
+            )
+        case .failure:
+            var step: [String: JSONValue] = [
+                "op": .string("click"),
+                "target": .string(rawTarget),
+                "button": .string(button.rawValue),
+                "count": .number(Double(count)),
+            ]
+            if !modifiers.isEmpty {
+                step["modifiers"] = .array(modifiers.map { .string($0.rawValue) })
+            }
+            return .success(singleStepTransaction(tabID: tabID, step: .object(step)))
+        }
     }
 
     private static func parseScroll(tabID: Int?, args: [String]) -> Result<BrowserAction, Problem> {

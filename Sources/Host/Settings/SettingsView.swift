@@ -16,6 +16,8 @@ struct SettingsView: View {
     @State private var removing = false
     @State private var seeAll = false
     @AppStorage(AskNotices.settingKey) private var askNotifications = false
+    @AppStorage(JevConfig.enabledKey) private var useJev = false
+    @AppStorage(JevConfig.apiKeyKey) private var jevAPIKey = ""
 
     var body: some View {
         ScrollView {
@@ -36,6 +38,7 @@ struct SettingsView: View {
                 }
                 section("Your browser") { browser }
                 section("Your agents") { agents }
+                section("Optional accelerators") { accelerators }
                 section("While agents work") {
                     Row {
                         Text("Stop shortcut").font(Ink.body).foregroundStyle(Ink.ink)
@@ -216,6 +219,44 @@ struct SettingsView: View {
             Spacer()
             Button(copied == "sentence" ? "Copied" : "Copy one sentence") { copy(ReadyView.sentence, "sentence") }
                 .buttonStyle(QuietButtonStyle())
+        }
+    }
+
+    // Optional accelerators: opt-in System-1 decision model (off by default).
+
+    @ViewBuilder private var accelerators: some View {
+        let envHasJevKey = !(ProcessInfo.processInfo.environment["TYPESAFE_API_KEY"] ?? String())
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        Row {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Use Jev (System-1 decisions)").font(Ink.body).foregroundStyle(Ink.ink)
+                Text(
+                    "Optional fast disambiguation, verification, and visual targeting. Off by default; everything else runs 100% locally."
+                )
+                .font(Ink.small).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Toggle("Use Jev", isOn: $useJev)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
+        if useJev {
+            Row(indent: true) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("TypeSafe API key").font(Ink.small).foregroundStyle(Ink.ink)
+                    SecureField(
+                        envHasJevKey ? "Using TYPESAFE_API_KEY from environment" : "Paste TYPESAFE_API_KEY",
+                        text: $jevAPIKey
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                }
+                Spacer()
+                let ready = !jevAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || envHasJevKey
+                Text(ready ? "Ready" : "Key needed")
+                    .font(Ink.small.weight(.medium))
+                    .foregroundStyle(ready ? Ink.accent : Ink.muted)
+            }
         }
     }
 

@@ -19,6 +19,12 @@ extension BrowserDesk {
                 problem: Problem(
                     .userStopped, detail: "Stopped by the user. Start a new task or wait until they ask again."))
         }
+        if case .skill(let op, let name, let payloadJSON) = action {
+            return await handleSkill(op: op, name: name, payloadJSON: payloadJSON, session: session, nameTag: nameTag)
+        }
+        if case .jev(let op, let payloadJSON) = action {
+            return await handleJev(op: op, payloadJSON: payloadJSON, session: session, nameTag: nameTag)
+        }
         guard !links.isEmpty else {
             return BrowserReply(
                 output: "",
@@ -85,6 +91,28 @@ extension BrowserDesk {
             return await handleClose(tabID: tabID, session: session)
         case .detach(let tabID):
             return await handleDetach(tabID: tabID, session: session)
+        case .transaction(let tabID, let profile, let url, let foreground, let closeAfter, let stepsJSON):
+            return await handleTransaction(
+                tabID: tabID, profile: profile, url: url, foreground: foreground, closeAfter: closeAfter,
+                stepsJSON: stepsJSON, session: session, nameTag: nameTag)
+        case .parallel(let profile, let tasksJSON):
+            return await handleParallel(profile: profile, tasksJSON: tasksJSON, session: session, nameTag: nameTag)
+        case .read(let tabID, let what, let selector):
+            return await handleRead(tabID: tabID, what: what, selector: selector, session: session, nameTag: nameTag)
+        case .ocr(let tabID, let query):
+            return await handleOCR(tabID: tabID, query: query, session: session, nameTag: nameTag)
+        case .clickText(let tabID, let text):
+            return await handleClickText(tabID: tabID, text: text, session: session, nameTag: nameTag)
+        case .network(let tabID):
+            return await handleNetwork(tabID: tabID, session: session, nameTag: nameTag)
+        case .fetch(let tabID, let url, let method, let body, let headersJSON):
+            return await handleFetch(
+                tabID: tabID, url: url, method: method, body: body, headersJSON: headersJSON, session: session,
+                nameTag: nameTag)
+        case .skill(let op, let name, let payloadJSON):
+            return await handleSkill(op: op, name: name, payloadJSON: payloadJSON, session: session, nameTag: nameTag)
+        case .jev(let op, let payloadJSON):
+            return await handleJev(op: op, payloadJSON: payloadJSON, session: session, nameTag: nameTag)
         }
     }
 
@@ -163,6 +191,9 @@ extension BrowserDesk {
             "url": .string(url),
             "foreground": .bool(foreground),
             "group": .bool(true),
+            "attach": .bool(true),
+            "liveStream": .bool(!foreground),
+            "returnState": .bool(true),
         ])
         switch await sendRPC(to: profileID, method: "tabs.open", params: params) {
         case .failure(let problem):
@@ -174,18 +205,17 @@ extension BrowserDesk {
             }
             let title = stringField(value, "title")
             let finalURL = stringField(value, "url")
-            sessionTabs[session] = SessionTabState(
+            var state = SessionTabState(
                 profileID: profileID, tabID: tabID, title: title, url: finalURL, nameTag: nameTag)
-            _ = await sendRPC(
-                to: profileID,
-                method: "tab.attach",
-                params: .object(["tabId": .number(Double(tabID)), "nameTag": .string(nameTag)]))
-            if !foreground {
-                _ = await sendRPC(
-                    to: profileID,
-                    method: "tab.screencast.start",
-                    params: .object(["tabId": .number(Double(tabID))]))
+            if case .object(let obj) = value, let rawState = obj["state"] {
+                let elements = decodeElements(from: rawState, state: &state)
+                state.lastElements = elements
+                sessionTabs[session] = state
+                var out: [String] = ["Tab \(tabID): \(title) (\(finalURL))"]
+                out.append(contentsOf: elements.map(\.line))
+                return BrowserReply(output: out.joined(separator: "\n"))
             }
+            sessionTabs[session] = state
             return await handleState(
                 tabID: tabID, full: true, withScreenshot: false, session: session, nameTag: nameTag)
         }

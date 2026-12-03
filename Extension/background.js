@@ -7,6 +7,7 @@
 // tab in this Chrome profile (including background tabs with `active: false`).
 
 import * as cdp from "./cdp.js";
+import * as tx from "./tx.js";
 
 const NATIVE_HOST = "com.usealmanac.frontdesk.browser";
 const INSTANCE_KEY = "frontDeskExtensionInstanceId";
@@ -195,6 +196,7 @@ async function handleIncoming(msg) {
     "tab.scroll",
     "tab.drag",
     "tab.upload",
+    "tab.tx",
   ]);
   const isInput = inputMethods.has(method) && params.tabId != null;
   if (isInput) suppressUserActedUntil.set(params.tabId, Date.now() + 30_000);
@@ -221,15 +223,116 @@ async function dispatch(method, params) {
       const url = params.url || "about:blank";
       const active = Boolean(params.foreground);
       const tab = await chrome.tabs.create({ url, active });
-      if (params.group !== false) await addToAgentGroup(tab);
-      const loaded = url === "about:blank" ? tab : await waitForTabLoad(tab.id, 10_000);
-      return {
+      if (params.group !== false) addToAgentGroup(tab).catch(() => {});
+      if (params.attach) {
+        await cdp.ensureAttached(tab.id);
+      }
+      const loaded = url === "about:blank" ? tab : await tx.waitForInteractive(tab.id, 10_000, url);
+      if (params.attach && !active && params.liveStream !== false) {
+        cdp.startLiveStream(loaded.id).catch(() => {});
+      }
+      const out = {
         tabId: loaded.id,
         windowId: loaded.windowId,
         title: loaded.title || "",
         url: loaded.url || url,
         active: Boolean(loaded.active),
       };
+      if (params.returnState) {
+        out.state = await cdp.readState(loaded.id, loaded, { compact: true });
+      }
+      return out;
+    }
+
+    case "tab.tx": {
+      let tabId = params.tabId;
+      let opened = false;
+      if (tabId == null) {
+        const url = params.url || "about:blank";
+        const active = Boolean(params.foreground);
+        const tab = await chrome.tabs.create({ url, active });
+        opened = true;
+        tabId = tab.id;
+        if (params.group !== false) addToAgentGroup(tab).catch(() => {});
+        await cdp.ensureAttached(tabId);
+        if (!active) cdp.startLiveStream(tabId).catch(() => {});
+        if (url !== "about:blank") {
+          await tx.waitForInteractive(tabId, 10_000, url);
+        }
+      }
+      suppressUserActedUntil.set(tabId, Date.now() + 30_000);
+      try {
+        const res = await tx.runTransaction(tabId, params.steps || [], {
+          nameTag: params.nameTag || "Front Desk",
+          closeAfter: Boolean(params.closeAfter),
+        });
+        res.opened = opened;
+        return res;
+      } finally {
+        suppressUserActedUntil.set(tabId, Date.now() + 300);
+      }
+    }
+
+    case "tabs.parallel": {
+      const tasks = Array.isArray(params.tasks) ? params.tasks : [];
+      const nameTag = params.nameTag || "Front Desk";
+      const startedAt = Date.now();
+      const results = await Promise.all(
+        tasks.map(async (item, index) => {
+          let tabId = item.tabId ?? null;
+          try {
+            if (tabId == null) {
+              const url = item.url || "about:blank";
+              const tab = await chrome.tabs.create({ url, active: false });
+              tabId = tab.id;
+              addToAgentGroup(tab).catch(() => {});
+              await cdp.ensureAttached(tabId);
+              if (url !== "about:blank") {
+                await tx.waitForInteractive(tabId, item.timeoutMs || 10_000, url);
+              }
+            }
+            const steps = Array.isArray(item.steps) && item.steps.length > 0
+              ? item.steps
+              : [{ op: "read", what: item.read || "affordances" }];
+            const res = await tx.runTransaction(tabId, steps, {
+              nameTag,
+              closeAfter: item.close !== false,
+            });
+            return { index, url: item.url || res.url, ...res };
+          } catch (err) {
+            if (tabId != null && item.close !== false) {
+              await cdp.detach(tabId).catch(() => {});
+              await chrome.tabs.remove(tabId).catch(() => {});
+            }
+            return { index, url: item.url || "", ok: false, reason: String(err?.message || err) };
+          }
+        })
+      );
+      return { ok: results.every((r) => r.ok), durationMs: Date.now() - startedAt, results };
+    }
+
+    case "tab.read": {
+      return { value: await tx.readInPage(params.tabId, { what: params.what || "affordances", selector: params.selector }) };
+    }
+
+    case "tab.network": {
+      await cdp.ensureAttached(params.tabId);
+      return { requests: cdp.getNetworkLog(params.tabId) };
+    }
+
+    case "tab.fetch": {
+      await cdp.ensureAttached(params.tabId);
+      return await tx.fetchInPage(params.tabId, {
+        url: params.url,
+        method: params.method || "GET",
+        headers: params.headers || {},
+        body: params.body ?? null,
+      });
+    }
+
+    case "extension.reload": {
+      setTimeout(() => chrome.runtime.reload(), 50);
+      return { ok: true };
     }
 
     case "tabs.focus": {
@@ -316,7 +419,7 @@ async function dispatch(method, params) {
 
     case "tab.goto": {
       await chrome.tabs.update(params.tabId, { url: params.url });
-      const loaded = await waitForTabLoad(params.tabId, 12_000);
+      const loaded = await tx.waitForInteractive(params.tabId, 12_000, params.url || "");
       return { title: loaded.title || "", url: loaded.url || params.url };
     }
 
