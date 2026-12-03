@@ -24,6 +24,8 @@ struct ClientConnection: Sendable {
     let caches: URL
     /// Agents named earlier from their signatures, for a command one of them started detached.
     let callers: VerifiedCallers
+    /// Optional browser hub; nil only in isolated socket tests.
+    var browser: BrowserDesk? = nil
 
     func serve() async {
         var lines = LineBuffer()
@@ -157,6 +159,24 @@ struct ClientConnection: Sendable {
                 Log.socket.notice("A js call's answer did not reach its agent")
                 await sessions.cutOff(call.session, command: "computer js")
             }
+        case .browser(let request):
+            guard greeted else {
+                send(ReplyEnvelope<NoResult>(id: envelope.id, outcome: .failure(Self.notGreeted)))
+                return false
+            }
+            let claimed = request.session.map(SessionKey.init)
+            let caller = await known(agent, claimed: claimed)
+            agent = caller
+            let session = caller.session(claimed: claimed)
+            let reply: BrowserReply
+            if let browser {
+                reply = await browser.run(request.action, session: session, agent: caller)
+            } else {
+                reply = BrowserReply(
+                    output: "",
+                    problem: Problem(.appNotFound, detail: "Browser control is unavailable in this host instance."))
+            }
+            _ = send(ReplyEnvelope(id: envelope.id, outcome: .success(reply)))
         case .setup:
             guard greeted else {
                 send(ReplyEnvelope<NoResult>(id: envelope.id, outcome: .failure(Self.notGreeted)))
@@ -192,8 +212,10 @@ struct ClientConnection: Sendable {
     }
 
     private func end(_ request: EndRequest, agent: Agent) async -> Result<EndReply, Problem> {
+        let session = agent.session(claimed: request.session)
+        await browser?.release(session: session)
         do throws(SessionError) {
-            let released = try await sessions.end(agent.session(claimed: request.session), agent: agent, at: .now)
+            let released = try await sessions.end(session, agent: agent, at: .now)
                 .map(\.name)
             return .success(EndReply(released: released, output: Sessions.releaseText(released)))
         } catch {

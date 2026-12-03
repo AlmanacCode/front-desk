@@ -124,6 +124,9 @@ swift scripts/draw-presence-marks.swift resources/agent-marks "$contents/Resourc
 binary Host "$contents/MacOS/Front Desk"
 cp "$engine" "$contents/MacOS/computer-use-engine"
 binary computer "$contents/Helpers/computer"
+binary BrowserBridge "$contents/Helpers/front-desk-browser-bridge"
+# Bundled MV3 browser extension for zero-flag multi-profile Chrome/Brave/Edge/Arc control.
+cp -R Extension "$contents/Resources/Extension"
 # Code mode's runner: one per session that runs `computer js`, App Sandboxed. acorn and its
 # Info.plist are linked into the binary itself (Package.swift), because the sandbox lets it read
 # no file.
@@ -173,6 +176,7 @@ sign() { codesign --force --options runtime "$timestamp" --sign "$identity" "$@"
 if $verify_engine; then scripts/fetch-engine --verify "$contents/MacOS/computer-use-engine"; fi
 sign --identifier "$bundle_id.engine" --entitlements resources/engine.entitlements "$contents/MacOS/computer-use-engine"
 sign --identifier "$bundle_id.computer" "$contents/Helpers/computer"
+sign --identifier "$bundle_id.browser-bridge" "$contents/Helpers/front-desk-browser-bridge"
 sign --identifier "$bundle_id.script" --entitlements resources/script.entitlements "$contents/Helpers/computer-use-script"
 sign "$contents/Helpers/Practice.app"
 sparkle="$contents/Frameworks/Sparkle.framework"

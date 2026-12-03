@@ -21,6 +21,8 @@ struct Invocation: Equatable {
         case evaluate(String)
         /// `js --reset`.
         case forget
+        /// `browsers`, `tabs`, or `tab ...`.
+        case browser(BrowserAction)
     }
 
     /// `computer` alone (with nothing on stdin) and `--help` print help. For `js`, `stdin` is the code
@@ -69,6 +71,10 @@ struct Invocation: Equatable {
             return .success(Invocation(command: kind, json: json))
         case "js":
             return script(Array(words.dropFirst()), stdin: batch).map { Invocation(command: $0, json: json) }
+        case "browsers", "tabs", "tab":
+            return BrowserCommand.parse(verb: verb, args: Array(words.dropFirst())).map {
+                Invocation(command: .browser($0), json: json)
+            }
         default:
             return CommandParser.parse(words.joined(separator: " ")).map {
                 Invocation(command: .run([$0]), json: json)
@@ -79,7 +85,8 @@ struct Invocation: Equatable {
     /// Commands whose last argument is free text, where `--json` may be the text itself.
     private static func takesText(_ verb: String?) -> Bool {
         verb.map {
-            ["set", "type", "paste", "find", "action", "app", "window", "menu", "select", "ask", "js"].contains($0)
+            ["set", "type", "paste", "find", "action", "app", "window", "menu", "select", "ask", "js", "tab"].contains(
+                $0)
         }
             == true
     }

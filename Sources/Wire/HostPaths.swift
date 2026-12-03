@@ -20,6 +20,13 @@ public struct HostPaths: Sendable, Equatable {
 
     public static func socket(in supportDirectory: URL) -> URL { supportDirectory.appending(path: "host.sock") }
 
+    /// The host's browser bridge socket, `0600` inside the same `0700` folder.
+    public var browserSocket: URL { Self.browserSocket(in: supportDirectory) }
+
+    public static func browserSocket(in supportDirectory: URL) -> URL {
+        supportDirectory.appending(path: "browser.sock")
+    }
+
     /// Held with `flock` by the running host, so a second copy exits instead of taking the socket.
     public var lock: URL { supportDirectory.appending(path: "host.lock") }
 

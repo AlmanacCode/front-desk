@@ -1,0 +1,710 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+// Chrome DevTools Protocol driver over `chrome.debugger` for true background tab control:
+// - Focus emulation + active web lifecycle keep menus and dropdowns alive in hidden tabs.
+// - Two-tier screenshot capture (captureScreenshot with timeout -> startScreencast single-frame
+//   fallback) guarantees occluded background tabs never hang.
+// - File-chooser interception uploads local files silently with no OS Open panel.
+
+const ATTACHED = new Map(); // tabId -> { screencastActive, liveStream, lastDialog, waitScreencast }
+const SCREECAST_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
+const FILE_CHOOSER_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
+let onLiveFrameCallback = null;
+let onDetachCallback = null;
+
+export function setCallbacks({ onLiveFrame, onDetach }) {
+  onLiveFrameCallback = onLiveFrame;
+  onDetachCallback = onDetach;
+}
+
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  const tabId = source.tabId;
+  if (tabId == null) return;
+  const info = ATTACHED.get(tabId);
+
+  if (method === "Page.screencastFrame" && params) {
+    chrome.debugger
+      .sendCommand(source, "Page.screencastFrameAck", { sessionId: params.sessionId })
+      .catch(() => {});
+
+    const waiters = SCREECAST_WAITERS.get(tabId);
+    if (waiters && waiters.length > 0) {
+      SCREECAST_WAITERS.delete(tabId);
+      for (const w of waiters) {
+        clearTimeout(w.timer);
+        w.resolve(params);
+      }
+    }
+    if (info?.liveStream && onLiveFrameCallback) {
+      onLiveFrameCallback(tabId, params.data, params.metadata || {});
+    }
+  } else if (method === "Page.fileChooserOpened" && params) {
+    const waiters = FILE_CHOOSER_WAITERS.get(tabId);
+    if (waiters && waiters.length > 0) {
+      FILE_CHOOSER_WAITERS.delete(tabId);
+      for (const w of waiters) {
+        clearTimeout(w.timer);
+        w.resolve(params);
+      }
+    }
+  } else if (method === "Page.javascriptDialogOpening" && params) {
+    if (info) {
+      info.lastDialog = {
+        type: params.type,
+        message: params.message || "",
+        url: params.url || "",
+        at: Date.now(),
+      };
+    }
+    // Never let a JS alert/confirm/beforeunload freeze background automation.
+    const accept = params.type === "beforeunload";
+    chrome.debugger
+      .sendCommand(source, "Page.handleJavaScriptDialog", { accept })
+      .catch(() => {});
+  }
+});
+
+chrome.debugger.onDetach.addListener((source, reason) => {
+  const tabId = source.tabId;
+  if (tabId == null) return;
+  ATTACHED.delete(tabId);
+  rejectWaiters(SCREECAST_WAITERS, tabId, new Error(`Debugger detached (${reason})`));
+  rejectWaiters(FILE_CHOOSER_WAITERS, tabId, new Error(`Debugger detached (${reason})`));
+  if (onDetachCallback) onDetachCallback(tabId, reason);
+});
+
+function rejectWaiters(map, tabId, err) {
+  const list = map.get(tabId);
+  if (!list) return;
+  map.delete(tabId);
+  for (const w of list) {
+    clearTimeout(w.timer);
+    w.reject(err);
+  }
+}
+
+export function isAttached(tabId) {
+  return ATTACHED.has(tabId);
+}
+
+export function attachedTabIds() {
+  return Array.from(ATTACHED.keys());
+}
+
+export async function cdp(tabId, method, params = {}, timeoutMs = 10_000) {
+  const target = { tabId };
+  return await Promise.race([
+    chrome.debugger.sendCommand(target, method, params),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`)), timeoutMs)
+    ),
+  ]);
+}
+
+export async function ensureAttached(tabId) {
+  if (ATTACHED.has(tabId)) return ATTACHED.get(tabId);
+  try {
+    await chrome.debugger.attach({ tabId }, "1.3");
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (!msg.includes("Another debugger is already attached")) {
+      throw err;
+    }
+  }
+  const info = { liveStream: false, lastDialog: null };
+  ATTACHED.set(tabId, info);
+
+  await Promise.allSettled([
+    cdp(tabId, "Page.enable", {}, 4000),
+    cdp(tabId, "DOM.enable", {}, 4000),
+    cdp(tabId, "Accessibility.enable", {}, 4000),
+    cdp(tabId, "Runtime.enable", {}, 4000),
+    cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }, 4000),
+    cdp(tabId, "Page.setWebLifecycleState", { state: "active" }, 3000),
+    cdp(tabId, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, 3000),
+  ]);
+  return info;
+}
+
+export async function detach(tabId) {
+  const info = ATTACHED.get(tabId);
+  if (!info) return;
+  if (info.liveStream) {
+    info.liveStream = false;
+    await cdp(tabId, "Page.stopScreencast", {}, 2000).catch(() => {});
+  }
+  ATTACHED.delete(tabId);
+  await chrome.debugger.detach({ tabId }).catch(() => {});
+}
+
+export async function detachAll() {
+  const ids = Array.from(ATTACHED.keys());
+  await Promise.allSettled(ids.map((id) => detach(id)));
+}
+
+export async function startLiveStream(tabId, { maxWidth = 640, maxHeight = 420, quality = 55 } = {}) {
+  const info = await ensureAttached(tabId);
+  if (info.liveStream) return;
+  info.liveStream = true;
+  await cdp(tabId, "Page.startScreencast", {
+    format: "jpeg",
+    quality,
+    maxWidth,
+    maxHeight,
+    everyNthFrame: 2,
+  });
+}
+
+export async function stopLiveStream(tabId) {
+  const info = ATTACHED.get(tabId);
+  if (!info || !info.liveStream) return;
+  info.liveStream = false;
+  await cdp(tabId, "Page.stopScreencast", {}, 2000).catch(() => {});
+}
+
+export async function captureScreenshot(tabId, { quality = 80 } = {}) {
+  const info = await ensureAttached(tabId);
+  await cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }, 2000).catch(() => {});
+  try {
+    const res = await cdp(
+      tabId,
+      "Page.captureScreenshot",
+      { format: "jpeg", quality, fromSurface: true, optimizeForSpeed: true },
+      2500
+    );
+    if (res?.data) {
+      const metrics = await cdp(tabId, "Page.getLayoutMetrics", {}, 2000).catch(() => null);
+      const vp = metrics?.cssVisualViewport || metrics?.layoutViewport || {};
+      return {
+        jpegBase64: res.data,
+        width: Math.round(vp.clientWidth || 1280),
+        height: Math.round(vp.clientHeight || 800),
+        method: "captureScreenshot",
+      };
+    }
+  } catch {
+    // Fall through to screencast fallback for occluded background tabs.
+  }
+
+  const alreadyStreaming = info.liveStream;
+  const framePromise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const list = SCREECAST_WAITERS.get(tabId) || [];
+      SCREECAST_WAITERS.set(
+        tabId,
+        list.filter((w) => w.timer !== timer)
+      );
+      reject(new Error("Background tab did not produce a screencast frame in time."));
+    }, 3500);
+    const list = SCREECAST_WAITERS.get(tabId) || [];
+    list.push({ resolve, reject, timer });
+    SCREECAST_WAITERS.set(tabId, list);
+  });
+
+  if (!alreadyStreaming) {
+    await cdp(tabId, "Page.startScreencast", { format: "jpeg", quality, everyNthFrame: 1 }, 3000);
+  }
+  try {
+    const frame = await framePromise;
+    return {
+      jpegBase64: frame.data,
+      width: Math.round(frame.metadata?.deviceWidth || 1280),
+      height: Math.round(frame.metadata?.deviceHeight || 800),
+      method: "screencastFallback",
+    };
+  } finally {
+    if (!alreadyStreaming && !info.liveStream) {
+      await cdp(tabId, "Page.stopScreencast", {}, 2000).catch(() => {});
+    }
+  }
+}
+
+export async function ensureOverlay(tabId) {
+  await chrome.scripting
+    .executeScript({ target: { tabId }, files: ["cursor.js"] })
+    .catch(() => {});
+}
+
+export async function moveCursor(tabId, x, y, nameTag, clickPulse = false) {
+  await ensureOverlay(tabId);
+  await chrome.scripting
+    .executeScript({
+      target: { tabId },
+      func: (px, py, tag, pulse) => globalThis.__frontDeskOverlay?.moveTo(px, py, tag, pulse),
+      args: [x, y, nameTag || "Front Desk", clickPulse],
+    })
+    .catch(() => {});
+}
+
+export async function hideOverlay(tabId) {
+  await chrome.scripting
+    .executeScript({
+      target: { tabId },
+      func: () => globalThis.__frontDeskOverlay?.hide(),
+    })
+    .catch(() => {});
+}
+
+export async function resolveNodeCenter(tabId, backendNodeId) {
+  await cdp(tabId, "DOM.scrollIntoViewIfNeeded", { backendNodeId }, 2500).catch(() => {});
+  try {
+    const quadsRes = await cdp(tabId, "DOM.getContentQuads", { backendNodeId }, 2500);
+    const quad = quadsRes?.quads?.[0];
+    if (Array.isArray(quad) && quad.length >= 8) {
+      const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4;
+      const y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+      return { x, y };
+    }
+  } catch {}
+  const box = await cdp(tabId, "DOM.getBoxModel", { backendNodeId }, 2500);
+  const quad = box?.model?.content || box?.model?.border;
+  if (Array.isArray(quad) && quad.length >= 8) {
+    return {
+      x: (quad[0] + quad[2] + quad[4] + quad[6]) / 4,
+      y: (quad[1] + quad[3] + quad[5] + quad[7]) / 4,
+    };
+  }
+  throw new Error(`Element ${backendNodeId} has no visible geometry on screen.`);
+}
+
+export function modifierBitmask(modifiers = []) {
+  let mask = 0;
+  for (const m of modifiers) {
+    const k = String(m).toLowerCase();
+    if (k === "alt" || k === "option") mask |= 1;
+    else if (k === "ctrl" || k === "control") mask |= 2;
+    else if (k === "super" || k === "cmd" || k === "command" || k === "meta") mask |= 4;
+    else if (k === "shift") mask |= 8;
+  }
+  return mask;
+}
+
+export async function click(tabId, { backendNodeId, x, y, button = "left", count = 1, modifiers = [], nameTag }) {
+  await ensureAttached(tabId);
+  let pt = { x, y };
+  if (backendNodeId != null) {
+    pt = await resolveNodeCenter(tabId, backendNodeId);
+  }
+  if (typeof pt.x !== "number" || typeof pt.y !== "number") {
+    throw new Error("click requires either backendNodeId or x,y coordinates.");
+  }
+  const modMask = modifierBitmask(modifiers);
+  await moveCursor(tabId, pt.x, pt.y, nameTag, true);
+  await cdp(tabId, "Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: pt.x,
+    y: pt.y,
+    modifiers: modMask,
+  });
+  for (let i = 1; i <= count; i++) {
+    await cdp(tabId, "Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: pt.x,
+      y: pt.y,
+      button,
+      clickCount: i,
+      modifiers: modMask,
+    });
+    await cdp(tabId, "Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: pt.x,
+      y: pt.y,
+      button,
+      clickCount: i,
+      modifiers: modMask,
+    });
+  }
+  return { x: pt.x, y: pt.y };
+}
+
+export async function setValue(tabId, { backendNodeId, text, nameTag }) {
+  await ensureAttached(tabId);
+  const pt = await resolveNodeCenter(tabId, backendNodeId).catch(() => null);
+  if (pt) await moveCursor(tabId, pt.x, pt.y, nameTag, false);
+  await cdp(tabId, "DOM.focus", { backendNodeId }, 2500);
+  // Select all & clear using JS on the resolved element so controlled inputs (React/Vue) stay in sync.
+  const resolved = await cdp(tabId, "DOM.resolveNode", { backendNodeId }, 2500);
+  if (resolved?.object?.objectId) {
+    await cdp(tabId, "Runtime.callFunctionOn", {
+      objectId: resolved.object.objectId,
+      functionDeclaration: `function(val) {
+        if ('value' in this) {
+          const proto = this instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+          if (desc && desc.set) desc.set.call(this, val);
+          else this.value = val;
+          this.dispatchEvent(new Event('input', { bubbles: true }));
+          this.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        }
+        if (this.isContentEditable) {
+          this.textContent = '';
+          return false;
+        }
+        return false;
+      }`,
+      arguments: [{ value: text }],
+      returnByValue: true,
+    }).then(async (res) => {
+      if (res?.result?.value === false && text) {
+        await cdp(tabId, "Input.insertText", { text });
+      }
+    });
+    return;
+  }
+  await cdp(tabId, "Input.insertText", { text });
+}
+
+export async function insertText(tabId, text) {
+  await ensureAttached(tabId);
+  await cdp(tabId, "Input.insertText", { text });
+}
+
+const KEY_DEFS = {
+  return: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
+  enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
+  tab: { key: "Tab", code: "Tab", keyCode: 9 },
+  escape: { key: "Escape", code: "Escape", keyCode: 27 },
+  esc: { key: "Escape", code: "Escape", keyCode: 27 },
+  backspace: { key: "Backspace", code: "Backspace", keyCode: 8 },
+  delete: { key: "Delete", code: "Delete", keyCode: 46 },
+  forward_delete: { key: "Delete", code: "Delete", keyCode: 46 },
+  space: { key: " ", code: "Space", keyCode: 32, text: " " },
+  up: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+  down: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+  left: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+  right: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  home: { key: "Home", code: "Home", keyCode: 36 },
+  end: { key: "End", code: "End", keyCode: 35 },
+  pageup: { key: "PageUp", code: "PageUp", keyCode: 33 },
+  page_up: { key: "PageUp", code: "PageUp", keyCode: 33 },
+  pagedown: { key: "PageDown", code: "PageDown", keyCode: 34 },
+  page_down: { key: "PageDown", code: "PageDown", keyCode: 34 },
+};
+
+export async function pressKeys(tabId, chords) {
+  await ensureAttached(tabId);
+  for (const chord of chords) {
+    const modMask = modifierBitmask(chord.modifiers || []);
+    const rawKey = String(chord.key || "");
+    const lower = rawKey.toLowerCase();
+    let def = KEY_DEFS[lower];
+    if (!def) {
+      if (/^f([1-9]|1[0-2])$/.test(lower)) {
+        const num = Number(lower.slice(1));
+        def = { key: `F${num}`, code: `F${num}`, keyCode: 111 + num };
+      } else if (rawKey.length === 1) {
+        const ch = (modMask & 8) ? rawKey.toUpperCase() : rawKey;
+        const upper = rawKey.toUpperCase();
+        const code = /^[A-Z]$/.test(upper) ? `Key${upper}` : /^[0-9]$/.test(upper) ? `Digit${upper}` : "";
+        def = {
+          key: ch,
+          code,
+          keyCode: upper.charCodeAt(0),
+          text: (modMask & 6) === 0 ? ch : undefined,
+        };
+      } else {
+        def = { key: rawKey, code: rawKey, keyCode: 0 };
+      }
+    }
+    await cdp(tabId, "Input.dispatchKeyEvent", {
+      type: def.text ? "keyDown" : "rawKeyDown",
+      key: def.key,
+      code: def.code,
+      windowsVirtualKeyCode: def.keyCode,
+      nativeVirtualKeyCode: def.keyCode,
+      modifiers: modMask,
+      ...(def.text ? { text: def.text, unmodifiedText: def.text } : {}),
+    });
+    await cdp(tabId, "Input.dispatchKeyEvent", {
+      type: "keyUp",
+      key: def.key,
+      code: def.code,
+      windowsVirtualKeyCode: def.keyCode,
+      nativeVirtualKeyCode: def.keyCode,
+      modifiers: modMask,
+    });
+  }
+}
+
+export async function scroll(tabId, { backendNodeId, x, y, direction = "down", pages = 1, nameTag }) {
+  await ensureAttached(tabId);
+  let pt = { x: x ?? 640, y: y ?? 400 };
+  if (backendNodeId != null) {
+    pt = await resolveNodeCenter(tabId, backendNodeId);
+  }
+  await moveCursor(tabId, pt.x, pt.y, nameTag, false);
+  const step = 480 * Math.max(1, pages);
+  const deltaX = direction === "right" ? step : direction === "left" ? -step : 0;
+  const deltaY = direction === "down" ? step : direction === "up" ? -step : 0;
+  await cdp(tabId, "Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    x: pt.x,
+    y: pt.y,
+    deltaX,
+    deltaY,
+  });
+}
+
+export async function drag(tabId, { fromX, fromY, toX, toY, nameTag }) {
+  await ensureAttached(tabId);
+  await moveCursor(tabId, fromX, fromY, nameTag, false);
+  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: fromX, y: fromY });
+  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: fromX, y: fromY, button: "left", clickCount: 1 });
+  const steps = 8;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const cx = fromX + (toX - fromX) * t;
+    const cy = fromY + (toY - fromY) * t;
+    await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: cx, y: cy, buttons: 1 });
+  }
+  await moveCursor(tabId, toX, toY, nameTag, false);
+  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: toX, y: toY, button: "left", clickCount: 1 });
+}
+
+export async function uploadFiles(tabId, { backendNodeId, x, y, files, nameTag }) {
+  await ensureAttached(tabId);
+  // Check if target is already an <input type="file"> for direct assignment.
+  if (backendNodeId != null) {
+    try {
+      const desc = await cdp(tabId, "DOM.describeNode", { backendNodeId }, 2500);
+      const attrs = desc?.node?.attributes || [];
+      const isFileInput =
+        desc?.node?.nodeName?.toLowerCase() === "input" &&
+        attrs.some((a, i) => i % 2 === 0 && a === "type" && attrs[i + 1] === "file");
+      if (isFileInput) {
+        await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId, files }, 5000);
+        return { uploaded: files.length, mode: "direct" };
+      }
+    } catch {}
+  }
+
+  await cdp(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }, 3000);
+  try {
+    const chooserPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const list = FILE_CHOOSER_WAITERS.get(tabId) || [];
+        FILE_CHOOSER_WAITERS.set(
+          tabId,
+          list.filter((w) => w.timer !== timer)
+        );
+        reject(new Error("Clicking the target did not open a file chooser within 5 seconds."));
+      }, 5000);
+      const list = FILE_CHOOSER_WAITERS.get(tabId) || [];
+      list.push({ resolve, reject, timer });
+      FILE_CHOOSER_WAITERS.set(tabId, list);
+    });
+
+    await click(tabId, { backendNodeId, x, y, nameTag });
+    const chooser = await chooserPromise;
+    if (!chooser?.backendNodeId) {
+      throw new Error("Chrome file chooser did not expose a target file input.");
+    }
+    try {
+      await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId: chooser.backendNodeId, files }, 5000);
+    } catch (err) {
+      const allowed = await chrome.extension.isAllowedFileSchemeAccess().catch(() => false);
+      if (!allowed) {
+        throw new Error(
+          'File upload needs one Chrome switch: open chrome://extensions, click Details on Front Desk, and turn on "Allow access to file URLs".'
+        );
+      }
+      throw err;
+    }
+    return { uploaded: files.length, mode: "chooser" };
+  } finally {
+    await cdp(tabId, "Page.setInterceptFileChooserDialog", { enabled: false }, 2000).catch(() => {});
+  }
+}
+
+export async function evalJS(tabId, expression) {
+  await ensureAttached(tabId);
+  const res = await cdp(
+    tabId,
+    "Runtime.evaluate",
+    { expression, awaitPromise: true, returnByValue: true },
+    10_000
+  );
+  if (res?.exceptionDetails) {
+    const text = res.exceptionDetails.exception?.description || res.exceptionDetails.text || "JavaScript error";
+    throw new Error(text);
+  }
+  return res?.result?.value ?? null;
+}
+
+function parseGoogleWorkspace(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.host !== "docs.google.com") return null;
+    const parts = u.pathname.split("/").filter(Boolean);
+    const docType = parts[0];
+    if (!["document", "spreadsheets", "presentation"].includes(docType)) return null;
+    const dIdx = parts.indexOf("d", 1);
+    const docId = dIdx >= 0 ? parts[dIdx + 1] : null;
+    if (!docId || parts.at(-1) === "pub") return null;
+    const formats = docType === "spreadsheets" ? ["xlsx", "csv", "pdf"] : docType === "document" ? ["md", "pdf"] : ["pdf"];
+    return {
+      docType,
+      docId,
+      exportURL: `https://docs.google.com/${docType}/d/${docId}/export?format=${formats[0]}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const SKIP_ROLES = new Set([
+  "none",
+  "presentation",
+  "InlineTextBox",
+  "LineBreak",
+  "generic",
+  "LayoutTable",
+  "LayoutTableRow",
+  "LayoutTableCell",
+]);
+
+const INTERACTIVE_ROLES = new Set([
+  "button",
+  "link",
+  "textbox",
+  "searchbox",
+  "combobox",
+  "checkbox",
+  "radio",
+  "switch",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "tab",
+  "option",
+  "slider",
+  "spinbutton",
+  "treeitem",
+  "gridcell",
+  "columnheader",
+  "rowheader",
+]);
+
+export async function readState(tabId, tabMeta) {
+  const info = await ensureAttached(tabId);
+  const [axRes, snapRes] = await Promise.all([
+    cdp(tabId, "Accessibility.getFullAXTree", { depth: 18 }, 8000),
+    cdp(tabId, "DOMSnapshot.captureSnapshot", { computedStyles: [] }, 6000).catch(() => null),
+  ]);
+
+  // Build backendDOMNodeId -> [x, y, w, h] map from DOMSnapshot layout bounds.
+  const boundsByNode = new Map();
+  if (snapRes?.documents) {
+    for (const doc of snapRes.documents) {
+      const nodeIds = doc.nodes?.backendNodeId || [];
+      const layoutIdx = doc.layout?.nodeIndex || [];
+      const bounds = doc.layout?.bounds || [];
+      for (let i = 0; i < layoutIdx.length; i++) {
+        const bId = nodeIds[layoutIdx[i]];
+        const rect = bounds[i];
+        if (bId && Array.isArray(rect) && rect.length >= 4 && rect[2] > 0 && rect[3] > 0) {
+          boundsByNode.set(bId, [Math.round(rect[0]), Math.round(rect[1]), Math.round(rect[2]), Math.round(rect[3])]);
+        }
+      }
+    }
+  }
+
+  const rawNodes = axRes?.nodes || [];
+  const byAxId = new Map();
+  for (const n of rawNodes) byAxId.set(n.nodeId, n);
+
+  const elements = [];
+  const emittedIds = new Set();
+  const MAX_ELEMENTS = 450;
+
+  function prop(node, name) {
+    if (!node.properties) return undefined;
+    for (const p of node.properties) {
+      if (p.name === name) return p.value?.value;
+    }
+    return undefined;
+  }
+
+  function walk(nodeId, depth, parentBackend) {
+    if (elements.length >= MAX_ELEMENTS) return;
+    const node = byAxId.get(nodeId);
+    if (!node) return;
+    const role = String(node.role?.value || "");
+    const name = String(node.name?.value || "").trim();
+    const value = node.value?.value != null ? String(node.value.value) : "";
+    const description = String(node.description?.value || "").trim();
+    const backendId = node.backendDOMNodeId ?? null;
+    const interactive = INTERACTIVE_ROLES.has(role);
+    const editable = Boolean(prop(node, "editable")) || role === "textbox" || role === "searchbox" || role === "combobox";
+    const keep =
+      !node.ignored &&
+      role &&
+      !SKIP_ROLES.has(role) &&
+      (interactive || editable || name.length > 0 || value.length > 0 || role === "heading" || role === "dialog" || role === "menu");
+
+    let nextParent = parentBackend;
+    let nextDepth = depth;
+    if (keep && backendId != null && !emittedIds.has(backendId)) {
+      emittedIds.add(backendId);
+      const states = [];
+      if (prop(node, "focused")) states.push("focused");
+      if (prop(node, "disabled")) states.push("disabled");
+      if (prop(node, "selected")) states.push("selected");
+      if (prop(node, "checked") === true || prop(node, "checked") === "true") states.push("checked");
+      if (prop(node, "expanded") === true) states.push("expanded");
+      if (prop(node, "expanded") === false) states.push("collapsed");
+      if (prop(node, "required")) states.push("required");
+
+      elements.push({
+        backendNodeId: backendId,
+        role,
+        title: name.slice(0, 200),
+        value: value.slice(0, 200),
+        description: description.slice(0, 160),
+        editable,
+        states,
+        bounds: boundsByNode.get(backendId) || null,
+        depth,
+        parentBackendNodeId: parentBackend,
+      });
+      nextParent = backendId;
+      nextDepth = depth + 1;
+    }
+    for (const childId of node.childIds || []) {
+      walk(childId, nextDepth, nextParent);
+    }
+  }
+
+  if (rawNodes.length > 0) {
+    walk(rawNodes[0].nodeId, 0, null);
+  }
+
+  const workspace = parseGoogleWorkspace(tabMeta.url || "");
+  let selectedCell = null;
+  if (workspace?.docType === "spreadsheets") {
+    await ensureOverlay(tabId);
+    const sel = await chrome.scripting
+      .executeScript({
+        target: { tabId },
+        func: () => globalThis.__frontDeskOverlay?.readSelection(400) || null,
+      })
+      .then((r) => r?.[0]?.result?.selectedText || null)
+      .catch(() => null);
+    selectedCell = sel;
+  }
+
+  const dialog = info.lastDialog;
+  info.lastDialog = null;
+
+  return {
+    tabId,
+    title: tabMeta.title || "",
+    url: tabMeta.url || "",
+    elements,
+    googleWorkspace: workspace,
+    selectedCell,
+    lastDialog: dialog,
+  };
+}

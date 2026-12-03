@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Front Desk contributors
+
+import Core
+import CoreGraphics
+import Foundation
+import ImageIO
+import Wire
+
+/// Live frame emitted by a background browser tab's screencast for `BrowserLiveTile`.
+struct BrowserLiveFrame: Sendable {
+    let session: SessionKey
+    let nameTag: String
+    let profileID: String
+    let tabID: Int
+    let title: String
+    let image: CGImage
+}
+
+/// One element returned by the extension's hybrid CDP AX + DOM snapshot, mapped to a never-repeating
+/// Front Desk `ElementID` for diffing and actions.
+struct BrowserElement: Sendable, Equatable {
+    let id: ElementID
+    let backendNodeID: Int
+    let role: String
+    let title: String
+    let value: String
+    let description: String
+    let editable: Bool
+    let states: [String]
+    let depth: Int
+
+    var line: String {
+        let indent = String(repeating: "  ", count: min(depth, 10))
+        var parts: [String] = ["\(indent)\(id.rawValue) \(role)"]
+        if !title.isEmpty { parts.append("\"\(title)\"") }
+        if !value.isEmpty && value != title { parts.append("value=\"\(value)\"") }
+        if editable { parts.append("[editable]") }
+        if !states.isEmpty { parts.append("[\(states.joined(separator: ","))]") }
+        return parts.joined(separator: " ")
+    }
+}
+
+/// The host's single authority over connected browser profiles and tabs.
+///
+/// Routes browser commands from `computer` (and `computer js`), enforces `StopSwitch` and
+/// `ProtectedDomains`, keeps never-repeating element IDs and state diffs per session, and detaches
+/// every browser debugger immediately when Stop fires.
+actor BrowserDesk {
+    final class ProfileLink {
+        let key: String
+        let descriptor: Descriptor
+        var browser: String = "Chrome"
+        var profile: String = "Default"
+        var fileAccessAllowed = false
+        var tabs: [BrowserTabInfo] = []
+
+        init(key: String, descriptor: Descriptor) {
+            self.key = key
+            self.descriptor = descriptor
+        }
+    }
+
+    struct SessionTabState {
+        var profileID: String
+        var tabID: Int
+        var title: String
+        var url: String
+        var nameTag: String
+        var lastElements: [BrowserElement] = []
+        var backendByElement: [ElementID: Int] = [:]
+        var elementByBackend: [Int: ElementID] = [:]
+        var userActed = false
+    }
+
+    let stops: StopSwitch
+    let protection: ProtectedDomains
+    let caches: URL
+    var onLiveFrame: @Sendable (BrowserLiveFrame) -> Void
+    var onLiveEnded: @Sendable (SessionKey) -> Void
+    var links: [String: ProfileLink] = [:]
+    var pending: [Int: CheckedContinuation<Result<JSONValue, Problem>, Never>] = [:]
+    var nextRequestID = 1
+    var nextElementID = 100_000
+    var sessionTabs: [SessionKey: SessionTabState] = [:]
+
+    init(
+        stops: StopSwitch,
+        protection: ProtectedDomains = ProtectedDomains(),
+        caches: URL,
+        onLiveFrame: @escaping @Sendable (BrowserLiveFrame) -> Void = { _ in },
+        onLiveEnded: @escaping @Sendable (SessionKey) -> Void = { _ in }
+    ) {
+        self.stops = stops
+        self.protection = protection
+        self.caches = caches
+        self.onLiveFrame = onLiveFrame
+        self.onLiveEnded = onLiveEnded
+    }
+
+    func setLiveHandlers(
+        onFrame: @escaping @Sendable (BrowserLiveFrame) -> Void,
+        onEnded: @escaping @Sendable (SessionKey) -> Void
+    ) {
+        onLiveFrame = onFrame
+        onLiveEnded = onEnded
+    }
+
+    /// Serves one accepted connection from `front-desk-browser-bridge`.
+    func serve(_ client: Descriptor) async {
+        let key = UUID().uuidString
+        let link = ProfileLink(key: key, descriptor: client)
+        links[key] = link
+
+        var lines = LineBuffer()
+        for await chunk in client.chunks(threadName: "browser bridge \(client.rawValue)") {
+            do {
+                for line in try lines.append(chunk) {
+                    handleIncomingLine(line, from: key)
+                }
+            } catch {
+                break
+            }
+        }
+        links.removeValue(forKey: key)
+        client.close()
+    }
+
+    /// Snapshot of all connected browser profiles for `computer browsers` and `computer doctor`.
+    func connectedProfiles() -> [BrowserProfileInfo] {
+        links.values.map { link in
+            BrowserProfileInfo(
+                id: link.key,
+                browser: link.browser,
+                profile: link.profile,
+                fileAccessAllowed: link.fileAccessAllowed,
+                tabCount: link.tabs.count,
+                attachedCount: link.tabs.filter(\.attached).count)
+        }.sorted { ($0.browser, $0.profile) < ($1.browser, $1.profile) }
+    }
+
+    /// Immediately detaches `chrome.debugger` on every connected browser profile (called on Stop).
+    func detachAll() async {
+        let sessions = Array(sessionTabs.keys)
+        sessionTabs.removeAll()
+        for session in sessions { onLiveEnded(session) }
+        for key in links.keys {
+            _ = await sendRPC(to: key, method: "tab.detachAll", params: .object([:]))
+        }
+    }
+
+    /// Releases and detaches the tab held by one session (called on per-session Stop or `computer end`).
+    func release(session: SessionKey) async {
+        guard let held = sessionTabs.removeValue(forKey: session) else { return }
+        onLiveEnded(session)
+        _ = await sendRPC(
+            to: held.profileID,
+            method: "tab.detach",
+            params: .object(["tabId": .number(Double(held.tabID))]))
+    }
+
+    /// Focuses the Chrome profile & tab shown in a `BrowserLiveTile` when the user clicks it.
+    func focusTab(profileID: String, tabID: Int) async {
+        _ = await sendRPC(
+            to: profileID,
+            method: "tabs.focus",
+            params: .object(["tabId": .number(Double(tabID))]))
+    }
+
+    func handleIncomingLine(_ line: Data, from profileKey: String) {
+        let decoded: JSONValue
+        do {
+            decoded = try WireCoding.decode(JSONValue.self, from: line)
+        } catch {
+            return
+        }
+        guard case .object(let dict) = decoded else { return }
+
+        if case .number(let rawID) = dict["id"] {
+            let reqID = Int(rawID)
+            guard let continuation = pending.removeValue(forKey: reqID) else { return }
+            if case .string(let message) = dict["error"] {
+                continuation.resume(returning: .failure(Problem(.internalError, detail: message)))
+            } else {
+                continuation.resume(returning: .success(dict["result"] ?? .null))
+            }
+            return
+        }
+
+        guard case .string(let event) = dict["event"] else { return }
+        switch event {
+        case "hello":
+            guard let link = links[profileKey] else { return }
+            if case .string(let browser) = dict["browser"], !browser.isEmpty { link.browser = browser }
+            if case .string(let profile) = dict["profile"], !profile.isEmpty { link.profile = profile }
+            if case .bool(let allowed) = dict["fileAccessAllowed"] { link.fileAccessAllowed = allowed }
+            updateTabs(for: profileKey, from: decoded)
+            Log.ui.info(
+                "Connected browser profile: \(link.browser, privacy: .public) — \(link.profile, privacy: .public)")
+        case "user_acted":
+            if case .number(let rawTab) = dict["tabId"] {
+                let tabID = Int(rawTab)
+                for (session, var state) in sessionTabs where state.profileID == profileKey && state.tabID == tabID {
+                    state.userActed = true
+                    sessionTabs[session] = state
+                }
+            }
+        case "tab_detached":
+            if case .number(let rawTab) = dict["tabId"] {
+                let tabID = Int(rawTab)
+                for (session, state) in sessionTabs where state.profileID == profileKey && state.tabID == tabID {
+                    onLiveEnded(session)
+                }
+            }
+        case "screencast_frame":
+            if case .number(let rawTab) = dict["tabId"], case .string(let b64) = dict["jpegBase64"],
+                let data = Data(base64Encoded: b64),
+                let source = CGImageSourceCreateWithData(data as CFData, nil),
+                let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+            {
+                let tabID = Int(rawTab)
+                for (session, state) in sessionTabs where state.profileID == profileKey && state.tabID == tabID {
+                    onLiveFrame(
+                        BrowserLiveFrame(
+                            session: session,
+                            nameTag: state.nameTag,
+                            profileID: profileKey,
+                            tabID: tabID,
+                            title: state.title,
+                            image: image))
+                }
+            }
+        default:
+            break
+        }
+    }
+
+    func sendRPC(to profileKey: String, method: String, params: JSONValue) async -> Result<JSONValue, Problem> {
+        guard let link = links[profileKey] else {
+            return .failure(Problem(.appNotFound, detail: "That browser profile disconnected."))
+        }
+        let id = nextRequestID
+        nextRequestID += 1
+        let payload = JSONValue.object([
+            "id": .number(Double(id)),
+            "method": .string(method),
+            "params": params,
+        ])
+        let encoded: Data
+        do {
+            encoded = try WireCoding.encodeLine(payload)
+        } catch {
+            return .failure(Problem(.internalError, detail: "Could not encode browser command."))
+        }
+        guard link.descriptor.writeAll(encoded) else {
+            return .failure(Problem(.appNotFound, detail: "Could not send command to the browser extension."))
+        }
+        return await withCheckedContinuation { continuation in
+            pending[id] = continuation
+        }
+    }
+
+    func resolveTarget(tabID: Int?, session: SessionKey, nameTag: String) async -> SessionTabState? {
+        if let tabID {
+            if let existing = sessionTabs[session], existing.tabID == tabID { return existing }
+            if let (profileID, tab) = await findTab(tabID: tabID, profileFilter: nil) {
+                let state = SessionTabState(
+                    profileID: profileID, tabID: tabID, title: tab.title, url: tab.url, nameTag: nameTag)
+                sessionTabs[session] = state
+                return state
+            }
+            return nil
+        }
+        return sessionTabs[session]
+    }
+
+    func findTab(tabID: Int, profileFilter: String?) async -> (String, BrowserTabInfo)? {
+        for key in matchingProfileKeys(filter: profileFilter) {
+            if let found = links[key]?.tabs.first(where: { $0.tabID == tabID }) {
+                return (key, found)
+            }
+            if case .success(let value) = await sendRPC(to: key, method: "tabs.list", params: .object([:])) {
+                updateTabs(for: key, from: value)
+                if let found = links[key]?.tabs.first(where: { $0.tabID == tabID }) {
+                    return (key, found)
+                }
+            }
+        }
+        return nil
+    }
+
+    func matchingProfileKeys(filter: String?) -> [String] {
+        guard let filter, !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return Array(links.keys)
+        }
+        let needle = filter.lowercased()
+        return links.values.filter {
+            $0.profile.lowercased().contains(needle) || $0.browser.lowercased().contains(needle)
+                || $0.key.lowercased() == needle
+        }.map(\.key)
+    }
+
+    func resolveProfileKey(filter: String?) -> String? {
+        matchingProfileKeys(filter: filter).first
+    }
+
+    func updateTabs(for profileKey: String, from value: JSONValue) {
+        guard let link = links[profileKey],
+            case .object(let dict) = value,
+            case .array(let items) = dict["tabs"]
+        else { return }
+        let browser = link.browser
+        let profile = link.profile
+        link.tabs = items.compactMap { item -> BrowserTabInfo? in
+            guard let tabID = intField(item, "tabId") else { return nil }
+            return BrowserTabInfo(
+                profileID: profileKey,
+                browser: browser,
+                profile: profile,
+                tabID: tabID,
+                windowID: intField(item, "windowId") ?? -1,
+                title: stringField(item, "title"),
+                url: stringField(item, "url"),
+                active: boolField(item, "active"),
+                pinned: boolField(item, "pinned"),
+                attached: boolField(item, "attached"))
+        }
+    }
+
+    func decodeElements(from value: JSONValue, state: inout SessionTabState) -> [BrowserElement] {
+        guard case .object(let dict) = value, case .array(let raw) = dict["elements"] else { return [] }
+        var out: [BrowserElement] = []
+        for item in raw {
+            guard let backendID = intField(item, "backendNodeId") else { continue }
+            let id: ElementID
+            if let existing = state.elementByBackend[backendID] {
+                id = existing
+            } else {
+                id = ElementID(nextElementID)
+                nextElementID += 1
+                state.elementByBackend[backendID] = id
+                state.backendByElement[id] = backendID
+            }
+            var states: [String] = []
+            if case .object(let obj) = item, case .array(let arr) = obj["states"] {
+                for s in arr {
+                    if case .string(let label) = s { states.append(label) }
+                }
+            }
+            let depth: Int
+            if let parsedDepth = intField(item, "depth") {
+                depth = parsedDepth
+            } else {
+                depth = 0
+            }
+            out.append(
+                BrowserElement(
+                    id: id,
+                    backendNodeID: backendID,
+                    role: stringField(item, "role"),
+                    title: stringField(item, "title"),
+                    value: stringField(item, "value"),
+                    description: stringField(item, "description"),
+                    editable: boolField(item, "editable"),
+                    states: states,
+                    depth: depth))
+        }
+        return out
+    }
+
+    func diff(previous: [BrowserElement], current: [BrowserElement]) -> [String] {
+        let prevByID = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+        let currByID = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+        var lines: [String] = []
+        for el in current {
+            if let old = prevByID[el.id] {
+                if old != el { lines.append("~ \(el.line)") }
+            } else {
+                lines.append("+ \(el.line)")
+            }
+        }
+        for old in previous where currByID[old.id] == nil {
+            lines.append("- \(old.id.rawValue) \(old.role) \"\(old.title)\"")
+        }
+        return lines
+    }
+
+    func checkYielded(_ state: SessionTabState) -> BrowserReply? {
+        guard state.userActed else { return nil }
+        return BrowserReply(
+            output: "",
+            problem: Problem(
+                .userActing,
+                detail:
+                    "The person clicked or typed in tab \(state.tabID). Wait for them, then read `computer tab state` before acting again."
+            ))
+    }
+
+    func noTabSelected() -> BrowserReply {
+        BrowserReply(
+            output: "",
+            problem: Problem(
+                .appNotChosen,
+                detail:
+                    "No browser tab is selected. Run `computer tabs`, then `computer tab <id>` or `computer tab new <url>`."
+            ))
+    }
+
+    func staleElement(_ id: ElementID) -> BrowserReply {
+        BrowserReply(
+            output: "",
+            problem: Problem(
+                .elementGone,
+                detail: "Element \(id.rawValue) is not in the current tab state. Run `computer tab state` to refresh."))
+    }
+
+    func stringField(_ value: JSONValue, _ key: String) -> String {
+        guard case .object(let dict) = value, case .string(let s) = dict[key] else { return String() }
+        return s
+    }
+
+    func intField(_ value: JSONValue, _ key: String) -> Int? {
+        guard case .object(let dict) = value, case .number(let n) = dict[key] else { return nil }
+        return Int(n)
+    }
+
+    func boolField(_ value: JSONValue, _ key: String) -> Bool {
+        guard case .object(let dict) = value, case .bool(let b) = dict[key] else { return false }
+        return b
+    }
+
+    func renderJSON(_ value: JSONValue) -> String {
+        do {
+            let data = try WireCoding.encodeLine(value)
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
+        } catch {
+            return String()
+        }
+    }
+}
