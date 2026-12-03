@@ -48,7 +48,7 @@ final class BrowserLiveDeck {
         let view = TileView(
             nameTag: frame.nameTag,
             mark: AgentIcons.presenceMark(for: frame.nameTag),
-            hue: NSColor.systemBlue,
+            hue: NSColor(Ink.accent),
             icon: nil,
             pointer: pointer,
             stop: { [weak self] in self?.stop(session) },

@@ -24,6 +24,7 @@ struct SetupView: View {
             case .hello: HelloView(setup: setup)
             case .trip: TripView(setup: setup)
             case .watch: WatchView(setup: setup)
+            case .browser: BrowserSetupView(setup: setup)
             case .ready: ReadyView(setup: setup)
             case .fixed: FixedView(setup: setup)
             }

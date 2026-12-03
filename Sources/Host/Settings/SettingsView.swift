@@ -34,6 +34,7 @@ struct SettingsView: View {
                     switchRow("Let agents use your apps", .accessibility)
                     switchRow("Let agents see the apps they work in", .screenRecording)
                 }
+                section("Your browser") { browser }
                 section("Your agents") { agents }
                 section("While agents work") {
                     Row {
@@ -72,6 +73,7 @@ struct SettingsView: View {
         }
         .scrollIndicators(.never)
         .background(Ink.paper)
+        .onAppear { setup.refreshBrowsers() }
         .sheet(isPresented: $removing) { RemoveSheet(appName: setup.appName, actions: actions) }
     }
 
@@ -105,6 +107,48 @@ struct SettingsView: View {
                     Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(Ink.accent)
                     Text("On").font(Ink.small.weight(.medium)).foregroundStyle(Ink.ink)
                 }
+            }
+        }
+    }
+
+    // Your browser: live Chrome profiles connected through the extension.
+
+    @ViewBuilder private var browser: some View {
+        if setup.browserProfiles.isEmpty {
+            Row {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Chrome extension").font(Ink.body).foregroundStyle(Ink.ink)
+                    Text("Not connected yet. Add the extension to work in background tabs across profiles.")
+                        .font(Ink.small).foregroundStyle(Ink.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Button("Connect Chrome…") { setup.openBrowserSetup() }.buttonStyle(InkButtonStyle())
+            }
+        } else {
+            ForEach(setup.browserProfiles, id: \.id) { profile in
+                Row {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(profile.browser) — \(profile.profile)").font(Ink.body).foregroundStyle(Ink.ink)
+                        Text(
+                            profile.fileAccessAllowed
+                                ? "\(profile.tabCount) tabs · uploads ready"
+                                : "\(profile.tabCount) tabs · allow file URLs in Chrome for uploads"
+                        )
+                        .font(Ink.small).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Ink.accent)
+                        Text("Connected").font(Ink.small.weight(.medium)).foregroundStyle(Ink.ink)
+                    }
+                }
+            }
+            Row {
+                Button("Add another profile…") { setup.openBrowserSetup() }.buttonStyle(QuietButtonStyle())
+                Spacer()
+                Button("Refresh") { setup.refreshBrowsers() }.buttonStyle(QuietButtonStyle())
             }
         }
     }

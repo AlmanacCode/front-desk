@@ -27,6 +27,7 @@ Sources/Host/Setup/PracticeRun.swift | Task.sleep | 3 | the waits of the three t
 Sources/Host/Setup/ReadyView.swift | Task.sleep | 5 | the tags printed one by one, their settling before the stamps, the stamps one by one, the wait for the tags before the first look at the menu bar, and that look every couple of seconds
 Sources/Host/Setup/Ring.swift | assumeIsolated | 1 | the ring's fade-out completion handler, which AppKit calls on the main thread
 Sources/Host/Setup/Setup.swift | Task { | 1 | setup's quarter-second loop while its window shows
+Sources/Host/Setup/Setup+Browser.swift | Task { | 1 | refreshing connected browser profiles from the BrowserDesk actor when Settings or browser setup opens
 Sources/Host/Setup/Setup.swift | Task.sleep | 1 | that loop's pause
 Sources/Host/Control/FrontKeeper.swift | assumeIsolated | 1 | the NSWorkspace activation observer, delivered on the main queue
 Sources/Host/Control/FrontKeeper.swift | Task { | 1 | an observer callback is synchronous: it starts the keyboard keeper's give-back, which is async

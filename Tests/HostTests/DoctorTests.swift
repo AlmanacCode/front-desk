@@ -172,4 +172,23 @@ struct DoctorTests {
             #expect(DoctorReport.isReady(permissions: on, engine: ready, safety: safety))
         }
     }
+
+    @Test func browserProfilesAppearInDoctorOutput() {
+        let ready = EngineStatus(state: .ready, version: "0.63.2", commit: nil)
+        let disconnected = Doctor.text(
+            host: host, bundleID: "b", macOS: "15.1.0", permissions: on, engine: ready, safety: safe,
+            browserProfiles: [])
+        #expect(disconnected.contains("! Browser: Chrome extension not connected yet"))
+        #expect(disconnected.hasSuffix("Ready."))
+
+        let connected = Doctor.text(
+            host: host, bundleID: "b", macOS: "15.1.0", permissions: on, engine: ready, safety: safe,
+            browserProfiles: [
+                BrowserProfileInfo(
+                    id: "chrome:Profile 1", browser: "Chrome", profile: "Personal", fileAccessAllowed: true,
+                    tabCount: 6, attachedCount: 0)
+            ])
+        #expect(connected.contains("✓ Browser: Chrome — Personal (6 tabs, uploads ready)"))
+        #expect(connected.hasSuffix("Ready."))
+    }
 }

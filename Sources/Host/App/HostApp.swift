@@ -119,6 +119,9 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 Doctor.safety(
                     shortcut: shortcut, tap: tap, mac: MacStatus.current(), keyboard: await keeper.state(),
                     displayAwake: await awake.isHolding)
+            },
+            browserProfiles: { [browserDesk] in
+                await browserDesk.connectedProfiles()
             })
     }
 
@@ -204,6 +207,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         }
         setup.closedUnfinished = { gate.declined() }
         setup.menuItem = { [weak menu] in (menu?.seenFrame, menu?.notched ?? false) }
+        setup.readBrowsers = { [browserDesk] in await browserDesk.connectedProfiles() }
         observers.append(
             NotificationCenter.default.addObserver(forName: HotKeys.menuPressed, object: nil, queue: .main) {
                 [weak menu] _ in

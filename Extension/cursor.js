@@ -58,7 +58,7 @@
         position: fixed;
         inset: 0;
         pointer-events: none;
-        box-shadow: inset 0 0 0 2.5px rgba(59, 130, 246, 0.72), inset 0 0 22px rgba(59, 130, 246, 0.18);
+        box-shadow: inset 0 0 0 2.5px rgba(140, 38, 76, 0.72), inset 0 0 22px rgba(140, 38, 76, 0.16);
         opacity: 0;
         transition: opacity 200ms ease;
       }
@@ -79,7 +79,7 @@
         width: 22px;
         height: 26px;
         transform-origin: 2px 2px;
-        filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.32));
+        filter: drop-shadow(0 2px 4px rgba(28, 28, 28, 0.28));
       }
       .fd-tag {
         position: absolute;
@@ -87,21 +87,21 @@
         left: 14px;
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        padding: 2px 8px;
-        border-radius: 999px;
-        background: #18181b;
-        color: #fafafa;
-        border: 1px solid rgba(255, 255, 255, 0.16);
-        font: 600 11px/16px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+        gap: 6px;
+        padding: 3px 9px;
+        border-radius: 6px;
+        background: #1C1C1C;
+        color: #FBFAF7;
+        border: 1px solid rgba(251, 250, 247, 0.14);
+        font: 600 11px/15px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
         white-space: nowrap;
-        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+        box-shadow: 0 4px 12px rgba(28, 28, 28, 0.24);
       }
       .fd-dot {
         width: 6px;
         height: 6px;
         border-radius: 999px;
-        background: #3b82f6;
+        background: #DD93A8;
       }
       .fd-ripple {
         position: fixed;
@@ -111,8 +111,8 @@
         height: 24px;
         margin: -12px 0 0 -12px;
         border-radius: 999px;
-        border: 2px solid rgba(59, 130, 246, 0.9);
-        background: rgba(59, 130, 246, 0.18);
+        border: 2px solid rgba(140, 38, 76, 0.9);
+        background: rgba(140, 38, 76, 0.18);
         pointer-events: none;
         opacity: 0;
       }

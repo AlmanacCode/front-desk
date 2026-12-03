@@ -17,6 +17,7 @@ struct Doctor: Sendable {
     let safety: @Sendable () async -> SafetyStatus
     var facts: @Sendable () async -> SetupDecision.Facts? = { nil }
     var permissionStatus: @Sendable () -> [PermissionStatus] = { Permissions.status() }
+    var browserProfiles: (@Sendable () async -> [BrowserProfileInfo])? = nil
 
     func report(deadline: Deadline, commandOnPath: String? = nil) async -> DoctorReport {
         let permissions = permissionStatus()
@@ -43,6 +44,8 @@ struct Doctor: Sendable {
             engineStatus = EngineStatus(state: .unavailable)
         }
         let safety = await safety()
+        let browsers: [BrowserProfileInfo]? =
+            if let browserProfiles { await browserProfiles() } else { nil }
         let host = Software(name: "Front Desk", version: ProductVersion.current)
         let macOS = Self.macOSVersion
         return DoctorReport(
@@ -55,7 +58,7 @@ struct Doctor: Sendable {
             output: Self.text(
                 host: host, bundleID: bundleID, macOS: macOS, permissions: permissions, engine: engineStatus,
                 safety: safety, step: decision.step, path: copy?.path, command: commandOnPath, resolved: resolved,
-                limited: !decision.allowsScreen, wrongCommand: wrongCommand),
+                limited: !decision.allowsScreen, wrongCommand: wrongCommand, browserProfiles: browsers),
             setupBlocked: wrongCommand || !decision.allowsApps)
     }
 
@@ -65,7 +68,8 @@ struct Doctor: Sendable {
     static func text(
         host: Software, bundleID: String, macOS: String, permissions: [PermissionStatus], engine: EngineStatus,
         safety: SafetyStatus, step: SetupDecision.Step? = nil, path: String? = nil,
-        command: String? = nil, resolved: String? = nil, limited: Bool? = nil, wrongCommand: Bool = false
+        command: String? = nil, resolved: String? = nil, limited: Bool? = nil, wrongCommand: Bool = false,
+        browserProfiles: [BrowserProfileInfo]? = nil
     ) -> String {
         var lines = ["Front Desk \(host.version) is running."]
         if let path { lines.append("App: \(path)") }
@@ -99,6 +103,7 @@ struct Doctor: Sendable {
                     + "if this stays, copy a report from its menu.")
         }
         lines += safetyLines(safety)
+        if let browserProfiles { lines += browserLines(browserProfiles) }
         lines.append("macOS \(macOS) · \(bundleID)")
         lines.append("")
         let actual =
@@ -188,6 +193,18 @@ struct Doctor: Sendable {
             "✓ Display: stays on while an agent works in an app"
                 + (safety.displayAwake ? " (an agent is working now)" : " (no agent is working now)"))
         return lines
+    }
+
+    private static func browserLines(_ profiles: [BrowserProfileInfo]) -> [String] {
+        guard !profiles.isEmpty else {
+            return [
+                "! Browser: Chrome extension not connected yet (optional; open Front Desk → Settings → Your browser)"
+            ]
+        }
+        return profiles.map { profile in
+            let uploads = profile.fileAccessAllowed ? "uploads ready" : "allow file URLs for uploads"
+            return "✓ Browser: \(profile.browser) — \(profile.profile) (\(profile.tabCount) tabs, \(uploads))"
+        }
     }
 
     /// The live safety checks, as the report shows them.

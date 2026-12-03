@@ -11,7 +11,7 @@ import * as cdp from "./cdp.js";
 const NATIVE_HOST = "com.usealmanac.frontdesk.browser";
 const INSTANCE_KEY = "frontDeskExtensionInstanceId";
 const GROUP_TITLE = "Front Desk";
-const GROUP_COLOR = "blue";
+const GROUP_COLOR = "pink";
 
 let port = null;
 let reconnectTimer = null;
