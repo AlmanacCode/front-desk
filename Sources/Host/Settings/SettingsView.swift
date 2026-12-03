@@ -231,7 +231,7 @@ struct SettingsView: View {
         Row {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Always").font(Ink.body).foregroundStyle(Ink.ink)
-                Text("Terminals · code editors and agent apps · macOS security prompts · \(setup.appName)")
+                Text("macOS security prompts · \(setup.appName)")
                     .font(Ink.small).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
