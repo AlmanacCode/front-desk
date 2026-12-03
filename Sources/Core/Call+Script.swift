@@ -253,6 +253,7 @@ extension Call {
             return .done(value: .titles(titles: titles), printed: false)
         case .end:
             let released = try await sessions.end(session, agent: agent, at: clock.now()).map(\.name)
+            run.script.acted.removeAll()
             run.script.printed.append(Sessions.releaseText(released))
             return .done(value: .none, printed: true)
         case .browser:

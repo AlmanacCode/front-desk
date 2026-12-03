@@ -65,4 +65,52 @@ struct BrowserCommandTests {
                     .end,
                 ]))
     }
+
+    @Test("parses 10x transaction, parallel, OCR, network, fetch, skill, and jev commands")
+    func parsesFastPathCommands() throws {
+        let tx = try Invocation.parse([
+            "tab", "run",
+            "{\"url\":\"https://example.com\",\"close\":true,\"steps\":[{\"op\":\"read\",\"what\":\"headings\"}]}",
+        ]).get()
+        if case .browser(.transaction(let tabID, let profile, let url, let fg, let close, _)) = tx.command {
+            #expect(tabID == nil)
+            #expect(profile == nil)
+            #expect(url == "https://example.com")
+            #expect(!fg)
+            #expect(close)
+        } else {
+            Issue.record("Expected transaction action")
+        }
+
+        let par = try Invocation.parse([
+            "parallel", "--profile", "Work", "[{\"url\":\"https://a.test\"},{\"url\":\"https://b.test\"}]",
+        ]).get()
+        #expect(
+            par.command
+                == .browser(
+                    .parallel(profile: "Work", tasksJSON: "[{\"url\":\"https://a.test\"},{\"url\":\"https://b.test\"}]")
+                ))
+
+        #expect(
+            try Invocation.parse(["tab", "42", "read", "headings"]).get().command
+                == .browser(.read(tabID: 42, what: "headings", selector: nil)))
+        #expect(
+            try Invocation.parse(["tab", "ocr", "Upload"]).get().command
+                == .browser(.ocr(tabID: nil, query: "Upload")))
+        #expect(
+            try Invocation.parse(["tab", "click-text", "Submit"]).get().command
+                == .browser(.clickText(tabID: nil, text: "Submit")))
+        #expect(try Invocation.parse(["tab", "network"]).get().command == .browser(.network(tabID: nil)))
+        #expect(
+            try Invocation.parse(["tab", "fetch", "https://api.test/items", "--method", "post", "--body", "{}"])
+                .get().command
+                == .browser(
+                    .fetch(tabID: nil, url: "https://api.test/items", method: "POST", body: "{}", headersJSON: nil)))
+        #expect(
+            try Invocation.parse(["skill", "list"]).get().command
+                == .browser(.skill(op: "list", name: nil, payloadJSON: nil)))
+        #expect(
+            try Invocation.parse(["jev", "status"]).get().command
+                == .browser(.jev(op: "status", payloadJSON: "{}")))
+    }
 }

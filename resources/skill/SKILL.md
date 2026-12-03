@@ -98,21 +98,59 @@ stay consistent.
 ## Browser tabs
 
 When Chrome has the Front Desk extension connected, work directly in real background tabs across
-all signed-in profiles without touching the user's active tab, window, or mouse:
+all signed-in profiles without touching the user's active tab, window, or mouse.
+
+### Fastest path: atomic transactions & parallel tabs (1 call)
+
+When you know the URL and the goal, send the entire browser workflow in ONE atomic call instead of
+inspecting step by step. Semantic locators match ARIA labels, placeholders, visible text, row-scoped
+checkboxes, and `<input type="file">` automatically, with reactive `MutationObserver` waits and
+automatic on-device OCR fallback:
+
+    computer tab run '{"url":"https://example.com/upload","close":true,"steps":[
+      {"op":"upload","target":"file","files":["/abs/path/report.txt"]},
+      {"op":"click","target":"Upload"},
+      {"op":"waitFor","text":"Uploaded"},
+      {"op":"read","what":"text"}
+    ]}'
+
+Open and read multiple background tabs concurrently in one call:
+
+    computer parallel '[
+      {"url":"https://a.example","steps":[{"op":"read","what":"headings"}]},
+      {"url":"https://b.example","steps":[{"op":"read","what":"headings"}]}
+    ]'
+
+In `computer js` (or MCP `js`), use `computer.run({ url, close, steps })` and
+`computer.parallel(tasks)`. Supported ops: `goto`, `fill` (`enter: true`), `click`, `check`,
+`uncheck`, `upload`, `key`, `type`, `waitFor`, `read` (`affordances|headings|list|links|text|title`
+or CSS `selector`), `eval`, `fetch` (authenticated in-origin API replay), `assert`, `close`.
+
+### Local JIT skills, on-device OCR, Shadow APIs, and opt-in Jev
+
+- **Local JIT skills** (`computer skill save|run|list|delete`): save parameterized transactions with
+  `{{param}}` placeholders on disk to replay repeat workflows at wire speed (0 extra turns).
+- **On-device OCR** (`computer tab ocr [query]`, `computer tab click-text <text>`): offline Apple
+  Vision text recognition for canvas, PDF, and pixel-only controls without vision tokens.
+- **Shadow APIs** (`computer tab network`, `computer tab fetch <url>`): inspect recorded Fetch/XHR
+  calls on the tab and replay authenticated in-origin API requests directly.
+- **Opt-in Jev** (`computer jev status|enable|disable|choose|verify|locate`): off by default; when
+  enabled in Settings, adds fast System-1 disambiguation, `assert` verification, and visual box grounding.
+
+### Direct tab commands
 
 - `computer browsers` lists connected profiles (`chrome:Profile 1`, `chrome:Default`, …).
 - `computer tabs [--profile <id>]` lists open tabs with their IDs (`<tabId>`).
 - `computer tab new <url> [--profile <id>]` opens a new background tab and prints its accessibility tree.
-- `computer tab <tabId> state [--full]`, `click <ref|x,y>`, `set <ref> <text>`, `type <text>`,
-  `key <keys>`, `scroll <ref|x,y> <direction> [pages]`, `goto <url>`, `upload <ref> <path>`,
-  `screenshot`, `eval <js>`, `webmcp [tool] [json]`, `close`.
+- `computer tab <tabId> state [--full]`, `click <ref|x,y>`, `fill <label> <val>`, `check <label>`,
+  `set <ref> <text>`, `type <text>`, `key <keys>`, `scroll <ref|x,y> <direction> [pages]`,
+  `goto <url>`, `upload <ref> <path>`, `read [what]`, `screenshot`, `eval <js>`, `webmcp [tool] [json]`, `close`.
 - Batch multiple `tab <tabId> ...` commands in a single `computer <<'EOF'` heredoc (or in `computer js`)
-  for speed.
-- Tabs return compact accessibility diffs (`~` changed, `+` added, `Removed IDs`) just like native
-  apps. Actions on banking, password-manager, or Chrome internal pages are refused unless allowed.
-- In `computer js`, use `computer.browsers()`, `computer.tabs()`, `computer.newTab(url, {profile})`
-  and `computer.tab(id)` (`state`, `find`, `click`, `set`, `type`, `key`, `scroll`,
-  `goto`, `upload`, `screenshot`, `eval`, `webmcp`, `close`).
+  for speed. Actions on banking, password-manager, or Chrome internal pages are refused unless allowed.
+- In `computer js`, use `computer.run(spec)`, `computer.parallel(tasks)`, `computer.browsers()`,
+  `computer.tabs()`, `computer.newTab(url, {profile})` and `computer.tab(id)` (`run`, `fill`, `check`,
+  `uncheck`, `waitFor`, `read`, `ocr`, `clickText`, `network`, `fetch`, `state`, `find`, `click`,
+  `set`, `type`, `key`, `scroll`, `goto`, `upload`, `screenshot`, `eval`, `webmcp`, `close`).
 
 ## Code mode: `computer js`
 

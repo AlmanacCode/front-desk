@@ -108,6 +108,16 @@ public enum BrowserAction: Sendable, Equatable, Codable {
     case focus(tabID: Int?)
     case close(tabID: Int?)
     case detach(tabID: Int?)
+    case transaction(
+        tabID: Int?, profile: String?, url: String?, foreground: Bool, closeAfter: Bool, stepsJSON: String)
+    case parallel(profile: String?, tasksJSON: String)
+    case read(tabID: Int?, what: String, selector: String?)
+    case ocr(tabID: Int?, query: String?)
+    case clickText(tabID: Int?, text: String)
+    case network(tabID: Int?)
+    case fetch(tabID: Int?, url: String, method: String, body: String?, headersJSON: String?)
+    case skill(op: String, name: String?, payloadJSON: String?)
+    case jev(op: String, payloadJSON: String)
 }
 
 /// Wire request for a browser command, sharing the same session key and deadline as native calls.

@@ -10,14 +10,28 @@ enum MCPTools {
             """
             Operate Mac apps and background Chrome tabs in a persistent JavaScript session.
             Apps: cua.getApp(name) or cua.listApps(). Batch known actions, then read app.getAXState() and verify.
-            Browser tabs (true background tabs across signed-in Chrome profiles, zero focus steal):
-            computer.browsers(), computer.tabs(), computer.newTab(url, {profile}), computer.tab(tabId).
-            Tab methods: state/getAXState, find(words), click(id|[x,y]), set/setValue(id, text),
-            type/typeText(text), key/pressKey(keys), upload(id, path), goto(url), screenshot/getScreenshot(),
-            eval(expr), close().
 
-            Prefer IDs from the latest tree. Use screenshot() for pixels. Do not sleep. Reads emit by default;
-            silence them with {emit:false} or write text with nodeRepl.write(value).
+            FASTEST browser pattern (1 call, true background tabs, zero focus steal):
+            - computer.run({ url, close: true, steps: [
+                { op: "upload", target: "file", files: ["/abs/path"] },
+                { op: "fill", target: "placeholder or label", value: "text", enter: true },
+                { op: "check", target: "item text" },
+                { op: "click", target: "Button label" },
+                { op: "waitFor", text: "Expected text" },
+                { op: "read", what: "headings|list|links|text|affordances" }
+              ]})
+            - computer.parallel([{ url, steps: [{ op: "read", what: "headings" }] }, ...]) opens and runs
+              multiple background tabs concurrently in one call.
+            - Local JIT skills: computer.skill.save(name, spec), computer.skill.run(name, params), list().
+            - Tab handle: computer.newTab(url, {profile}), computer.tab(tabId). Methods: run(steps),
+              fill(label, val, {enter}), check(label), uncheck(label), click(id|label|[x,y]),
+              upload(id|label, path), waitFor(text), read(what|css), ocr(query?), clickText(text),
+              network(), fetch(url, opts), state/getAXState, find(words), eval(expr), screenshot(), close().
+            - Optional System-1 (when Use Jev is enabled): computer.jev.status/choose/verify/locate.
+
+            Prefer computer.run / computer.parallel for known browser steps to finish in 1 call (include
+            close: true and computer.end() in the same call when done). Do not sleep. Reads emit by default;
+            silence with {emit:false} or write text with nodeRepl.write(value).
             """,
             properties: [
                 "code": .object([
