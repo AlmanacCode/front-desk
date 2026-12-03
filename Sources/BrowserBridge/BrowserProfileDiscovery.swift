@@ -99,7 +99,9 @@ enum BrowserProfileDiscovery {
         guard let entry = cache[key] else { return key }
         let name = entry.name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let gaia = entry.gaiaName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let name, !name.isEmpty, let gaia, !gaia.isEmpty, name.lowercased() != gaia.lowercased() {
+        if let name, !name.isEmpty, let gaia, !gaia.isEmpty, !name.contains("—"),
+            name.lowercased() != gaia.lowercased()
+        {
             return "\(name) — \(gaia)"
         }
         if let name, !name.isEmpty { return name }

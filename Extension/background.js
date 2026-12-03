@@ -17,6 +17,7 @@ let port = null;
 let reconnectTimer = null;
 let instanceId = null;
 let agentTabGroupByWindow = new Map(); // windowId -> groupId
+const suppressUserActedUntil = new Map(); // tabId -> timestamp ms (ignores our own CDP trusted events)
 
 async function getInstanceId() {
   if (instanceId) return instanceId;
@@ -181,10 +182,24 @@ async function handleIncoming(msg) {
   const { id, method, params = {} } = msg;
   if (id == null || !method) return;
 
+  const inputMethods = new Set([
+    "tab.click",
+    "tab.set",
+    "tab.type",
+    "tab.paste",
+    "tab.key",
+    "tab.scroll",
+    "tab.drag",
+    "tab.upload",
+  ]);
+  const isInput = inputMethods.has(method) && params.tabId != null;
+  if (isInput) suppressUserActedUntil.set(params.tabId, Date.now() + 30_000);
   try {
     const result = await dispatch(method, params);
+    if (isInput) suppressUserActedUntil.set(params.tabId, Date.now() + 300);
     send({ id, result });
   } catch (err) {
+    if (isInput) suppressUserActedUntil.set(params.tabId, Date.now() + 300);
     send({ id, error: String(err?.message || err) });
   }
 }
@@ -356,7 +371,10 @@ async function dispatch(method, params) {
 chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.type === "keepalive") return;
   if (msg?.type === "user_acted" && sender.tab?.id != null) {
-    send({ event: "user_acted", tabId: sender.tab.id, kind: msg.kind || "click" });
+    const tabId = sender.tab.id;
+    const suppressedUntil = suppressUserActedUntil.get(tabId) || 0;
+    if (Date.now() < suppressedUntil) return;
+    send({ event: "user_acted", tabId, kind: msg.kind || "click" });
   }
 });
 
