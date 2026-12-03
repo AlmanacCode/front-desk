@@ -77,7 +77,7 @@ final class Setup {
     var installed = InstalledApp.isAllowed(Bundle.main.bundleURL)
     var screenProblem: Problem? { decision.allowsScreen ? nil : .screenAccessOff }
     let appPath = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
-    var holdsUpdate: Bool { isWindowVisible && (screen == .trip || screen == .watch) }
+    var holdsUpdate: Bool { isWindowVisible && (screen == .trip || screen == .watch || screen == .browser) }
     var limited: Bool { !decision.allowsScreen }
     private var loginStatusChanged = false
     var loginEnabled: Bool {
@@ -487,6 +487,7 @@ final class Setup {
 
     private func begin(welcome: Bool) {
         copies = installed ? AppLocation.otherCopies() : []
+        refreshBrowsers()
         if welcome, decision.step == .permission(.accessibility), !Permissions.live(.screenRecording) {
             screen = .hello
         } else {
@@ -509,11 +510,14 @@ final class Setup {
     func presentWindow() { show() }
 
     func finishBrowserTransition() {
+        if browserConnected { UserDefaults.standard.set(false, forKey: "setupBrowserLater") }
         if finished {
             window?.close()
         } else {
             screen = .ready
+            window?.settle()
             connectAgents()
+            changed()
         }
     }
 

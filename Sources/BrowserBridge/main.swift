@@ -17,10 +17,7 @@ enum BrowserBridgeMain {
         signal(SIGPIPE, SIG_IGN)
         let identity = BrowserProfileDiscovery.detect()
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let candidates = [
-            HostPaths(bundleID: "com.usealmanac.computeruse.dev", home: home).browserSocket,
-            HostPaths(bundleID: "com.usealmanac.computeruse", home: home).browserSocket,
-        ]
+        let candidates = socketCandidates(home: home)
 
         var cachedHello: Data?
         var hostFD: Int32 = -1
@@ -33,6 +30,11 @@ enum BrowserBridgeMain {
                     if !writeAll(fd: hostFD, data: hello) {
                         close(hostFD)
                         hostFD = -1
+                    } else {
+                        // Ask the extension for a fresh live hello (current tabs + file access)
+                        // so a host restart never sits on stale cached tabs.
+                        _ = writeNativeFrame(
+                            fd: STDOUT_FILENO, payload: Data("{\"event\":\"bridge_reconnected\"}".utf8))
                     }
                 }
             }
@@ -92,6 +94,32 @@ enum BrowserBridgeMain {
         }
 
         if hostFD >= 0 { close(hostFD) }
+    }
+
+    /// Orders candidate host sockets with the enclosing app bundle's own socket first, so a
+    /// release `Front Desk.app` bridge never routes to a stale dev socket (or vice versa).
+    private static func socketCandidates(home: URL) -> [URL] {
+        var order: [String] = []
+        if let own = enclosingBundleID() { order.append(own) }
+        for fallback in ["com.usealmanac.computeruse", "com.usealmanac.computeruse.dev"] where !order.contains(fallback)
+        {
+            order.append(fallback)
+        }
+        return order.map { HostPaths(bundleID: $0, home: home).browserSocket }
+    }
+
+    private static func enclosingBundleID() -> String? {
+        guard let executable = CommandLine.arguments.first, !executable.isEmpty else { return nil }
+        // `<App>.app/Contents/Helpers/front-desk-browser-bridge` -> `<App>.app/Contents/Info.plist`
+        let contents = URL(filePath: executable).resolvingSymlinksInPath()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let plist = contents.appending(path: "Info.plist")
+        guard let dict = NSDictionary(contentsOf: plist),
+            let bundleID = dict["CFBundleIdentifier"] as? String,
+            !bundleID.isEmpty
+        else { return nil }
+        return bundleID
     }
 
     private static func connectToHost(candidates: [URL]) -> Int32 {

@@ -6,9 +6,56 @@ import Core
 import Foundation
 import Wire
 
-/// Browser setup actions, live refresh, and test previews kept separate from `Setup.swift` so both
-/// stay focused and under the line budget.
+/// Browser setup actions, installed Chromium browser detection, live refresh, and test previews
+/// kept separate from `Setup.swift` so both stay focused and under the line budget.
 extension Setup {
+    struct BrowserTarget: Equatable {
+        let name: String
+        let bundleID: String
+        let extensionsURL: String
+        let appURL: URL?
+    }
+
+    private static let supportedBrowsers: [(name: String, bundleID: String, extensionsURL: String)] = [
+        ("Chrome", "com.google.Chrome", "chrome://extensions"),
+        ("Arc", "company.thebrowser.Browser", "arc://extensions"),
+        ("Brave", "com.brave.Browser", "brave://extensions"),
+        ("Edge", "com.microsoft.edgemac", "edge://extensions"),
+        ("Chrome Beta", "com.google.Chrome.beta", "chrome://extensions"),
+        ("Chrome Canary", "com.google.Chrome.canary", "chrome://extensions"),
+        ("Vivaldi", "com.vivaldi.Vivaldi", "vivaldi://extensions"),
+        ("Chromium", "org.chromium.Chromium", "chrome://extensions"),
+    ]
+
+    /// Best Chromium browser on this Mac: prefers an already-running one, then the default web
+    /// browser if Chromium-based, then the first installed supported browser.
+    var browserTarget: BrowserTarget {
+        let workspace = NSWorkspace.shared
+        let runningIDs = Set(workspace.runningApplications.compactMap(\.bundleIdentifier))
+        if let running = Self.supportedBrowsers.first(where: { runningIDs.contains($0.bundleID) }) {
+            return BrowserTarget(
+                name: running.name, bundleID: running.bundleID, extensionsURL: running.extensionsURL,
+                appURL: workspace.urlForApplication(withBundleIdentifier: running.bundleID))
+        }
+        if let https = URL(string: "https://example.com"),
+            let defaultApp = workspace.urlForApplication(toOpen: https),
+            let defaultID = Bundle(url: defaultApp)?.bundleIdentifier,
+            let match = Self.supportedBrowsers.first(where: { $0.bundleID == defaultID })
+        {
+            return BrowserTarget(
+                name: match.name, bundleID: match.bundleID, extensionsURL: match.extensionsURL, appURL: defaultApp)
+        }
+        for candidate in Self.supportedBrowsers {
+            if let url = workspace.urlForApplication(withBundleIdentifier: candidate.bundleID) {
+                return BrowserTarget(
+                    name: candidate.name, bundleID: candidate.bundleID, extensionsURL: candidate.extensionsURL,
+                    appURL: url)
+            }
+        }
+        return BrowserTarget(
+            name: "Chrome", bundleID: "com.google.Chrome", extensionsURL: "chrome://extensions", appURL: nil)
+    }
+
     /// Bundled Chrome extension folder (`Contents/Resources/Extension`).
     var extensionFolder: URL? {
         let bundled = Bundle.main.bundleURL.appending(path: "Contents/Resources/Extension", directoryHint: .isDirectory)
@@ -29,20 +76,26 @@ extension Setup {
         }
     }
 
-    /// Opens `chrome://extensions` in Google Chrome and reveals the bundled `Extension` folder in
-    /// Finder so a person can drag-and-drop it straight onto Chrome with zero path typing.
+    /// Brings the user's Chromium browser forward, copies its extensions URL so pasting into the
+    /// address bar works immediately even if the browser was already running, and reveals the
+    /// bundled `Extension` folder in Finder so they can drag-and-drop it straight in.
     func openBrowserInstall() {
-        let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome")
-        if let chrome {
+        let target = browserTarget
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(target.extensionsURL, forType: .string)
+        if let appURL = target.appURL {
             let config = NSWorkspace.OpenConfiguration()
-            config.arguments = ["chrome://extensions"]
-            NSWorkspace.shared.openApplication(at: chrome, configuration: config)
+            config.arguments = [target.extensionsURL]
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config)
         }
         if let folder = extensionFolder {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(folder.path(percentEncoded: false), forType: .string)
             NSWorkspace.shared.activateFileViewerSelecting([folder])
         }
+    }
+
+    func copyExtensionsURL() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(browserTarget.extensionsURL, forType: .string)
     }
 
     func copyExtensionPath() {

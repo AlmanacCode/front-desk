@@ -89,4 +89,32 @@ enum BrowserManifests {
         }
         return installed
     }
+
+    /// Removes our Native Messaging Host manifests during "Remove Front Desk…", leaving any
+    /// manifest that points to a different copy of the app untouched.
+    static func unregister(
+        bridgeExecutable: URL,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> [String] {
+        let bridgePath = bridgeExecutable.path(percentEncoded: false)
+        let fm = FileManager.default
+        var left: [String] = []
+        for browser in targets {
+            let fileURL =
+                home
+                .appending(path: browser.userDataRelativePath, directoryHint: .isDirectory)
+                .appending(path: "NativeMessagingHosts/\(BrowserIdentity.nativeHostName).json")
+            let path = fileURL.path(percentEncoded: false)
+            guard let data = fm.contents(atPath: path) else { continue }
+            do {
+                let manifest = try JSONDecoder().decode(NativeManifest.self, from: data)
+                guard manifest.path == bridgePath else { continue }
+                try fm.removeItem(at: fileURL)
+            } catch {
+                Log.ui.error("Could not remove browser manifest \(path, privacy: .public): \(error, privacy: .public)")
+                left.append(path)
+            }
+        }
+        return left
+    }
 }

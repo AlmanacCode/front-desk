@@ -96,8 +96,9 @@ struct SetupScreensTests {
     }
 
     @Test func browserSetupScreensRenderInLightAndDark() throws {
-        let browserScreens = Self.screens.filter { $0.1.screen == .browser }
-        for (name, setup) in browserScreens {
+        let targets = Set(["12-trip-announce", "16-trip-screen", "28-browser-waiting", "29-browser-connected"])
+        let selected = Self.screens.filter { targets.contains($0.0) }
+        for (name, setup) in selected {
             for (appearance, suffix) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
                 let image = render(SetupView(setup: setup), size: SetupWindow.size, appearance: appearance)
                 #expect(image != nil, "\(name) did not render")

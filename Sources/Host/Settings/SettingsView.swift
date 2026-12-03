@@ -114,16 +114,17 @@ struct SettingsView: View {
     // Your browser: live Chrome profiles connected through the extension.
 
     @ViewBuilder private var browser: some View {
+        let target = setup.browserTarget
         if setup.browserProfiles.isEmpty {
             Row {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Chrome extension").font(Ink.body).foregroundStyle(Ink.ink)
+                    Text("\(target.name) extension").font(Ink.body).foregroundStyle(Ink.ink)
                     Text("Not connected yet. Add the extension to work in background tabs across profiles.")
                         .font(Ink.small).foregroundStyle(Ink.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Button("Connect Chrome…") { setup.openBrowserSetup() }.buttonStyle(InkButtonStyle())
+                Button("Connect \(target.name)…") { setup.openBrowserSetup() }.buttonStyle(InkButtonStyle())
             }
         } else {
             ForEach(setup.browserProfiles, id: \.id) { profile in
@@ -133,7 +134,7 @@ struct SettingsView: View {
                         Text(
                             profile.fileAccessAllowed
                                 ? "\(profile.tabCount) tabs · uploads ready"
-                                : "\(profile.tabCount) tabs · allow file URLs in Chrome for uploads"
+                                : "\(profile.tabCount) tabs · allow file URLs in Details for uploads"
                         )
                         .font(Ink.small).foregroundStyle(Ink.muted)
                     }

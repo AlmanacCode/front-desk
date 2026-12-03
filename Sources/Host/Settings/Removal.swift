@@ -31,6 +31,9 @@ struct Removal {
             command: bundle.appending(path: "Contents/Helpers/computer").path(percentEncoded: false),
             skill: bundledSkill())
         left += CodexConfig(home: home).remove()
+        left += BrowserManifests.unregister(
+            bridgeExecutable: bundle.appending(path: "Contents/Helpers/\(BrowserIdentity.bridgeExecutableName)"),
+            home: home)
         let library = home.appending(path: "Library", directoryHint: .isDirectory)
         let folders = [
             paths.supportDirectory,

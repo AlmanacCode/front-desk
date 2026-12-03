@@ -179,6 +179,10 @@ async function waitForTabLoad(tabId, timeoutMs = 12_000) {
 
 async function handleIncoming(msg) {
   if (!msg || typeof msg !== "object") return;
+  if (msg.event === "bridge_reconnected") {
+    await sendHello();
+    return;
+  }
   const { id, method, params = {} } = msg;
   if (id == null || !method) return;
 

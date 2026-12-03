@@ -6,10 +6,13 @@ import SwiftUI
 import Wire
 
 /// Optional browser step in Setup: same paper, lanyard stamp, and drawn two-step storyboard as the
-/// macOS switches, live-detecting Chrome profiles as soon as the extension loads.
+/// macOS switches, live-detecting Chromium profiles as soon as the extension loads.
 struct BrowserSetupView: View {
     let setup: Setup
-    @State private var copied = false
+    @State private var copiedURL = false
+    @State private var copiedPath = false
+
+    private var target: Setup.BrowserTarget { setup.browserTarget }
 
     private var spots: [NameTag.Spot] {
         [NameTag.Spot(id: "browser", label: "uses your browser", stamped: setup.browserConnected)]
@@ -58,7 +61,7 @@ struct BrowserSetupView: View {
         if setup.browserConnected {
             return "Agents work in background tabs across your profiles, with one Stop shortcut."
         }
-        return "Add Front Desk to Chrome so agents can work in background tabs across all your profiles."
+        return "Add Front Desk to \(target.name) so agents can work in background tabs across all your profiles."
     }
 
     private var connectedProfiles: some View {
@@ -75,7 +78,7 @@ struct BrowserSetupView: View {
                     Text(
                         profile.fileAccessAllowed
                             ? "\(profile.tabCount) tabs · uploads ready"
-                            : "\(profile.tabCount) tabs · turn on file URLs for uploads"
+                            : "\(profile.tabCount) tabs · allow file URLs in Details for uploads"
                     )
                     .font(.system(size: 11.5))
                     .foregroundStyle(Ink.muted)
@@ -91,22 +94,31 @@ struct BrowserSetupView: View {
                 )
             }
         }
-        .frame(maxWidth: 460)
+        .frame(maxWidth: 480)
     }
 
     private var browserStoryboard: some View {
-        HStack(spacing: 14) {
+        HStack(alignment: .top, spacing: 14) {
             stepCard(number: "1", caption: "Turn on Developer mode") {
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("chrome://extensions")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Ink.muted)
-                        Spacer()
+                    Button {
+                        setup.copyExtensionsURL()
+                        copiedURL = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(target.extensionsURL)
+                                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(Ink.ink)
+                            Spacer()
+                            Text(copiedURL ? "Copied" : "Copy")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Ink.accent)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Ink.paper))
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(Ink.paper))
+                    .buttonStyle(.plain)
                     HStack {
                         Text("Developer mode")
                             .font(.system(size: 11.5, weight: .semibold))
@@ -125,7 +137,8 @@ struct BrowserSetupView: View {
             Image(systemName: "arrow.right")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Ink.muted)
-            stepCard(number: "2", caption: "Drag Extension into Chrome") {
+                .padding(.top, 39)
+            stepCard(number: "2", caption: "Drag Extension into \(target.name)") {
                 VStack(spacing: 8) {
                     HStack(spacing: 8) {
                         AppIcon(size: 24)
@@ -133,7 +146,7 @@ struct BrowserSetupView: View {
                             Text("Extension")
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(Ink.ink)
-                            Text("Drop onto Chrome")
+                            Text("Drop onto \(target.name)")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(Ink.muted)
                         }
@@ -186,11 +199,14 @@ struct BrowserSetupView: View {
                 }
             } else {
                 HStack(spacing: 12) {
-                    Button("Open Chrome & Extension Folder") { setup.openBrowserInstall() }
-                        .buttonStyle(InkButtonStyle())
-                    Button(copied ? "Path copied" : "Copy path") {
+                    Button("Open \(target.name) & Extension Folder") {
+                        setup.openBrowserInstall()
+                        copiedURL = true
+                    }
+                    .buttonStyle(InkButtonStyle())
+                    Button(copiedPath ? "Path copied" : "Copy path") {
                         setup.copyExtensionPath()
-                        copied = true
+                        copiedPath = true
                     }
                     .buttonStyle(QuietButtonStyle())
                 }
