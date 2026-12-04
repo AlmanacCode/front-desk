@@ -58,16 +58,21 @@ struct ShadowDisplayTests {
         #expect(opening.opensInFront(app))
     }
 
-    @Test("creates and cleanly tears down a real virtual display on macOS")
+    @Test("creates and cleanly tears down a real virtual display when opt-in live test is enabled")
     func lifecycleCreateAndTearDown() async throws {
         let suite = "front-desk-shadow-life-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let shadow = ShadowDisplay(defaults: defaults)
-        guard shadow.isAvailable else { return }
+        #expect(!shadow.isActive)
+        #expect(shadow.displayID == nil)
 
-        // Headless CI runners may not allow virtual displays; verify lifecycle whenever available.
+        // Mutating WindowServer's live display list stalls parallel timing tests; run opt-in only.
+        guard ProcessInfo.processInfo.environment["FRONT_DESK_LIVE_DISPLAY_TEST"] == "1", shadow.isAvailable else {
+            return
+        }
+
         if let bounds = await shadow.ensureActive() {
             #expect(shadow.isActive)
             if bounds.width > 0 {
