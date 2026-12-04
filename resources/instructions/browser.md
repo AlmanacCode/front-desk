@@ -1,2 +1,2 @@
-- Use a dedicated tab for new browsing when possible. Verify the profile and selected tab if several browser windows are open.
-- Read the address and page heading again after navigation. Check whether the requested task calls for filling a form or also submitting it.
+- Check `computer browsers` first: when a browser profile is connected via the Front Desk extension, use `computer tabs`, `computer tab new <url>`, `computer tab run '<json>'`, or `computer parallel '<json>'` instead of native window clicks. Background tab commands work even when the user is watching another tab or window.
+- When falling back to native browser window control, use a dedicated tab, verify the profile and selected tab, and read the address and page heading again after navigation. Check whether the requested task calls for filling a form or also submitting it.
