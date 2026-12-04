@@ -25,30 +25,46 @@ import Foundation
 final class AppOpening {
     private let store: URL
     private let front: FrontKeeper
+    private let shadow: ShadowDisplay?
     private var learned: Set<String>
 
-    init(store: URL, front: FrontKeeper) {
+    init(store: URL, front: FrontKeeper, shadow: ShadowDisplay? = nil) {
         self.store = store
         self.front = front
+        self.shadow = shadow
         learned = Self.load(store)
     }
 
-    /// Whether `app` brings itself to the front when it opens: it embeds Chromium, or Front Desk saw
-    /// it come forward after opening it.
+    /// Whether `app` brings itself to the front when it opens without a Shadow Display to host it:
+    /// it embeds Chromium, or Front Desk saw it come forward after opening it.
     func opensInFront(_ app: App) -> Bool {
+        guard wouldOpenInFront(app) else { return false }
+        return shadow?.canHost != true
+    }
+
+    func wouldOpenInFront(_ app: App) -> Bool {
         if learned.contains(Self.key(app)) { return true }
         return Self.bundleURL(of: app).map(Self.embedsChromium) ?? false
     }
 
-    /// Opens `app` with activation off and not hidden, and has `FrontKeeper` watch whether it comes
-    /// forward anyway.
+    /// Opens `app` with activation off and not hidden, routing Chromium/Electron/foreground-seeking
+    /// apps onto the off-screen Shadow Display when available so they never flash over the user's screen.
     func open(_ app: App) async throws(EngineError) -> App {
         guard let url = Self.bundleURL(of: app) else { throw .refused(.appNotFound) }
+        let useShadow = (shadow?.canHost == true) && wouldOpenInFront(app)
+        let previousFront = NSWorkspace.shared.frontmostApplication
+        if useShadow, let shadow {
+            _ = await shadow.ensureActive()
+        }
+
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
-        configuration.hides = false
+        configuration.hides = useShadow
         configuration.addsToRecentItems = false
         configuration.promptsUserIfNeeded = false
+        if Self.embedsChromium(url) {
+            configuration.arguments = ["--force-renderer-accessibility"]
+        }
         let running: NSRunningApplication
         do {
             running = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
@@ -56,7 +72,12 @@ final class AppOpening {
             Log.engine.error("Could not open an app: \(String(describing: error), privacy: .public)")
             throw .refused(.appNotFound)
         }
-        front.opened(running.processIdentifier) { [weak self] in self?.learn(app) }
+
+        if useShadow, let shadow {
+            await shadow.hostLaunchedApp(running, previousFront: previousFront, front: front)
+        } else {
+            front.opened(running.processIdentifier) { [weak self] in self?.learn(app) }
+        }
         return App(
             pid: running.processIdentifier, name: running.localizedName ?? app.name,
             bundleID: running.bundleIdentifier ?? app.bundleID, path: url.path(percentEncoded: false))

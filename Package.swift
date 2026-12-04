@@ -44,9 +44,14 @@ let package = Package(
         .target(name: "Wire", swiftSettings: strict),
         .target(name: "Core", dependencies: ["Wire"], swiftSettings: strict),
         .target(name: "Engine", dependencies: ["Core", "Wire"], swiftSettings: strict),
+        .target(
+            name: "ShadowDisplay",
+            path: "Sources/ShadowDisplay",
+            publicHeadersPath: "include",
+            linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]),
         .executableTarget(
             name: "Host",
-            dependencies: ["Engine", "Core", "Wire", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["Engine", "Core", "Wire", "ShadowDisplay", .product(name: "Sparkle", package: "Sparkle")],
             swiftSettings: strict,
             // The app carries Sparkle.framework in Contents/Frameworks.
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),

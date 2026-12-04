@@ -17,6 +17,10 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         var copyReport: @MainActor () -> Void = {}
         /// The person turned on notifications for asks: macOS asks them once.
         var allowNotifications: @MainActor () -> Void = {}
+        /// Controls the on-demand Shadow Display for launching Chromium/Electron desktop apps.
+        var setShadowDisplay: @MainActor (_ enabled: Bool) -> Void = { _ in }
+        var tearDownShadowDisplay: @MainActor () -> Void = {}
+        var isShadowDisplayActive: @MainActor () -> Bool = { false }
         /// Whether this build checks for updates (development builds have no appcast).
         var canCheckForUpdates: @MainActor () -> Bool = { false }
         var checkForUpdates: @MainActor () -> Void = {}
