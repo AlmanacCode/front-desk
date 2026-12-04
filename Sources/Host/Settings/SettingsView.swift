@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var removing = false
     @State private var seeAll = false
     @AppStorage(AskNotices.settingKey) private var askNotifications = false
+    @AppStorage(ShadowDisplay.enabledKey) private var shadowDisplayEnabled = true
     @AppStorage(JevConfig.enabledKey) private var useJev = false
     @AppStorage(JevConfig.apiKeyKey) private var jevAPIKey = ""
 
@@ -222,11 +223,32 @@ struct SettingsView: View {
         }
     }
 
-    // Optional accelerators: opt-in System-1 decision model (off by default).
+    // Optional accelerators: Shadow Display for Electron/Chromium apps and opt-in Jev System-1.
 
     @ViewBuilder private var accelerators: some View {
         let envHasJevKey = !(ProcessInfo.processInfo.environment["TYPESAFE_API_KEY"] ?? String())
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        Row {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Shadow display for desktop apps").font(Ink.body).foregroundStyle(Ink.ink)
+                Text(
+                    "Launches Electron and Chromium apps (ChatGPT, Slack, Notion) on a hidden virtual display so they hydrate cleanly without flashing over your screen."
+                )
+                .font(Ink.small).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Toggle("Shadow display for desktop apps", isOn: $shadowDisplayEnabled)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .onChange(of: shadowDisplayEnabled) { _, on in actions.setShadowDisplay(on) }
+        }
+        if actions.isShadowDisplayActive() {
+            Row(indent: true) {
+                Text("Virtual display active (1440×900)").font(Ink.small).foregroundStyle(Ink.muted)
+                Spacer()
+                Button("Remove now") { actions.tearDownShadowDisplay() }.buttonStyle(QuietButtonStyle())
+            }
+        }
         Row {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Use Jev (System-1 decisions)").font(Ink.body).foregroundStyle(Ink.ink)

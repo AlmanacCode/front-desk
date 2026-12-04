@@ -46,6 +46,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     private var socket: HostSocket?
     /// Puts the person's app back in front when an app comes forward because of an agent.
     private let front: FrontKeeper
+    /// On-demand off-screen virtual display for launching Electron/Chromium apps without flashing.
+    private let shadowDisplay = ShadowDisplay()
     private var observers: [any NSObjectProtocol] = []
     private var selfTestFilter: Any?
 
@@ -173,6 +175,9 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 removeApp: { [weak self] bundleID in self?.removeKeptOutApp(bundleID) },
                 copyReport: { [weak self] in self?.copyReport() },
                 allowNotifications: { [weak self] in self?.askNotices.requestPermission() },
+                setShadowDisplay: { [weak self] enabled in self?.shadowDisplay.setEnabled(enabled) },
+                tearDownShadowDisplay: { [weak self] in self?.shadowDisplay.tearDown() },
+                isShadowDisplayActive: { [weak self] in self?.shadowDisplay.isActive ?? false },
                 canCheckForUpdates: { [weak self] in self?.updates?.canCheck ?? false },
                 checkForUpdates: { [weak self] in self?.updates?.checkNow() },
                 remove: { [paths, stopAll] in
@@ -252,6 +257,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 if now >= nextMaintenance {
                     await scripts.sweep(at: now)
                     if let caches = self?.paths.sessionCaches { SessionCaches.prune(caches) }
+                    self?.shadowDisplay.pruneIfIdle()
                     nextMaintenance = now + Timing.maintenanceSweep
                 }
                 let interval = self?.model.working.isEmpty == false ? Timing.sweep : Timing.idleSweep
@@ -273,6 +279,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         shield.end()
+        shadowDisplay.tearDown()
         let browser = browserDesk
         Task { [engine, keeper, browser] in
             // The keyboard is the person's before Front Desk goes, wherever an input left it.
@@ -460,7 +467,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
             let sessions = sessions
             let engine = engine
             var mac = HostMac.access(
-                tap: tap, keeper: keeper, opening: AppOpening(store: paths.opensInFront, front: front))
+                tap: tap, keeper: keeper,
+                opening: AppOpening(store: paths.opensInFront, front: front, shadow: shadowDisplay))
             mac.screenProblem = { await setup.screenProblem }
             let instructions = instructions
             let scripts = scripts

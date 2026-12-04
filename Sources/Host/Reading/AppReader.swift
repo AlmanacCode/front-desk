@@ -91,6 +91,11 @@ enum AppReader {
                     found.titles[own] = title
                 }
                 let children: [AXUIElement] = Read.value(kAXChildrenAttribute, in: attributes) ?? []
+                if children.count <= 5 {
+                    let axApp = application(pid)
+                    AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+                    AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+                }
                 for child in children where read.hasTime {
                     guard (read.attribute(child, kAXRoleAttribute) as String?) == kAXSheetRole else {
                         continue
@@ -99,6 +104,56 @@ enum AppReader {
                 }
             }
             return found
+        }
+    }
+
+    /// Enables Chromium/Electron/Aperitif web accessibility attributes on a running process.
+    static func enableChromiumAccessibility(_ pid: Int32) async {
+        await onQueue {
+            let axApp = application(pid)
+            AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
+    }
+
+    /// Moves and resizes the app's first AX window to the requested global rect.
+    static func moveFirstWindow(of pid: Int32, to rect: CGRect) async -> Bool {
+        await onQueue {
+            let read = Read()
+            guard let windows: [AXUIElement] = read.attribute(application(pid), kAXWindowsAttribute),
+                let window = windows.first
+            else { return false }
+            var origin = rect.origin
+            var size = rect.size
+            guard let posVal = AXValueCreate(.cgPoint, &origin),
+                let sizeVal = AXValueCreate(.cgSize, &size)
+            else { return false }
+            let posErr = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posVal)
+            _ = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeVal)
+            return posErr == .success
+        }
+    }
+
+    /// Counts accessible nodes inside an app's first window up to `limit`, used to confirm that a
+    /// Chromium/Electron `AXWebArea` has finished hydrating.
+    static func windowNodeCount(of pid: Int32, limit: Int) async -> Int {
+        await onQueue {
+            let read = Read()
+            guard let windows: [AXUIElement] = read.attribute(application(pid), kAXWindowsAttribute),
+                let root = windows.first
+            else { return 0 }
+            var stack: [(AXUIElement, Int)] = [(root, 0)]
+            var count = 0
+            while let (node, depth) = stack.popLast(), count < limit, read.hasTime {
+                count += 1
+                if depth >= 16 { continue }
+                if let kids: [AXUIElement] = read.attribute(node, kAXChildrenAttribute) {
+                    for kid in kids.prefix(limit - count) {
+                        stack.append((kid, depth + 1))
+                    }
+                }
+            }
+            return count
         }
     }
 
