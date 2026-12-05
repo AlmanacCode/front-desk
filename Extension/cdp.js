@@ -560,13 +560,13 @@ export async function uploadFiles(tabId, { backendNodeId, x, y, files, nameTag }
   }
 }
 
-export async function evalJS(tabId, expression) {
+export async function evalJS(tabId, expression, timeoutMs = 10_000) {
   await ensureAttached(tabId);
   const res = await cdp(
     tabId,
     "Runtime.evaluate",
     { expression, awaitPromise: true, returnByValue: true },
-    10_000
+    Math.max(2000, timeoutMs)
   );
   if (res?.exceptionDetails) {
     const text = res.exceptionDetails.exception?.description || res.exceptionDetails.text || "JavaScript error";

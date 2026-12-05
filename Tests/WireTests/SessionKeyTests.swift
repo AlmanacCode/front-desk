@@ -14,6 +14,9 @@ struct SessionKeyTests {
         #expect(SessionKey.fromEnvironment(["CODEX_THREAD_ID": "x"], allowOverride: false) == SessionKey("codex:x"))
         #expect(
             SessionKey.fromEnvironment(["CLAUDE_CODE_SESSION_ID": "x"], allowOverride: false) == SessionKey("claude:x"))
+        #expect(
+            SessionKey.fromEnvironment(["ANTIGRAVITY_CONVERSATION_ID": "x"], allowOverride: false)
+                == SessionKey("antigravity:x"))
     }
 
     @Test func aShellThatNamesNoConversationSendsNoKey() {
@@ -29,7 +32,13 @@ struct SessionKeyTests {
 
     @Test func theShellComesFromTheEnvironment() {
         #expect(AgentShell(environment: ["CODEX_THREAD_ID": "t"]) == .codex)
+        #expect(AgentShell(environment: ["CODEX_THREAD_ID": "t", "T3CODE_THREAD_ID": "x"]) == .codex)
         #expect(AgentShell(environment: ["CLAUDE_CODE_SESSION_ID": "s"]) == .claudeCode)
+        #expect(AgentShell(environment: ["CLAUDECODE": "1"]) == .claudeCode)
+        #expect(AgentShell(environment: ["CLAUDE_AGENT_SDK_VERSION": "0.3.0"]) == .claudeCode)
+        #expect(
+            AgentShell(environment: ["ANTIGRAVITY_AGENT": "1", "CLAUDE_AGENT_SDK_VERSION": "0.3.0"]) == .antigravity)
+        #expect(AgentShell(environment: ["ANTIGRAVITY_CONVERSATION_ID": "c", "T3CODE_THREAD_ID": "x"]) == .antigravity)
         #expect(AgentShell(environment: ["T3CODE_THREAD_ID": "x"]) == .other)
     }
 }

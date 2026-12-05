@@ -206,4 +206,70 @@ struct RunnerTests {
                 ]))
         await host.end()
     }
+
+    @Test func tabFindReturnsElementObjectsThatWorkWithClickAndFill() async throws {
+        let host = try FakeHost { call in
+            switch call.operation {
+            case .browser(.selectTab, _):
+                .done(
+                    value: .json(value: .null, text: "Tab 42: Covered CA (https://apply.coveredca.com)"), printed: true)
+            case .browser(.find, _):
+                .done(
+                    value: .json(
+                        value: .array([
+                            .object([
+                                "id": .number(103_048),
+                                "role": .string("link"),
+                                "title": .string("Enrollment Dashboard"),
+                                "description": .string(""),
+                                "value": .string(""),
+                                "placeholder": .null,
+                                "help": .null,
+                                "identifier": .null,
+                                "settable": .bool(false),
+                                "states": .array([]),
+                                "actions": .array([]),
+                                "parent": .null,
+                                "depth": .number(1),
+                                "line": .string("  103048 link \"Enrollment Dashboard\""),
+                            ])
+                        ]),
+                        text: "  103048 link \"Enrollment Dashboard\""),
+                    printed: false)
+            default:
+                .done(value: .json(value: .null, text: "ok"), printed: true)
+            }
+        }
+        let evaluation = await host.evaluate(
+            """
+            const t = computer.tab(42)
+            const enroll = t.find("Enrollment Dashboard")[0]
+            t.click(enroll)
+            t.fill(enroll, "94107")
+            ;[enroll.id, enroll.line, t.elements().length]
+            """)
+        #expect(evaluation.failure == nil)
+        #expect(
+            evaluation.value
+                == .array([
+                    .number(103_048),
+                    .string("  103048 link \"Enrollment Dashboard\""),
+                    .number(1),
+                ]))
+        #expect(
+            evaluation.calls.contains(
+                ScriptCall(
+                    app: nil,
+                    operation: .browser(
+                        action: .click(tabID: 42, target: .element(id: ElementID(103_048)), options: Click()),
+                        emit: true))))
+        #expect(
+            evaluation.calls.contains(
+                ScriptCall(
+                    app: nil,
+                    operation: .browser(
+                        action: .set(tabID: 42, id: ElementID(103_048), text: "94107"),
+                        emit: true))))
+        await host.end()
+    }
 }

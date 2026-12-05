@@ -170,7 +170,8 @@ struct ClientConnection: Sendable {
             let session = caller.session(claimed: claimed)
             let reply: BrowserReply
             if let browser {
-                reply = await browser.run(request.action, session: session, agent: caller)
+                reply = await browser.run(
+                    request.action, session: session, agent: caller, deadline: request.deadline)
             } else {
                 reply = BrowserReply(
                     output: "",

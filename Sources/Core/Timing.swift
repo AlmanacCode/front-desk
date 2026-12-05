@@ -66,8 +66,8 @@ public enum Timing {
         switch shell {
         // Codex's shell yields a command at 10 s; the call needs time left to answer.
         case .codex: .seconds(8)
-        // Claude Code's Bash tool allows 120 s by default.
-        case .claudeCode: .seconds(100)
+        // Claude Code and Antigravity allow long-running commands (120 s+ / backgrounded).
+        case .claudeCode, .antigravity: .seconds(100)
         // An unknown shell may impose a short command deadline.
         case .other: .seconds(8)
         }

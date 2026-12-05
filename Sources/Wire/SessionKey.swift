@@ -27,7 +27,12 @@ public struct SessionKey: Sendable, Hashable, Codable, CustomStringConvertible {
         }
         // Each source has its own prefix, so a Codex thread and a Claude session that happen to
         // share an ID never share a session.
-        let sources = [("T3CODE_THREAD_ID", "t3"), ("CODEX_THREAD_ID", "codex"), ("CLAUDE_CODE_SESSION_ID", "claude")]
+        let sources = [
+            ("T3CODE_THREAD_ID", "t3"),
+            ("CODEX_THREAD_ID", "codex"),
+            ("CLAUDE_CODE_SESSION_ID", "claude"),
+            ("ANTIGRAVITY_CONVERSATION_ID", "antigravity"),
+        ]
         for (variable, prefix) in sources {
             if let value = nonEmpty(environment[variable]) {
                 return SessionKey("\(prefix):\(value)")

@@ -128,7 +128,8 @@ enum Prelude {
             const tab = { tabId, id: String(tabId) };
             const methods = {
               state: (options) => printedText(on('state', options)),
-              find: (words) => on('find', words).text,
+              find: (words) => (on('find', words).data || []).map(element),
+              elements: () => (on('elements').data || []).map(element),
               screenshot: (options) => {
                 const answer = on('screenshot', options);
                 const shot = answer.data || { text: answer.text };

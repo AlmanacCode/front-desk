@@ -53,12 +53,14 @@ case .success(let invocation):
     case .forget:
         exit(await Script(output: output, shell: shell, session: session).forget(deadline: deadline))
     case .browser(let action):
+        let budget = Deadline(fromNow: Timing.browserBudget(for: action, shell: shell))
         exit(
-            await BrowserCommand(output: output, shell: shell, deadline: deadline, session: session, action: action)
+            await BrowserCommand(output: output, shell: shell, deadline: budget, session: session, action: action)
                 .run())
     case .browserBatch(let steps):
+        let budget = Deadline(fromNow: Timing.browserBatchBudget(for: steps, shell: shell))
         exit(
             await BrowserCommand.runBatch(
-                output: output, shell: shell, deadline: deadline, session: session, steps: steps))
+                output: output, shell: shell, deadline: budget, session: session, steps: steps))
     }
 }

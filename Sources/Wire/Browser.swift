@@ -118,6 +118,21 @@ public enum BrowserAction: Sendable, Equatable, Codable {
     case fetch(tabID: Int?, url: String, method: String, body: String?, headersJSON: String?)
     case skill(op: String, name: String?, payloadJSON: String?)
     case jev(op: String, payloadJSON: String)
+
+    /// Whether the action can change a browser tab, page, or saved state.
+    public var acts: Bool {
+        switch self {
+        case .listBrowsers, .listTabs, .state, .find, .screenshot, .readSelection, .webmcpList, .read, .ocr, .network:
+            return false
+        case .skill(let op, _, _):
+            return op.lowercased() != "list"
+        case .jev(let op, _):
+            let lower = op.lowercased()
+            return lower == "enable" || lower == "disable"
+        default:
+            return true
+        }
+    }
 }
 
 /// Wire request for a browser command, sharing the same session key and deadline as native calls.

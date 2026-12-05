@@ -54,3 +54,5 @@ Sources/Host/Asks/AskDesk.swift | Task { | 4 | the person's answer reaches the s
 Sources/Host/Asks/AskDesk.swift | assumeIsolated | 3 | the observer of app activation, registered on the main queue, and two main run loop timers: the hand back after a done step, and the look for an ask gone unanswered
 Sources/Host/Control/FocusShield.swift | @unchecked Sendable | 2 | CFMachPort/CFRunLoopSource and CFRunLoop references held across the shield's dedicated tap thread and the host; both are thread-safe CF types
 Sources/Host/Control/FocusShield.swift | OSAllocatedUnfairLock | 1 | the focus-shield event-tap callbacks run as C functions on a dedicated thread and must never wait on an actor
+Sources/Host/Browser/BrowserDesk.swift | Task { | 1 | the deadline timer per pending browser RPC
+Sources/Host/Browser/BrowserDesk.swift | Task.sleep | 1 | waiting out a browser RPC's deadline before failing cleanly with deadline_reached

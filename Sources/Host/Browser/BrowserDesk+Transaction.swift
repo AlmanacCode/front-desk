@@ -92,13 +92,17 @@ extension BrowserDesk {
             let shouldCloseNow = closeAfter && isFinalChunk
 
             if !chunk.isEmpty || activeTabID == nil || shouldCloseNow {
+                let preparedChunk = resolveElementIDs(in: chunk, session: session)
                 var rpcParams: [String: JSONValue] = [
-                    "steps": .array(chunk),
+                    "steps": .array(preparedChunk),
                     "nameTag": .string(nameTag),
                     "closeAfter": .bool(shouldCloseNow),
                     "foreground": .bool(foreground),
                     "group": .bool(true),
                 ]
+                if let budgetMs = BrowserCallContext.remainingBudgetMs {
+                    rpcParams["budgetMs"] = .number(Double(budgetMs))
+                }
                 if let tab = activeTabID {
                     rpcParams["tabId"] = .number(Double(tab))
                 } else if let openURL {
@@ -134,9 +138,19 @@ extension BrowserDesk {
                             cursor = absoluteIndex
                             continue
                         }
+                        if closeAfter, let tab = activeTabID, !boolField(value, "closed") {
+                            _ = await sendRPC(
+                                to: profileID, method: "tab.close", params: .object(["tabId": .number(Double(tab))]))
+                            sessionTabs.removeValue(forKey: session)
+                            onLiveEnded(session)
+                        }
                         let reason = stringField(value, "reason")
                         let detail = reason.isEmpty ? "Transaction stopped before completion." : reason
-                        return BrowserReply(output: "", problem: Problem(.internalError, detail: detail), data: value)
+                        let problemType: ProblemType = boolField(value, "timedOut") ? .deadlineReached : .internalError
+                        return BrowserReply(
+                            output: "",
+                            problem: Problem(problemType, detail: detail, effect: .partial),
+                            data: value)
                     }
                 }
             }
@@ -238,8 +252,11 @@ extension BrowserDesk {
                 output: "",
                 problem: Problem(.appNotFound, detail: "No connected browser profile matched that name."))
         }
-        let params: JSONValue = .object(["tasks": .array(tasks), "nameTag": .string(nameTag)])
-        switch await sendRPC(to: profileID, method: "tabs.parallel", params: params) {
+        var rpcParams: [String: JSONValue] = ["tasks": .array(tasks), "nameTag": .string(nameTag)]
+        if let budgetMs = BrowserCallContext.remainingBudgetMs {
+            rpcParams["budgetMs"] = .number(Double(budgetMs))
+        }
+        switch await sendRPC(to: profileID, method: "tabs.parallel", params: .object(rpcParams)) {
         case .failure(let problem):
             return BrowserReply(output: "", problem: problem)
         case .success(let value):
@@ -501,6 +518,18 @@ extension BrowserDesk {
                 "assertion": .string(assertion),
                 "passed": .bool(true),
             ]))
+    }
+
+    private func resolveElementIDs(in steps: [JSONValue], session: SessionKey) -> [JSONValue] {
+        guard let map = sessionTabs[session]?.backendByElement, !map.isEmpty else { return steps }
+        return steps.map { step in
+            guard case .object(var dict) = step,
+                let rawID = dict["elementId"]?.numberValue,
+                let backendID = map[ElementID(Int(rawID))]
+            else { return step }
+            dict["backendNodeId"] = .number(Double(backendID))
+            return .object(dict)
+        }
     }
 
     private func stepOp(_ step: JSONValue) -> String {

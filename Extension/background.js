@@ -245,6 +245,11 @@ async function dispatch(method, params) {
     }
 
     case "tab.tx": {
+      const startedAt = Date.now();
+      const deadlineAt = typeof params.budgetMs === "number" && params.budgetMs > 0
+        ? startedAt + params.budgetMs
+        : null;
+      const remainingMs = () => deadlineAt == null ? null : Math.max(0, deadlineAt - Date.now());
       let tabId = params.tabId;
       let opened = false;
       if (tabId == null) {
@@ -257,7 +262,8 @@ async function dispatch(method, params) {
         await cdp.ensureAttached(tabId);
         if (!active) cdp.startLiveStream(tabId).catch(() => {});
         if (url !== "about:blank") {
-          await tx.waitForInteractive(tabId, 10_000, url);
+          const navTimeout = remainingMs() == null ? 10_000 : Math.min(10_000, Math.max(500, remainingMs()));
+          await tx.waitForInteractive(tabId, navTimeout, url);
         }
       }
       suppressUserActedUntil.set(tabId, Date.now() + 30_000);
@@ -265,6 +271,7 @@ async function dispatch(method, params) {
         const res = await tx.runTransaction(tabId, params.steps || [], {
           nameTag: params.nameTag || "Front Desk",
           closeAfter: Boolean(params.closeAfter),
+          deadlineAt,
         });
         res.opened = opened;
         return res;
@@ -277,18 +284,26 @@ async function dispatch(method, params) {
       const tasks = Array.isArray(params.tasks) ? params.tasks : [];
       const nameTag = params.nameTag || "Front Desk";
       const startedAt = Date.now();
+      const deadlineAt = typeof params.budgetMs === "number" && params.budgetMs > 0
+        ? startedAt + params.budgetMs
+        : null;
       const results = await Promise.all(
         tasks.map(async (item, index) => {
           let tabId = item.tabId ?? null;
+          let opened = false;
+          let closed = false;
           try {
             if (tabId == null) {
               const url = item.url || "about:blank";
               const tab = await chrome.tabs.create({ url, active: false });
               tabId = tab.id;
+              opened = true;
               addToAgentGroup(tab).catch(() => {});
               await cdp.ensureAttached(tabId);
               if (url !== "about:blank") {
-                await tx.waitForInteractive(tabId, item.timeoutMs || 10_000, url);
+                const requestedNav = item.timeoutMs || 10_000;
+                const rem = deadlineAt == null ? requestedNav : Math.max(500, deadlineAt - Date.now());
+                await tx.waitForInteractive(tabId, Math.min(requestedNav, rem), url);
               }
             }
             const steps = Array.isArray(item.steps) && item.steps.length > 0
@@ -297,14 +312,17 @@ async function dispatch(method, params) {
             const res = await tx.runTransaction(tabId, steps, {
               nameTag,
               closeAfter: item.close !== false,
+              deadlineAt,
             });
+            closed = Boolean(res.closed);
             return { index, url: item.url || res.url, ...res };
           } catch (err) {
-            if (tabId != null && item.close !== false) {
+            return { index, url: item.url || "", ok: false, reason: String(err?.message || err) };
+          } finally {
+            if (opened && tabId != null && item.close !== false && !closed) {
               await cdp.detach(tabId).catch(() => {});
               await chrome.tabs.remove(tabId).catch(() => {});
             }
-            return { index, url: item.url || "", ok: false, reason: String(err?.message || err) };
           }
         })
       );

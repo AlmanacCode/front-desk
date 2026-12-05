@@ -99,6 +99,8 @@ extension ScriptArguments {
                 return .failure(browserInvalid("tab.find(words) needs search text."))
             }
             return .success(.browser(action: .find(tabID: tabID, words: words), emit: false))
+        case "elements":
+            return .success(.browser(action: .find(tabID: tabID, words: ""), emit: false))
         case "screenshot":
             let file = args.first?.stringValue
             let opts = dict(args.first)
@@ -262,8 +264,15 @@ extension ScriptArguments {
                 return .failure(browserInvalid("tab.fill(target, value) needs a target and text value."))
             }
             let opts = dict(args.dropFirst(2).first)
-            var step: [String: JSONValue] = ["op": .string("fill"), "target": target, "value": .string(value)]
-            if opts?["enter"]?.boolValue == true { step["enter"] = .bool(true) }
+            let enter = opts?["enter"]?.boolValue == true
+            if !enter, case .element(let id) = parseBrowserTarget(target) {
+                return .success(.browser(action: .set(tabID: tabID, id: id, text: value), emit: true))
+            }
+            var step: [String: JSONValue] = [
+                "op": .string("fill"), "target": normalizeStepTarget(target), "value": .string(value),
+            ]
+            if case .element(let id) = parseBrowserTarget(target) { step["elementId"] = .number(Double(id.rawValue)) }
+            if enter { step["enter"] = .bool(true) }
             return .success(
                 .browser(
                     action: .transaction(
@@ -274,12 +283,13 @@ extension ScriptArguments {
             guard let target = args.first else {
                 return .failure(browserInvalid("tab.\(name)(target) needs a label or locator."))
             }
-            let step: JSONValue = .object(["op": .string(name), "target": target])
+            var step: [String: JSONValue] = ["op": .string(name), "target": normalizeStepTarget(target)]
+            if case .element(let id) = parseBrowserTarget(target) { step["elementId"] = .number(Double(id.rawValue)) }
             return .success(
                 .browser(
                     action: .transaction(
                         tabID: tabID, profile: nil, url: nil, foreground: false, closeAfter: false,
-                        stepsJSON: encodeCompactJSON(.array([step]))),
+                        stepsJSON: encodeCompactJSON(.array([.object(step)]))),
                     emit: true))
         case "waitFor":
             var step: [String: JSONValue] = ["op": .string("waitFor")]
@@ -366,6 +376,17 @@ extension ScriptArguments {
             let x = arr[0].numberValue, let y = arr[1].numberValue
         else { return nil }
         return ScreenshotPoint(x: x, y: y)
+    }
+
+    private static func normalizeStepTarget(_ value: JSONValue) -> JSONValue {
+        if let obj = dict(value), obj["id"]?.numberValue != nil,
+            let title = obj["title"]?.stringValue, !title.isEmpty
+        {
+            var locator: [String: JSONValue] = ["label": .string(title)]
+            if let role = obj["role"]?.stringValue, !role.isEmpty { locator["role"] = .string(role) }
+            return .object(locator)
+        }
+        return value
     }
 
     private static func isSemanticLocator(_ value: JSONValue) -> Bool {

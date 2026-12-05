@@ -149,7 +149,7 @@ struct HostClient {
             case .codex:
                 "Codex's sandbox blocked the connection to `computer`, so nothing ran. Run the same command "
                     + "with `sandbox_permissions: \"require_escalated\"`, and do the same for later `computer` commands."
-            case .claudeCode, .other:
+            case .claudeCode, .antigravity, .other:
                 "This shell's sandbox blocked the connection to `computer`, so nothing ran. Run the same command "
                     + "outside the sandbox, or tell the user it is blocked."
             }
