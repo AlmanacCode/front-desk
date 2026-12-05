@@ -12,11 +12,15 @@ struct WatchView: View {
         if let run = setup.practice {
             WatchStage(run: run, skip: { setup.skipPractice() })
         } else {
-            VStack(spacing: 20) {
-                Text.headline("Watch it ", italic: "work", ".").font(Ink.display(34)).foregroundStyle(Ink.ink)
+            VStack(spacing: 0) {
+                Text.headline("Watch it ", italic: "work", ".").font(Ink.display(30)).foregroundStyle(Ink.ink)
                 Text("Try a short practice with a postcard.").font(Ink.body).foregroundStyle(Ink.muted)
-                Button("Start practice") { setup.startPractice() }.buttonStyle(InkButtonStyle())
-                Button("Skip practice") { setup.skipPractice() }.buttonStyle(QuietButtonStyle())
+                    .padding(.top, 8)
+                Button("Start practice") { setup.startPractice() }
+                    .buttonStyle(InkButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .padding(.top, 22)
+                Button("Skip practice") { setup.skipPractice() }.buttonStyle(QuietButtonStyle()).padding(.top, 10)
             }
         }
     }
@@ -29,22 +33,22 @@ private struct WatchStage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text.headline("Watch it ", italic: "work", ".")
-                .font(Ink.display(34))
+                .font(Ink.display(30))
                 .foregroundStyle(Ink.ink)
             HStack(spacing: 8) {
                 AgentPill(name: "Practice", size: 12)
                 Text(lead).font(Ink.body).foregroundStyle(Ink.muted)
             }
-            .padding(.top, 14)
+            .padding(.top, 12)
             .animation(.easeOut(duration: 0.18), value: lead)
             notes
-                .padding(.top, 22)
+                .padding(.top, 24)
             Spacer(minLength: 0)
             Button("Skip practice", action: skip).buttonStyle(QuietButtonStyle())
         }
         .padding(.horizontal, 44)
-        .padding(.top, 50)
-        .padding(.bottom, 32)
+        .padding(.top, 48)
+        .padding(.bottom, 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -82,7 +86,7 @@ private struct WatchStage: View {
                 .padding(.top, 8)
                 .padding(.leading, 6)
         case .failed(let failure, _):
-            VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 6) {
                     Note(text: failure.what)
                     Text(failure.retry)
@@ -91,15 +95,15 @@ private struct WatchStage: View {
                         .padding(.leading, 12)
                 }
                 .frame(maxWidth: 420, alignment: .leading)
-                HStack(spacing: 16) {
-                    Button("Try again") { run.retry() }.buttonStyle(InkButtonStyle())
-                }
+                Button("Try again") { run.retry() }
+                    .buttonStyle(InkButtonStyle())
+                    .keyboardShortcut(.defaultAction)
             }
         }
     }
 
     private var stopPrompt: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Now stop it:")
                 .font(Ink.display(22))
                 .foregroundStyle(Ink.ink)
@@ -107,16 +111,14 @@ private struct WatchStage: View {
                 Keycap(symbol: "⌃", name: "control", lit: run.held.control)
                 Keycap(symbol: "⌘", name: "command", lit: run.held.command)
                 Keycap(symbol: "⎋", name: "esc", lit: run.held.escape)
+                Text("or").font(Ink.small).foregroundStyle(Ink.muted).padding(.leading, 10)
+                Button("Stop") { run.stop() }.buttonStyle(InkButtonStyle())
             }
             Text(coachLine)
                 .font(Ink.small)
                 .foregroundStyle(run.escapeAlone || run.coach ? Ink.ink : Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .animation(.easeOut(duration: 0.18), value: coachLine)
-            HStack(spacing: 10) {
-                Text("or").font(Ink.small).foregroundStyle(Ink.muted)
-                Button("Stop") { run.stop() }.buttonStyle(InkButtonStyle())
-            }
         }
     }
 

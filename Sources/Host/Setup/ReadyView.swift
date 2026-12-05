@@ -25,6 +25,10 @@ struct ReadyView: View {
     }
 
     static let mission = "Open Notes and write me a four-line poem about Thursday."
+    /// The first ask once the browser is connected too: one task that crosses both.
+    static func browserMission(_ browser: String) -> String {
+        "Look up tomorrow’s weather in \(browser) and put it in a new note."
+    }
     static let sentence =
         "To see and operate apps on this Mac, use the `computer` command. Run `computer --help` first."
 
@@ -38,62 +42,32 @@ struct ReadyView: View {
                 .font(Ink.display(30))
                 .foregroundStyle(Ink.ink)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, connected.isEmpty ? 46 : 18)
-            if setup.menuItemSeen != false {
-                HStack(spacing: 6) {
-                    Text("Its menu, from anywhere:").font(Ink.small).foregroundStyle(Ink.muted)
-                    menuKeys
-                }
-                .padding(.top, 8)
-            }
+                .padding(.top, connected.isEmpty ? 46 : 16)
+            status.padding(.top, 8)
             if connected.isEmpty {
                 unknownAgent.padding(.top, 18)
             } else {
                 missionCard.padding(.top, 16)
             }
-            if setup.limited {
-                Text(SetupDecision.limitedMessage).font(Ink.small).foregroundStyle(Ink.muted).padding(.top, 8)
-            }
             if !issues.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(issues) { agent in
-                            Text("\(agent.name): \(agent.issue ?? "Check the skill files.")").font(Ink.small)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 55)
-                Button("Retry") { setup.connectAgents() }.buttonStyle(QuietButtonStyle())
-            }
-            Spacer(minLength: 8)
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if setup.menuItemSeen == false {
-                        hiddenItem
-                    } else {
-                        if setup.loginEnabled {
-                            Text("Open at login: on.").font(Ink.small).foregroundStyle(Ink.muted)
-                        } else {
-                            HStack {
-                                Text(
-                                    setup.loginAttempted
-                                        ? "macOS did not turn on Open at Login." : "Open at login: off."
-                                )
-                                .font(Ink.small).foregroundStyle(Ink.muted)
-                                Button("Open at login") { setup.openAtLogin() }.buttonStyle(QuietButtonStyle())
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(issues) { agent in
+                                Text("\(agent.name): \(agent.issue ?? "Check the skill files.")")
                             }
                         }
+                        .font(Ink.small)
+                        .foregroundStyle(Ink.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Button("What setup added") { showsChanges.toggle() }
-                        .buttonStyle(QuietButtonStyle())
-                        .popover(isPresented: $showsChanges, arrowEdge: .bottom) { changes }
+                    .frame(maxHeight: 40)
+                    Button("Retry") { setup.connectAgents() }.buttonStyle(QuietButtonStyle())
                 }
-                Spacer()
-                Button("Done") { setup.done() }
-                    .buttonStyle(InkButtonStyle())
-                    .keyboardShortcut(.defaultAction)
+                .padding(.top, 10)
             }
+            Spacer(minLength: 16)
+            bottomBar
         }
         .padding(.horizontal, 44)
         .padding(.bottom, 28)
@@ -104,26 +78,61 @@ struct ReadyView: View {
         .task { await lookForMenuItem() }
     }
 
-    private var menuKeys: some View {
-        HStack(spacing: 3) { ForEach(["⌃", "⌘", "C"], id: \.self) { MiniKeycap(symbol: $0) } }
+    /// One quiet line under the headline: the browser if it is connected, and the way to the menu.
+    private var status: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if let browser = setup.browserProfiles.first?.browser {
+                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Ink.accent)
+                    Text("\(browser) connected").font(Ink.small).foregroundStyle(Ink.ink)
+                    Text("·").font(Ink.small).foregroundStyle(Ink.muted)
+                }
+                Text(menuWords).font(Ink.small).foregroundStyle(Ink.muted)
+                menuKeys
+            }
+            if setup.limited {
+                Text("Screen access is off, so agents work without screenshots.")
+                    .font(Ink.small).foregroundStyle(Ink.muted)
+            }
+        }
     }
 
-    /// A full menu bar hides the item; say so, how to make room, and the way in that needs no icon.
-    private var hiddenItem: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(
-                setup.menuBarNotched
-                    ? "Your menu bar is full, so macOS is hiding \(setup.appName) behind the notch."
-                    : "Your menu bar is full, so macOS is hiding \(setup.appName)."
-            )
-            .font(Ink.small.weight(.medium))
-            .foregroundStyle(Ink.ink)
-            Text("Hold ⌘ and drag a few icons out of the menu bar to make room. Or press ⌃⌘C to open its menu.")
-                .font(Ink.small)
-                .foregroundStyle(Ink.muted)
+    /// A full menu bar hides the item; the shortcut is the way in that needs no icon.
+    private var menuWords: String {
+        switch setup.menuItemSeen {
+        case false?:
+            setup.menuBarNotched
+                ? "The menu bar is full, so its icon hides behind the notch. Its menu:"
+                : "The menu bar is full, so its icon is hidden. Its menu:"
+        default: "Its menu, from anywhere:"
         }
-        .frame(maxWidth: 470, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var bottomBar: some View {
+        HStack(alignment: .center, spacing: 20) {
+            HStack(spacing: 8) {
+                Toggle(
+                    "Open at login",
+                    isOn: Binding(get: { setup.loginEnabled }, set: { setup.setOpenAtLogin($0) })
+                )
+                .toggleStyle(InkSwitch())
+                Text("Open at login").font(Ink.small).foregroundStyle(Ink.ink)
+            }
+            .help(
+                setup.loginAttempted && !setup.loginEnabled
+                    ? "macOS did not turn on Open at Login." : "Opens quietly in the menu bar.")
+            Button("What setup added") { showsChanges.toggle() }
+                .buttonStyle(QuietButtonStyle())
+                .popover(isPresented: $showsChanges, arrowEdge: .bottom) { changes }
+            Spacer()
+            Button("Done") { setup.done() }
+                .buttonStyle(InkButtonStyle())
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private var menuKeys: some View {
+        HStack(spacing: 3) { ForEach(["⌃", "⌘", "C"], id: \.self) { MiniKeycap(symbol: $0) } }
     }
 
     private var connected: [AgentConnections.Agent] { setup.connections.agents.filter(\.connected) }
@@ -197,16 +206,18 @@ struct ReadyView: View {
         }
     }
 
+    private var prompt: String { setup.browserProfiles.first.map { Self.browserMission($0.browser) } ?? Self.mission }
+
     private var missionCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("“\(Self.mission)”")
+            Text("“\(prompt)”")
                 .font(Ink.display(18).italic())
                 .foregroundStyle(Ink.ink)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Text("Paste it into a new chat.").font(Ink.small).foregroundStyle(Ink.muted)
                 Spacer()
-                Button(copied ? "Copied" : "Copy") { copy(Self.mission) }
+                Button(copied ? "Copied" : "Copy") { copy(prompt) }
                     .buttonStyle(QuietButtonStyle())
             }
         }

@@ -459,10 +459,18 @@ final class Setup {
     }
 
     func openAtLogin() {
+        setOpenAtLogin(true)
+    }
+
+    func setOpenAtLogin(_ enabled: Bool) {
         do {
-            try SMAppService.mainApp.register()
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
         } catch {
-            Log.setup.error("Could not open at login: \(error, privacy: .public)")
+            Log.setup.error("Could not update open at login: \(error, privacy: .public)")
         }
         loginAttempted = true
         loginStatusChanged.toggle()
@@ -501,7 +509,6 @@ final class Setup {
         case .fix: return finished ? .fixed : .ready
         case .forAgent: return .ready
         case .firstRun:
-            if practiceOutcome == nil && !UserDefaults.standard.bool(forKey: Saved.practiceSeen) { return .watch }
             if !browserConnected && !UserDefaults.standard.bool(forKey: "setupBrowserLater") { return .browser }
             return .ready
         }

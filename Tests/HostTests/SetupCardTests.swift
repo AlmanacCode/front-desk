@@ -60,7 +60,7 @@ struct SetupCardTests {
         ])
         let view = SettingsView(
             model: model, setup: setup, actions: SettingsWindow.Actions(canCheckForUpdates: { true }))
-        try draw(view, NSSize(width: SettingsWindow.size.width, height: 1_200), "70-settings")
+        try draw(view, NSSize(width: SettingsWindow.size.width, height: 2_000), "70-settings")
         try draw(
             RemoveSheet(appName: "Front Desk", actions: SettingsWindow.Actions()), NSSize(width: 440, height: 220),
             "71-remove-confirm")

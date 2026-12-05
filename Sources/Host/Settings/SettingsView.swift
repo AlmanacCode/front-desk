@@ -17,8 +17,6 @@ struct SettingsView: View {
     @State private var seeAll = false
     @AppStorage(AskNotices.settingKey) private var askNotifications = false
     @AppStorage(ShadowDisplay.enabledKey) private var shadowDisplayEnabled = true
-    @AppStorage(JevConfig.enabledKey) private var useJev = false
-    @AppStorage(JevConfig.apiKeyKey) private var jevAPIKey = ""
 
     var body: some View {
         ScrollView {
@@ -28,18 +26,18 @@ struct SettingsView: View {
                     Row {
                         Text("Open at login").font(Ink.body).foregroundStyle(Ink.ink)
                         Spacer()
-                        if setup.loginEnabled {
-                            Text("On").font(Ink.small).foregroundStyle(Ink.muted)
-                        } else {
-                            Button("Turn On") { setup.openAtLogin() }.buttonStyle(QuietButtonStyle())
-                        }
+                        Toggle(
+                            "Open at login",
+                            isOn: Binding(get: { setup.loginEnabled }, set: { setup.setOpenAtLogin($0) })
+                        )
+                        .toggleStyle(InkSwitch())
                     }
-                    switchRow("Let agents use your apps", .accessibility)
-                    switchRow("Let agents see the apps they work in", .screenRecording)
+                    switchRow("Apps", "Agents click and type · Accessibility", .accessibility)
+                    switchRow("Screen & live view", "Screenshots of the apps agents use", .screenRecording)
+                    hiddenDisplay
                 }
-                section("Your browser") { browser }
-                section("Your agents") { agents }
-                section("Optional accelerators") { accelerators }
+                section("Your browser", action: browserRefresh) { browser }
+                section("Your agents", action: SectionAction(title: "Refresh") { setup.connectAgents() }) { agents }
                 section("While agents work") {
                     Row {
                         Text("Stop shortcut").font(Ink.body).foregroundStyle(Ink.ink)
@@ -63,8 +61,7 @@ struct SettingsView: View {
                         }
                         Spacer()
                         Toggle("Tell me when an agent needs me", isOn: $askNotifications)
-                            .labelsHidden()
-                            .toggleStyle(.switch)
+                            .toggleStyle(InkSwitch())
                             .onChange(of: askNotifications) { _, on in if on { actions.allowNotifications() } }
                     }
                 }
@@ -98,12 +95,15 @@ struct SettingsView: View {
 
     // Your Mac.
 
-    private func switchRow(_ title: String, _ permission: Permission) -> some View {
+    private func switchRow(_ title: String, _ detail: String, _ permission: Permission) -> some View {
         Row {
-            Text(title).font(Ink.body).foregroundStyle(Ink.ink)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(Ink.body).foregroundStyle(Ink.ink)
+                Text(detail).font(Ink.small).foregroundStyle(Ink.muted)
+            }
             Spacer()
             if permission == .screenRecording && setup.limited {
-                Button("Turn On Screen Access") { setup.enableScreen() }.buttonStyle(InkButtonStyle())
+                Button("Turn On") { setup.enableScreen() }.buttonStyle(InkButtonStyle())
             } else if model.switchesOff.contains(permission) {
                 Button("Fix it") { actions.fix() }.buttonStyle(InkButtonStyle())
             } else {
@@ -122,25 +122,23 @@ struct SettingsView: View {
         if setup.browserProfiles.isEmpty {
             Row {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(target.name) extension").font(Ink.body).foregroundStyle(Ink.ink)
-                    Text("Not connected yet. Add the extension to work in background tabs across profiles.")
-                        .font(Ink.small).foregroundStyle(Ink.muted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(target.name).font(Ink.body).foregroundStyle(Ink.ink)
+                    Text("Not connected").font(Ink.small).foregroundStyle(Ink.muted)
                 }
                 Spacer()
-                Button("Connect \(target.name)…") { setup.openBrowserSetup() }.buttonStyle(InkButtonStyle())
+                Button("Connect…") { setup.openBrowserSetup() }.buttonStyle(InkButtonStyle())
             }
         } else {
             ForEach(setup.browserProfiles, id: \.id) { profile in
                 Row {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("\(profile.browser) — \(profile.profile)").font(Ink.body).foregroundStyle(Ink.ink)
+                        Text("\(profile.browser) · \(profile.profile)").font(Ink.body).foregroundStyle(Ink.ink)
                         Text(
                             profile.fileAccessAllowed
                                 ? "\(profile.tabCount) tabs · uploads ready"
                                 : "\(profile.tabCount) tabs · allow file URLs in Details for uploads"
                         )
-                        .font(Ink.small).foregroundStyle(Ink.muted)
+                        .font(Ink.small).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     HStack(spacing: 5) {
@@ -153,15 +151,17 @@ struct SettingsView: View {
             Row {
                 Button("Add another profile…") { setup.openBrowserSetup() }.buttonStyle(QuietButtonStyle())
                 Spacer()
-                Button("Refresh") { setup.refreshBrowsers() }.buttonStyle(QuietButtonStyle())
             }
         }
+    }
+
+    private var browserRefresh: SectionAction? {
+        setup.browserProfiles.isEmpty ? nil : SectionAction(title: "Refresh") { setup.refreshBrowsers() }
     }
 
     // Your agents: every folder setup wrote, so a developer can see exactly what changed.
 
     @ViewBuilder private var agents: some View {
-        Button("Refresh connections") { setup.connectAgents() }.buttonStyle(QuietButtonStyle())
         ForEach(setup.connections.agents) { agent in
             Row {
                 VStack(alignment: .leading, spacing: 4) {
@@ -211,8 +211,7 @@ struct SettingsView: View {
                     "Front Desk code mode in Codex",
                     isOn: Binding(get: { setup.codexMCPEnabled }, set: { setup.setCodexMCPEnabled($0) })
                 )
-                .labelsHidden()
-                .toggleStyle(.switch)
+                .toggleStyle(InkSwitch())
             }
         }
         Row {
@@ -223,61 +222,24 @@ struct SettingsView: View {
         }
     }
 
-    // Optional accelerators: Shadow Display for Electron/Chromium apps and opt-in Jev System-1.
-
-    @ViewBuilder private var accelerators: some View {
-        let envHasJevKey = !(ProcessInfo.processInfo.environment["TYPESAFE_API_KEY"] ?? String())
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// Electron apps launched off-screen, so opening one never flashes over the user's work.
+    @ViewBuilder private var hiddenDisplay: some View {
         Row {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Shadow display for desktop apps").font(Ink.body).foregroundStyle(Ink.ink)
-                Text(
-                    "Launches Electron and Chromium apps (ChatGPT, Slack, Notion) on a hidden virtual display so they hydrate cleanly without flashing over your screen."
-                )
-                .font(Ink.small).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
+                Text("Hidden display for Electron apps").font(Ink.body).foregroundStyle(Ink.ink)
+                Text("Opens apps like Slack or Notion off-screen so they never flash over your work.")
+                    .font(Ink.small).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
-            Toggle("Shadow display for desktop apps", isOn: $shadowDisplayEnabled)
-                .labelsHidden()
-                .toggleStyle(.switch)
+            Toggle("Hidden display for Electron apps", isOn: $shadowDisplayEnabled)
+                .toggleStyle(InkSwitch())
                 .onChange(of: shadowDisplayEnabled) { _, on in actions.setShadowDisplay(on) }
         }
         if actions.isShadowDisplayActive() {
             Row(indent: true) {
-                Text("Virtual display active (1440×900)").font(Ink.small).foregroundStyle(Ink.muted)
+                Text("Hidden display in use").font(Ink.small).foregroundStyle(Ink.muted)
                 Spacer()
                 Button("Remove now") { actions.tearDownShadowDisplay() }.buttonStyle(QuietButtonStyle())
-            }
-        }
-        Row {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Use Jev (System-1 decisions)").font(Ink.body).foregroundStyle(Ink.ink)
-                Text(
-                    "Optional fast disambiguation, verification, and visual targeting. Off by default; everything else runs 100% locally."
-                )
-                .font(Ink.small).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            Toggle("Use Jev", isOn: $useJev)
-                .labelsHidden()
-                .toggleStyle(.switch)
-        }
-        if useJev {
-            Row(indent: true) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("TypeSafe API key").font(Ink.small).foregroundStyle(Ink.ink)
-                    SecureField(
-                        envHasJevKey ? "Using TYPESAFE_API_KEY from environment" : "Paste TYPESAFE_API_KEY",
-                        text: $jevAPIKey
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                }
-                Spacer()
-                let ready = !jevAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || envHasJevKey
-                Text(ready ? "Ready" : "Key needed")
-                    .font(Ink.small.weight(.medium))
-                    .foregroundStyle(ready ? Ink.accent : Ink.muted)
             }
         }
     }
@@ -350,14 +312,27 @@ struct SettingsView: View {
         .padding(.horizontal, 4)
     }
 
-    private func section(_ title: String, @ViewBuilder rows: () -> some View) -> some View {
+    /// A titled card of rows, with an optional quiet action beside the title.
+    private func section(
+        _ title: String, action: SectionAction? = nil, @ViewBuilder rows: () -> some View
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
-                .font(.system(size: 10.5, weight: .semibold))
-                .tracking(1.2)
-                .foregroundStyle(Ink.muted)
-                .padding(.leading, 4)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title.uppercased())
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .tracking(1.2)
+                    .foregroundStyle(Ink.muted)
+                Spacer()
+                if let action {
+                    Button(action.title, action: action.run).buttonStyle(QuietButtonStyle())
+                }
+            }
+            .padding(.horizontal, 4)
+            // Every row draws a hairline above itself; the card's top edge hides the first one, so
+            // hairlines sit only between rows.
             VStack(alignment: .leading, spacing: 0) { rows() }
+                .padding(.top, -1)
+                .clipped()
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Ink.card))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Ink.line))
         }
@@ -382,7 +357,7 @@ struct SettingsView: View {
     }
 }
 
-/// One row of a section, with a hairline above every row but the first.
+/// One row of a section, with a hairline above it that its section hides on the first row.
 private struct Row<Content: View>: View {
     var indent = false
     @ViewBuilder let content: Content
@@ -395,6 +370,12 @@ private struct Row<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(alignment: .top) { Rectangle().fill(Ink.line).frame(height: 1).padding(.leading, 16) }
     }
+}
+
+/// A quiet action beside a section's title, such as Refresh.
+private struct SectionAction {
+    let title: String
+    let run: @MainActor () -> Void
 }
 
 /// A path setup wrote, selectable so it can be copied.

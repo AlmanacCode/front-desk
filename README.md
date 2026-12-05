@@ -4,7 +4,7 @@
 
 <!-- demo video -->
 
-Front Desk is a macOS app that lets AI agents see and operate your Mac apps in the background.
+Front Desk is a local macOS app that lets AI agents see and operate your **real Mac apps** and **logged-in browser tabs** in the background — without stealing your cursor, without taking focus, and without a VM.
 
 ```sh
 brew install --cask almanaccode/tap/front-desk
@@ -21,7 +21,11 @@ Paste this into Claude Code or Codex on your Mac:
 
 ## What it does
 
-Front Desk lets any AI agent read a Mac app window as text with stable element IDs. Agents click, type, and run shortcuts in the background while your active app stays in front. Your pointer stays under your control. When you use an app an agent needs, the agent waits until you pause. A floating live view shows background windows while agents work. Press `⌃⌘⎋` to trigger Stop from any app. The app is **Front Desk**, and agents type **`computer`**.
+Front Desk gives any AI agent (Claude Code, Codex, Cursor, Gemini, Antigravity, or any shell agent) two background engines under one Stop shortcut (`⌃⌘⎋`):
+
+- **Your Mac apps:** Reads app windows as compact text with stable element IDs, clicks, types, and runs shortcuts behind your active window while your pointer stays yours. Launches Electron/Chromium apps (Slack, Notion, ChatGPT) on an on-demand off-screen virtual display so they never flash over your work.
+- **Your real browser:** An optional Chrome/Chromium extension (Chrome, Arc, Brave, Edge, Vivaldi) lets agents operate your already-logged-in tabs in the background — no `"Allow remote debugging?"` popups, no tab flipping, multi-tab parallel runs (`computer parallel`), semantic transactions (`computer tab run`), and local Apple Vision OCR on PDFs/canvases.
+- **User-first co-working:** When you use an app an agent needs, the agent waits until you pause. A floating live view shows background windows while agents work. Press `⌃⌘⎋` from any app to stop everything immediately. The app is **Front Desk**, and agents type **`computer`**.
 
 ## Install
 
@@ -44,10 +48,10 @@ Front Desk checks for signed updates once a day through Sparkle. It installs an 
 Open **Front Desk** from Applications in Finder. If you opened it from a download or disk image,
 drag the app to Applications, then open the copy there. Your own Applications folder also works.
 
-1. **Turn on Accessibility.** This lets agents read and operate apps. Use **Open System Settings**, then turn on Front Desk under **Privacy & Security → Accessibility**.
-2. **Choose whether to enable Screen Recording.** Enable it for screenshots and live view, or continue without it. If macOS offers **Quit & Reopen**, choose it, then open Front Desk again if needed. macOS may ask for additional consent the first time you capture a window.
-3. **Try or skip practice.** Front Desk shows which agents it connected. If a connection fails, check the path shown and click **Retry**.
-4. **Click Done.** You can turn on **Open at login** from the final screen or from Settings.
+1. **Turn on Accessibility.** This lets agents read and operate apps. Click **Open System Settings**, then turn on Front Desk under **Privacy & Security → Accessibility**.
+2. **Choose whether to enable Screen Recording.** Enable it for screenshots and live view, or continue without it. If macOS offers **Quit & Reopen**, choose it.
+3. **Connect your browser (optional).** Load the bundled extension in Chrome, Arc, Brave, or Edge so agents can work across your real logged-in tabs in the background.
+4. **Click Done.** Front Desk automatically installs the `computer` skill into Claude Code, Codex, Gemini, and Cursor and places `computer` on your `PATH`. You can turn on **Open at login** from the Ready screen or Settings.
 
 If a switch keeps turning off, click **I’ve turned it on** in setup. Check the copies listed there. Remove the outdated or ambiguous Front Desk row with **−**, then use **+** to add the exact app path shown. If the switch is locked, ask an administrator.
 
@@ -57,7 +61,7 @@ menu when you want to change setup. Homebrew provides the command link for a cas
 
 ## Use it with your agent
 
-Front Desk connects Claude Code, Codex, and Gemini CLI automatically in [T3 Code](https://github.com/pingdotgg/t3code) or any terminal. Paste this prompt into a new chat:
+Front Desk connects Claude Code, Codex, Gemini CLI, Cursor, and Antigravity automatically in [T3 Code](https://github.com/pingdotgg/t3code) or any terminal, and keeps their `computer` skill up to date on launch. Paste this prompt into a new chat:
 
 > Open Notes and write me a four-line poem about Thursday.
 
@@ -90,8 +94,13 @@ A single `computer` command prints what changed. When several steps are known, s
 | `computer scroll <id\|x,y> <dir> [pages]` | Scroll an element ID or coordinates (`up`, `down`, `left`, `right`). | `computer scroll 8 down 2` |
 | `computer select <id> <text>` | Select matching text inside a text element. | `computer select 14 'Thursday'` |
 | `computer menu <item> > <item>` | Choose an item from the app menu bar. | `computer menu 'File > New'` |
-| `computer js <code>` | Run JavaScript in code mode with session variables. | `computer js 'computer.app("Notes").click(12)'` |
-| `computer doctor` | Check setup, both switches, and the host connection. | `computer doctor` |
+| `computer tabs` | List open tabs across your connected Chrome/Chromium profiles. | `computer tabs` |
+| `computer tab <id\|new url>` | Attach to an existing tab or open a new background tab and read its state. | `computer tab new https://sheets.new` |
+| `computer tab run '<json>'` | Run a multi-step semantic browser transaction in one background call. | `computer tab run '[{"op":"click","target":"Next"}]'` |
+| `computer parallel '<json>'` | Open and drive multiple background browser tabs concurrently. | `computer parallel '[{"url":"https://example.com"}]'` |
+| `computer tab ocr [query]` | Run offline Apple Vision OCR on a PDF or canvas tab. | `computer tab ocr` |
+| `computer js <code>` | Run JavaScript in code mode with session variables (`computer.app`, `computer.tab`). | `computer js 'computer.app("Notes").click(12)'` |
+| `computer doctor` | Check setup, switches, browser bridge, and the host connection. | `computer doctor` |
 
 To send several actions in one call, pipe commands to `computer`. It stops at the first error and prints one diff at the end:
 
@@ -108,11 +117,11 @@ Run `computer --help` for all commands and options (`window`, `drag`, `action`, 
 
 **What Front Desk can do:** Any program running as you can call Front Desk to read and operate your apps. That includes agents, scripts, and editor extensions under your account. Other users on the Mac cannot connect. The host checks each caller's user ID on a private socket (`0700` folder, `0600` socket).
 
-**What Front Desk never does:** Front Desk opens no network port. It sends no telemetry and no system profile. Our build omits `cua-driver` usage reporting and update checks. The only network request is Sparkle's daily signed update check on GitHub Releases. Front Desk redacts app text in system logs and leaves it out of reports.
+**What Front Desk never does:** Front Desk opens no network port, collects zero telemetry, and sends no user data or system profile anywhere. Our build omits `cua-driver` usage reporting and update checks. The only network request Front Desk makes is Sparkle's daily signed update check against GitHub Releases. Front Desk redacts app text in system logs and leaves it out of reports.
 
 **Stop:** Press `⌃⌘⎋` from any app to trigger Stop. Stop pauses all callers until 15 seconds pass without a call. You can also click Stop in the menu bar (`⌃⌘C`) or in the live view.
 
-**Keep-out list:** Front Desk always keeps agents out of terminals, code editors, agent apps, Front Desk, and macOS security dialogs. By default, it also keeps agents out of password managers, Keychain Access, System Settings, and iPhone Mirroring. You can add any app in Settings. Front Desk stores your keep-out list in the macOS Keychain so shell commands cannot edit it.
+**Keep-out list:** Front Desk always keeps agents out of Front Desk itself, macOS security/authentication dialogs, and the login window so an agent can never approve its own OS prompts. By default, it also keeps agents out of password managers (Apple Passwords, 1Password, Bitwarden, Dashlane, LastPass, NordPass, Proton Pass), Keychain Access, System Settings, and iPhone Mirroring. You can add any app in Settings (including terminals or editors). Front Desk stores your keep-out list in the macOS Keychain so shell commands cannot edit it.
 
 **Code mode sandbox:** `computer js` runs in an App Sandboxed process with no file, network, process, or timer access. It reaches apps only through the host.
 

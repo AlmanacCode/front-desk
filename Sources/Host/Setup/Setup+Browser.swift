@@ -93,11 +93,6 @@ extension Setup {
         }
     }
 
-    func copyExtensionsURL() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(browserTarget.extensionsURL, forType: .string)
-    }
-
     func copyExtensionPath() {
         guard let folder = extensionFolder else { return }
         NSPasteboard.general.clearContents()

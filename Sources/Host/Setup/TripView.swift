@@ -21,8 +21,11 @@ struct TripView: View {
     var body: some View {
         VStack(spacing: 0) {
             NameTag(spots: Self.spots(stamps: setup.stamps), width: 300)
-                .scaleEffect(0.86, anchor: .top)
-                .frame(height: 146, alignment: .top)
+                .scaleEffect(screenConsent ? 1.12 : 0.86, anchor: .top)
+                .frame(height: screenConsent ? 192 : 146, alignment: .top)
+            // With no storyboard to show, the tag grows and the words drop a little, so the screen
+            // stays balanced instead of empty below the button.
+            if screenConsent { Spacer(minLength: 12).frame(maxHeight: 34) }
             VStack(spacing: 8) {
                 TripWords.title(setup.current)
                     .font(Ink.display(26))
@@ -31,7 +34,7 @@ struct TripView: View {
                     .font(Ink.body)
                     .foregroundStyle(Ink.muted)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 470)
+                    .frame(maxWidth: 500)
                     .fixedSize(horizontal: false, vertical: true)
                     .id(TripWords.line(setup))
                     .transition(.opacity)
@@ -60,12 +63,11 @@ struct TripView: View {
                 .padding(.top, 10)
             } else if !screenConsent {
                 Storyboard(permission: setup.current, appName: setup.appName, now: storyboardStep)
-                    .padding(.top, 12)
+                    .padding(.top, 14)
             }
-            action.padding(.top, 16)
+            action.padding(.top, screenConsent ? 20 : 18)
             Spacer(minLength: 0)
         }
-        .padding(.top, 0)
         .animation(.easeOut(duration: 0.18), value: TripWords.line(setup))
     }
 
@@ -77,29 +79,39 @@ struct TripView: View {
         }
     }
 
+    private var announcing: Bool {
+        if case .announce = setup.phase { return true }
+        return false
+    }
+
+    /// Help for when the switch doesn't take: only once the user has been to System Settings, or
+    /// macOS needs a reopen.
+    private var troubleshooting: Bool { !announcing || setup.needsReopen || setup.stuck }
+
+    /// One button and one way out. The first press asks macOS, whose own prompt adds the app's row
+    /// and opens the pane; after that the button opens the pane directly.
     private var action: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             if screenConsent {
                 Button(setup.captureFailed ? "Try screen access again" : "Try screen access") {
                     Task { await setup.tryScreenAccess() }
                 }
                 .disabled(setup.checkingScreen)
                 .buttonStyle(InkButtonStyle())
+                .keyboardShortcut(.defaultAction)
             } else {
-                HStack(spacing: 12) {
-                    if case .announce = setup.phase, !setup.needsReopen {
-                        Button("Turn it on") { setup.turnOn() }
-                            .buttonStyle(QuietButtonStyle())
-                    }
-                    Button("Open System Settings") { setup.openPane() }
-                        .buttonStyle(InkButtonStyle())
-                    Button("I’ve turned it on") { setup.confirmedGrant() }
-                        .buttonStyle(QuietButtonStyle())
+                Button("Open System Settings") {
+                    if announcing && !setup.needsReopen { setup.turnOn() } else { setup.openPane() }
                 }
+                .buttonStyle(InkButtonStyle())
+                .keyboardShortcut(.defaultAction)
             }
-            HStack(spacing: 12) {
+            HStack(spacing: 18) {
+                if !screenConsent && troubleshooting {
+                    Button("I’ve turned it on") { setup.confirmedGrant() }.buttonStyle(QuietButtonStyle())
+                }
                 if setup.needsReopen || (setup.current == .accessibility && setup.stuck) {
-                    Button("Reopen Front Desk") { setup.manualReopen() }.buttonStyle(QuietButtonStyle())
+                    Button("Reopen \(setup.appName)") { setup.manualReopen() }.buttonStyle(QuietButtonStyle())
                 }
                 if setup.current == .screenRecording {
                     Button("Continue without screen access") { setup.continueWithoutScreen() }
@@ -138,21 +150,14 @@ enum TripWords {
         }
     }
 
-    /// The line under the title in setup's window.
+    /// The line under the title in setup's window: one short sentence.
     static func line(_ setup: Setup) -> String {
-        if setup.needsReopen { return "Reopen Front Desk so macOS can apply the switch." }
-        let path = "Privacy & Security → \(SystemSettings.paneName(setup.current))"
-        switch setup.current {
-        case .accessibility:
-            return "In \(path), turn on \(setup.appName). macOS calls this “control this computer”."
-        case .screenRecording:
-            if setup.canTryScreen {
-                if setup.captureFailed { return "Screen access is unavailable. Try again or continue without it." }
-                return "macOS may ask for extra consent. Choose Allow if you want screenshots and live view."
-            }
-            return
-                "In \(path), turn on \(setup.appName). If macOS offers Quit & Reopen, choose it. macOS may ask again the first time you try to see a window."
+        if setup.needsReopen { return "Reopen \(setup.appName) so macOS can apply the switch." }
+        if setup.current == .screenRecording && setup.canTryScreen {
+            if setup.captureFailed { return "Screen access didn’t work. Try again, or continue without it." }
+            return "If macOS asks, choose Allow so agents can take screenshots."
         }
+        return "Turn on \(setup.appName) in Privacy & Security → \(SystemSettings.paneName(setup.current))."
     }
 
     /// The stamp's line belongs to the switch just turned on; the next switch speaks for itself

@@ -31,8 +31,21 @@ struct Storyboard: View {
     private func frame(
         _ number: Int, caption: String, active: Bool, @ViewBuilder content: () -> some View
     ) -> some View {
+        StoryFrame(number: number, caption: caption, active: active, content: content)
+    }
+}
+
+/// One frame of a storyboard: a small drawing of what's coming, and its numbered caption. Setup's
+/// switches and its browser step share it, so every storyboard reads the same.
+struct StoryFrame<Content: View>: View {
+    let number: Int
+    let caption: String
+    var active = false
+    @ViewBuilder let content: Content
+
+    var body: some View {
         VStack(spacing: 10) {
-            content()
+            content
                 .frame(width: 236, height: 108)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.card)

@@ -30,7 +30,7 @@ What does hold:
 | You see every request | The menu bar shows who is working, and **Recently** lists what each agent did, reads and screenshots included |
 | Names can't be faked | An agent's name comes from the code signature of the app it runs in, not from an environment variable. Anything else shows as "Unknown program" |
 | Stop and Stop All | Stop refuses calls from the session and its identified process. ⌃⌘⎋ pauses all callers, including new ones, until 15 seconds pass without a call. Quit makes the installed CLI return a stopped error. A program running as you can still edit local files or start apps itself |
-| Some apps are never used | Agents are always kept out of terminals, agent apps (T3 Code, Cursor, VS Code, Windsurf, Zed, Claude, ChatGPT/Codex), Front Desk itself and macOS security dialogs, so an agent can't approve its own actions. Password managers, System Settings and iPhone Mirroring are kept out by default; you can add any app |
+| Some apps are never used | Agents are always kept out of Front Desk itself, macOS security/authentication prompts, and the login window, so an agent can't approve its own OS prompts. Password managers, Keychain Access, System Settings, and iPhone Mirroring are kept out by default; you can add any app (including terminals or editors) in Settings |
 | Agents can't loosen those rules from a shell | Your "Keep agents out of" choices are kept in the keychain, not in preferences a shell can rewrite |
 | Code mode can't reach your files | `computer js` runs in an App Sandboxed process with no files, network, processes or timers; it reaches apps only through the host's checks |
 | App text stays private | It is redacted in the system log and never put in "Copy a report" |
@@ -45,10 +45,7 @@ to hand passwords, payments and CAPTCHAs back to you; that is advice to the mode
 
 ## Network
 
-The only traffic is Sparkle's daily update check, to this project's GitHub releases. Updates are
-signed twice: with our Developer ID (notarized by Apple) and with an EdDSA key that never leaves the
-release signer's keychain. No system profile is sent. The engine's usage reporting is left out of
-our build at compile time.
+The only automatic traffic is Sparkle's daily update check, to this project's GitHub releases. Updates are signed twice: with our Developer ID (notarized by Apple) and with an EdDSA key that never leaves the release signer's keychain. Zero telemetry, zero analytics, and no system profile are sent. The engine's usage reporting is left out of our build at compile time.
 
 ## Supply chain
 

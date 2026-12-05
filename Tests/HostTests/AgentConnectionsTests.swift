@@ -17,13 +17,19 @@ struct AgentConnectionsTests {
         let home = root.appending(path: "home")
         let bundle = root.appending(path: "Front Desk.app")
         let support = root.appending(path: "support")
-        for folder in [".claude", ".codex", ".gemini"] {
+        for folder in [".claude", ".codex", ".gemini", ".cursor"] {
             try files.createDirectory(at: home.appending(path: folder), withIntermediateDirectories: true)
         }
         try files.createDirectory(at: support, withIntermediateDirectories: true)
         let skill = bundle.appending(path: "Contents/Resources/skill")
         try files.createDirectory(at: skill, withIntermediateDirectories: true)
-        try Data("skill".utf8).write(to: skill.appending(path: "SKILL.md"))
+        try Data("---\nname: computer\n---\nFront Desk latest\n".utf8).write(to: skill.appending(path: "SKILL.md"))
+
+        // Pre-existing Front Desk skill outside written.json gets refreshed on connect.
+        let preexisting = home.appending(path: ".cursor/skills/computer")
+        try files.createDirectory(at: preexisting, withIntermediateDirectories: true)
+        try Data("---\nname: computer\n---\nFront Desk older\n".utf8)
+            .write(to: preexisting.appending(path: "SKILL.md"))
 
         let native = "[mcp_servers.cua_repl]\ncommand = \"native-cua\"\n"
         try native.write(to: home.appending(path: ".codex/config.toml"), atomically: true, encoding: .utf8)
@@ -39,6 +45,10 @@ struct AgentConnectionsTests {
         #expect(folders["Claude Code"] == home.appending(path: ".claude/skills/computer").path)
         #expect(folders["Codex"] == home.appending(path: ".agents/skills/computer").path)
         #expect(folders["Gemini"] == home.appending(path: ".gemini/skills/computer").path)
+        #expect(folders["Cursor"] == home.appending(path: ".cursor/skills/computer").path)
+        #expect(
+            try String(contentsOf: preexisting.appending(path: "SKILL.md"), encoding: .utf8)
+                .contains("Front Desk latest"))
         for agent in result.agents {
             #expect(
                 AgentConnections.skillFolder(for: agent.name, home: home)?.path
