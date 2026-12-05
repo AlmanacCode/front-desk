@@ -13,7 +13,7 @@ struct WatchView: View {
             WatchStage(run: run, skip: { setup.skipPractice() })
         } else {
             VStack(spacing: 0) {
-                Text.headline("Watch it ", italic: "work", ".").font(Ink.display(30)).foregroundStyle(Ink.ink)
+                Text("Watch it work.").font(Ink.display(24)).tracking(-0.4).foregroundStyle(Ink.ink)
                 Text("Try a short practice with a postcard.").font(Ink.body).foregroundStyle(Ink.muted)
                     .padding(.top, 8)
                 Button("Start practice") { setup.startPractice() }
@@ -32,8 +32,9 @@ private struct WatchStage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text.headline("Watch it ", italic: "work", ".")
-                .font(Ink.display(30))
+            Text("Watch it work.")
+                .font(Ink.display(24))
+                .tracking(-0.4)
                 .foregroundStyle(Ink.ink)
             HStack(spacing: 8) {
                 AgentPill(name: "Practice", size: 12)
@@ -57,7 +58,7 @@ private struct WatchStage: View {
         case .starting: "A practice agent is about to write you a postcard."
         case .writing: "It’s writing on the postcard beside this window."
         case .covered, .stopPrompt: "The postcard slipped behind this window. Still going ↘"
-        case .stopped: "Stopped."
+        case .stopped: "You stopped it. The same keys stop any agent."
         case .failed: "That didn’t work."
         }
     }
@@ -81,10 +82,16 @@ private struct WatchStage: View {
         case .stopPrompt:
             stopPrompt
         case .stopped:
-            Stamp(text: "Stopped", tilt: -6, size: 20)
-                .transition(.stampLanding)
-                .padding(.top, 8)
-                .padding(.leading, 6)
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Ink.success)
+                Text("Stopped.")
+                    .font(Ink.display(20))
+                    .tracking(-0.3)
+                    .foregroundStyle(Ink.ink)
+            }
+            .transition(.scale(scale: 0.85).combined(with: .opacity))
         case .failed(let failure, _):
             VStack(alignment: .leading, spacing: 20) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -105,7 +112,8 @@ private struct WatchStage: View {
     private var stopPrompt: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Now stop it:")
-                .font(Ink.display(22))
+                .font(Ink.display(18))
+                .tracking(-0.3)
                 .foregroundStyle(Ink.ink)
             HStack(spacing: 10) {
                 Keycap(symbol: "⌃", name: "control", lit: run.held.control)
@@ -129,13 +137,13 @@ private struct WatchStage: View {
     }
 }
 
-/// One short line with a wine rule beside it.
+/// One short line with an accent rule beside it.
 private struct Note: View {
     let text: String
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 1).fill(Ink.accent).frame(width: 2)
+            RoundedRectangle(cornerRadius: 1).fill(Ink.accent.opacity(0.8)).frame(width: 2)
             Text(text).font(Ink.body).foregroundStyle(Ink.ink).fixedSize(horizontal: false, vertical: true)
         }
         .fixedSize(horizontal: false, vertical: true)

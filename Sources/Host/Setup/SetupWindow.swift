@@ -5,7 +5,7 @@ import AppKit
 import Core
 import SwiftUI
 
-/// Setup's one window: paper, no title, the size of a postcard laid flat. It comes forward and
+/// Setup's one window: plain, no title, the size of a postcard laid flat. It comes forward and
 /// takes the keyboard only when the user opened the app or is in the middle of setup.
 @MainActor
 final class SetupWindow: NSObject, NSWindowDelegate {
@@ -35,10 +35,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.backgroundColor = NSColor(name: nil) { appearance in
-            let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return dark ? NSColor(hex: 0x161514) : NSColor(hex: 0xFBFAF7)
-        }
+        window.backgroundColor = Ink.paperColor
         let content = NSHostingView(rootView: SetupView(setup: setup))
         // The window sets the size, so Watch it work can shrink it; the content fills whatever it is.
         content.sizingOptions = []

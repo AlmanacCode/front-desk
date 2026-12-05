@@ -4,71 +4,82 @@
 import SwiftUI
 import Wire
 
-/// The trip, as setup's window shows it: the name tag and its stamps, what macOS will show next,
-/// and the one thing to do. While the user is in System Settings the guide card speaks for it.
+/// The trip, as setup's window shows it: the switch's mark, what macOS will show next, and the one
+/// thing to do. While the user is in System Settings the guide card speaks for it.
 struct TripView: View {
     let setup: Setup
 
-    static func spots(stamps: Set<Permission>) -> [NameTag.Spot] {
+    /// Each switch and whether it is on, for the guide card's status pills.
+    static func switches(stamps: Set<Permission>) -> [StatusPill.Item] {
         [
-            NameTag.Spot(id: "apps", label: "uses your apps", stamped: stamps.contains(.accessibility)),
-            NameTag.Spot(id: "see", label: "sees your apps", stamped: stamps.contains(.screenRecording)),
+            StatusPill.Item(id: "apps", label: "Apps", done: stamps.contains(.accessibility)),
+            StatusPill.Item(id: "screen", label: "Screen", done: stamps.contains(.screenRecording)),
         ]
     }
 
     private var screenConsent: Bool { setup.current == .screenRecording && setup.canTryScreen }
 
+    private var symbol: String { setup.current == .accessibility ? "hand.raised.fill" : "macwindow" }
+
     var body: some View {
-        VStack(spacing: 0) {
-            NameTag(spots: Self.spots(stamps: setup.stamps), width: 300)
-                .scaleEffect(screenConsent ? 1.12 : 0.86, anchor: .top)
-                .frame(height: screenConsent ? 192 : 146, alignment: .top)
-            // With no storyboard to show, the tag grows and the words drop a little, so the screen
-            // stays balanced instead of empty below the button.
-            if screenConsent { Spacer(minLength: 12).frame(maxHeight: 34) }
-            VStack(spacing: 8) {
-                TripWords.title(setup.current)
-                    .font(Ink.display(26))
-                    .foregroundStyle(Ink.ink)
-                Text(TripWords.line(setup))
-                    .font(Ink.body)
-                    .foregroundStyle(Ink.muted)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 500)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .id(TripWords.line(setup))
-                    .transition(.opacity)
-            }
-            .padding(.top, 6)
-            if !screenConsent && (setup.stuck || !setup.copies.isEmpty) {
-                ScrollView {
-                    VStack(spacing: 5) {
-                        if setup.stuck {
-                            Text(
-                                "Select the old \(setup.appName) row and click −. Click +, choose the app below, and turn it on. Ask an administrator if the switch is locked."
-                            )
-                        }
-                        Text(setup.appPath).textSelection(.enabled)
-                        if !setup.copies.isEmpty {
-                            Text("Other copies found. If one is running, quit it and open this copy in Finder.")
-                            ForEach(setup.copies, id: \.path) { Text($0.label).textSelection(.enabled) }
-                        }
-                    }
-                    .font(Ink.small)
-                    .foregroundStyle(Ink.muted)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
+        StepPage(step: .permissions) {
+            VStack(spacing: 0) {
+                if screenConsent { Spacer(minLength: 0) }
+                IconBadge(symbol: symbol, tint: Ink.accent, done: setup.stamps.contains(setup.current))
+                    .padding(.top, screenConsent ? 0 : 18)
+                VStack(spacing: 6) {
+                    Text(TripWords.title(setup.current))
+                        .font(Ink.display(22))
+                        .tracking(-0.4)
+                        .foregroundStyle(Ink.ink)
+                    Text(TripWords.line(setup))
+                        .font(Ink.body)
+                        .foregroundStyle(Ink.muted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 480)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id(TripWords.line(setup))
+                        .transition(.opacity)
                 }
-                .frame(maxWidth: 510, maxHeight: 94)
-                .padding(.top, 10)
-            } else if !screenConsent {
-                Storyboard(permission: setup.current, appName: setup.appName, now: storyboardStep)
-                    .padding(.top, 14)
+                .padding(.top, 14)
+                if !screenConsent && (setup.stuck || !setup.copies.isEmpty) {
+                    help.padding(.top, 14)
+                } else if !screenConsent {
+                    Storyboard(permission: setup.current, appName: setup.appName, now: storyboardStep)
+                        .padding(.top, 22)
+                }
+                action.padding(.top, 22)
+                Spacer(minLength: 0)
             }
-            action.padding(.top, screenConsent ? 20 : 18)
-            Spacer(minLength: 0)
+            .padding(.horizontal, 32)
         }
         .animation(.easeOut(duration: 0.18), value: TripWords.line(setup))
+    }
+
+    /// What to do when the switch won't take, and where every copy of the app is.
+    private var help: some View {
+        ScrollView {
+            VStack(spacing: 5) {
+                if setup.stuck {
+                    Text(
+                        "Select the old \(setup.appName) row and click −. Click +, choose the app below, and turn it on. Ask an administrator if the switch is locked."
+                    )
+                }
+                Text(setup.appPath).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
+                if !setup.copies.isEmpty {
+                    Text("Other copies found. If one is running, quit it and open this copy in Finder.")
+                    ForEach(setup.copies, id: \.path) { Text($0.label).textSelection(.enabled) }
+                }
+            }
+            .font(Ink.small)
+            .foregroundStyle(Ink.muted)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(12)
+        }
+        .frame(maxWidth: 500, maxHeight: 110)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.card))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Ink.line))
     }
 
     private var storyboardStep: Int? {
@@ -91,7 +102,7 @@ struct TripView: View {
     /// One button and one way out. The first press asks macOS, whose own prompt adds the app's row
     /// and opens the pane; after that the button opens the pane directly.
     private var action: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             if screenConsent {
                 Button(setup.captureFailed ? "Try screen access again" : "Try screen access") {
                     Task { await setup.tryScreenAccess() }
@@ -127,10 +138,10 @@ struct TripView: View {
 /// The trip's words, shared by setup's window and the guide card so they never disagree.
 @MainActor
 enum TripWords {
-    static func title(_ permission: Permission) -> Text {
+    static func title(_ permission: Permission) -> String {
         switch permission {
-        case .accessibility: Text.headline("Let agents ", italic: "use", " your apps")
-        case .screenRecording: Text.headline("Let agents ", italic: "see", " the apps they work in")
+        case .accessibility: "Allow app control"
+        case .screenRecording: "Allow screen access"
         }
     }
 
@@ -160,8 +171,8 @@ enum TripWords {
         return "Turn on \(setup.appName) in Privacy & Security → \(SystemSettings.paneName(setup.current))."
     }
 
-    /// The stamp's line belongs to the switch just turned on; the next switch speaks for itself
-    /// once its own title shows.
+    /// The line for the switch just turned on; the next switch speaks for itself once its own title
+    /// shows.
     static func stampedLine(_ setup: Setup) -> String {
         switch setup.current {
         case .accessibility:
@@ -172,22 +183,23 @@ enum TripWords {
     }
 }
 
-/// The card under System Settings: the icon to look for, one line, and the tag's stamps.
+/// The card under System Settings: the app's icon, one line, and a pill for each switch.
 struct GuideCardView: View {
     let setup: Setup
     @State private var help = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            AppIcon(size: 46)
-            VStack(alignment: .leading, spacing: 5) {
+            AppIcon(size: 40)
+            VStack(alignment: .leading, spacing: 4) {
                 Text(headline)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Ink.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(detail)
                     .font(.system(size: 12.5))
                     .foregroundStyle(Ink.muted)
+                    .lineSpacing(1)
                     .fixedSize(horizontal: false, vertical: true)
                 if case .settings = setup.phase {
                     HStack(spacing: 10) {
@@ -201,24 +213,21 @@ struct GuideCardView: View {
                         }
                         .buttonStyle(QuietButtonStyle())
                     }
-                    .padding(.top, 2)
+                    .padding(.top, 4)
                 }
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 6) {
-                ForEach(TripView.spots(stamps: setup.stamps)) { spot in
-                    WordStamp(label: spot.label, stamped: spot.stamped)
-                }
+                ForEach(TripView.switches(stamps: setup.stamps)) { StatusPill(item: $0) }
             }
-            .padding(.top, 2)
         }
         .padding(16)
         .frame(width: GuideCard.size.width, height: GuideCard.size.height - 12, alignment: .topLeading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card)
-                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.card)
+                .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
         )
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Ink.line))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Ink.line))
         .frame(width: GuideCard.size.width, height: GuideCard.size.height, alignment: .bottom)
         .animation(.easeOut(duration: 0.18), value: headline)
     }
@@ -256,29 +265,35 @@ struct GuideCardView: View {
     }
 }
 
-/// A stamp on the guide card: the switch's benefit in small capitals, pale until the switch is on,
-/// then pressed in wine.
-struct WordStamp: View {
-    let label: String
-    let stamped: Bool
+/// One switch's status on the guide card: a green check once it is on, an empty ring until then.
+struct StatusPill: View {
+    struct Item: Identifiable, Equatable {
+        let id: String
+        let label: String
+        let done: Bool
+    }
+
+    let item: Item
 
     var body: some View {
-        Text(label.uppercased())
-            .font(.system(size: 8.5, weight: .heavy))
-            .tracking(0.9)
-            .lineLimit(1)
-            .fixedSize()
-            .foregroundStyle(stamped ? Ink.accent : Ink.muted.opacity(0.55))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .overlay(
-                RoundedRectangle(cornerRadius: 3)
-                    .strokeBorder(
-                        stamped ? Ink.accent : Ink.muted.opacity(0.4),
-                        style: StrokeStyle(lineWidth: stamped ? 1.4 : 1, dash: stamped ? [] : [3, 2]))
-            )
-            .rotationEffect(.degrees(stamped ? -4 : 0))
-            .scaleEffect(stamped ? 1 : 0.98)
-            .animation(.spring(response: 0.32, dampingFraction: 0.5), value: stamped)
+        HStack(spacing: 5) {
+            Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(item.done ? Ink.success : Ink.muted.opacity(0.6))
+            Text(item.label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(item.done ? Ink.ink : Ink.muted)
+        }
+        .padding(.horizontal, 8)
+        .frame(width: 78, height: 22, alignment: .leading)
+        .background {
+            // Circular, not continuous: a continuous curve on a full capsule leaves the fill's
+            // corners flatter than the border's.
+            let shape = Capsule(style: .circular)
+            shape.fill(Ink.paper).overlay(shape.strokeBorder(Ink.line))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.label)
+        .accessibilityValue(item.done ? "On" : "Off")
     }
 }

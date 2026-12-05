@@ -5,8 +5,8 @@ import AppKit
 import SwiftUI
 import Wire
 
-/// Optional browser step in Setup: the same paper, name tag and two-frame storyboard as the macOS
-/// switches, live-detecting Chromium profiles as soon as the extension loads.
+/// Optional browser step in Setup: the same page and two-frame storyboard as the macOS switches,
+/// live-detecting Chromium profiles as soon as the extension loads.
 struct BrowserSetupView: View {
     let setup: Setup
     @State private var opened = false
@@ -14,52 +14,41 @@ struct BrowserSetupView: View {
 
     private var target: Setup.BrowserTarget { setup.browserTarget }
 
-    private var spots: [NameTag.Spot] {
-        [NameTag.Spot(id: "browser", label: "uses your browser", stamped: setup.browserConnected)]
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            // Once stamped there is no storyboard to show: the tag grows and the words drop a
-            // little, as on the switches' last screen.
-            NameTag(spots: spots, width: 268)
-                .scaleEffect(setup.browserConnected ? 1.12 : 0.86, anchor: .top)
-                .frame(height: setup.browserConnected ? 192 : 146, alignment: .top)
-            if setup.browserConnected { Spacer(minLength: 12).frame(maxHeight: 34) }
-            VStack(spacing: 8) {
-                headline
-                    .font(Ink.display(26))
-                    .foregroundStyle(Ink.ink)
-                Text(subtitle)
-                    .font(Ink.body)
-                    .foregroundStyle(Ink.muted)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 500)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .id(subtitle)
-                    .transition(.opacity)
+        StepPage(step: .browser) {
+            VStack(spacing: 0) {
+                if setup.browserConnected { Spacer(minLength: 0) }
+                IconBadge(symbol: "globe", tint: Ink.accent, done: setup.browserConnected)
+                    .padding(.top, setup.browserConnected ? 0 : 18)
+                VStack(spacing: 6) {
+                    Text(setup.browserConnected ? "Browser connected" : "Connect your browser")
+                        .font(Ink.display(22))
+                        .tracking(-0.4)
+                        .foregroundStyle(Ink.ink)
+                    Text(subtitle)
+                        .font(Ink.body)
+                        .foregroundStyle(Ink.muted)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 480)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id(subtitle)
+                        .transition(.opacity)
+                }
+                .padding(.top, 14)
+                if setup.browserConnected {
+                    connectedProfiles.padding(.top, 20)
+                } else {
+                    storyboard.padding(.top, 22)
+                }
+                actions.padding(.top, 22)
+                Spacer(minLength: 0)
             }
-            .padding(.top, 6)
-
-            if setup.browserConnected {
-                connectedProfiles.padding(.top, 18)
-            } else {
-                storyboard.padding(.top, 14)
-            }
-
-            actions.padding(.top, 18)
-            Spacer(minLength: 0)
+            .padding(.horizontal, 32)
         }
         .animation(.easeOut(duration: 0.18), value: subtitle)
         .onChange(of: setup.browserConnected) { _, nowConnected in
             if nowConnected { NSSound(named: "Pop")?.play() }
         }
-    }
-
-    private var headline: Text {
-        setup.browserConnected
-            ? Text.headline("Your browser is ", italic: "ready", ".")
-            : Text.headline("Let agents ", italic: "use", " your browser")
     }
 
     private var subtitle: String {
@@ -72,11 +61,9 @@ struct BrowserSetupView: View {
         VStack(spacing: 0) {
             ForEach(Array(setup.browserProfiles.enumerated()), id: \.element.id) { index, profile in
                 HStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Ink.accent)
+                    Circle().fill(Ink.success).frame(width: 7, height: 7)
                     Text("\(profile.browser) · \(profile.profile)")
-                        .font(Ink.body.weight(.medium))
+                        .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(Ink.ink)
                         .lineLimit(1)
                     Spacer(minLength: 12)
@@ -86,15 +73,18 @@ struct BrowserSetupView: View {
                         .lineLimit(1)
                 }
                 .padding(.horizontal, 16)
-                .frame(height: 46)
+                .frame(height: 44)
                 .overlay(alignment: .top) {
-                    if index > 0 { Rectangle().fill(Ink.line).frame(height: 1).padding(.leading, 40) }
+                    if index > 0 { Rectangle().fill(Ink.line).frame(height: 1).padding(.leading, 33) }
                 }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.card))
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.card)
+                .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+        )
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Ink.line))
-        .frame(maxWidth: 420)
+        .frame(maxWidth: 380)
     }
 
     /// The two things to do in the browser, drawn as they will look there.
@@ -103,10 +93,10 @@ struct BrowserSetupView: View {
             StoryFrame(number: 1, caption: "Turn on Developer mode") {
                 ExtensionsPageMiniature(url: target.extensionsURL)
             }
-            Image(systemName: "arrow.right")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Ink.muted.opacity(0.6))
-                .padding(.top, 52)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Ink.muted.opacity(0.5))
+                .padding(.top, 48)
             StoryFrame(number: 2, caption: "Drag Extension onto the page") {
                 DragExtensionMiniature()
             }
@@ -166,18 +156,18 @@ private struct ExtensionsPageMiniature: View {
                     .foregroundStyle(Ink.ink)
                     .padding(.trailing, 4)
                 Capsule()
-                    .fill(Color(hex: 0x2F7CF6))
+                    .fill(Ink.accent)
                     .frame(width: 24, height: 14)
                     .overlay(alignment: .trailing) {
                         Circle().fill(.white).frame(width: 12, height: 12).padding(.trailing, 1)
                     }
-                    .overlay(Capsule().strokeBorder(Ink.accent, lineWidth: 1.5).padding(-3))
+                    .overlay(FocusRing(cornerRadius: 10))
             }
             .padding(.horizontal, 2)
             HStack(spacing: 6) {
                 ForEach(0..<2, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 5).fill(Ink.paper).frame(height: 22)
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Ink.line))
+                    RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Ink.paper).frame(height: 22)
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Ink.line))
                 }
             }
         }
@@ -192,7 +182,7 @@ private struct DragExtensionMiniature: View {
             VStack(spacing: 4) {
                 Image(systemName: "folder.fill")
                     .font(.system(size: 30))
-                    .foregroundStyle(Color(hex: 0x5AA9E6))
+                    .foregroundStyle(Ink.accent.opacity(0.85))
                 Text("Extension")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(Ink.ink)
@@ -204,8 +194,12 @@ private struct DragExtensionMiniature: View {
                 Text("Extensions")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(Ink.ink)
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Ink.accent, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Ink.accent.opacity(0.06))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Ink.accent, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                    )
                     .frame(height: 46)
                     .overlay(
                         Text("Drop here")
@@ -213,8 +207,8 @@ private struct DragExtensionMiniature: View {
                             .foregroundStyle(Ink.accent))
             }
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Ink.paper))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Ink.line))
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Ink.paper))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Ink.line))
         }
         .padding(12)
     }
