@@ -7,6 +7,17 @@ import Foundation
 import ImageIO
 import Wire
 
+enum BrowserCallContext {
+    @TaskLocal static var deadline: Deadline?
+
+    /// Milliseconds left for the extension to finish and reply cleanly before the host deadline.
+    static var remainingBudgetMs: Int? {
+        guard let deadline else { return nil }
+        let rawMs = Int((deadline.remaining.timeInterval * 1000).rounded(.down))
+        return max(500, rawMs - 500)
+    }
+}
+
 /// Live frame emitted by a background browser tab's screencast for `BrowserLiveTile`.
 struct BrowserLiveFrame: Sendable {
     let session: SessionKey
@@ -38,6 +49,26 @@ struct BrowserElement: Sendable, Equatable {
         if editable { parts.append("[editable]") }
         if !states.isEmpty { parts.append("[\(states.joined(separator: ","))]") }
         return parts.joined(separator: " ")
+    }
+
+    /// Structured representation matching desktop `element(...)` in `computer js`.
+    var jsonValue: JSONValue {
+        .object([
+            "id": .number(Double(id.rawValue)),
+            "role": .string(role),
+            "title": .string(title),
+            "description": .string(description),
+            "value": .string(value),
+            "placeholder": .null,
+            "help": .null,
+            "identifier": .null,
+            "settable": .bool(editable),
+            "states": .array(states.map(JSONValue.string)),
+            "actions": .array([]),
+            "parent": .null,
+            "depth": .number(Double(depth)),
+            "line": .string(line),
+        ])
     }
 }
 
@@ -78,6 +109,12 @@ actor BrowserDesk {
         var userActed = false
     }
 
+    struct PendingRPC {
+        let profileKey: String
+        let continuation: CheckedContinuation<Result<JSONValue, Problem>, Never>
+        var timeout: Task<Void, Never>?
+    }
+
     let stops: StopSwitch
     let protection: ProtectedDomains
     let caches: URL
@@ -85,7 +122,7 @@ actor BrowserDesk {
     var onLiveFrame: @Sendable (BrowserLiveFrame) -> Void
     var onLiveEnded: @Sendable (SessionKey) -> Void
     var links: [String: ProfileLink] = [:]
-    var pending: [Int: CheckedContinuation<Result<JSONValue, Problem>, Never>] = [:]
+    var pending: [Int: PendingRPC] = [:]
     var nextRequestID = 1
     var nextElementID = 100_000
     var sessionTabs: [SessionKey: SessionTabState] = [:]
@@ -131,6 +168,9 @@ actor BrowserDesk {
             }
         }
         links.removeValue(forKey: key)
+        failPendingRPCs(
+            forProfile: key,
+            with: Problem(.appNotFound, detail: "That browser profile disconnected."))
         client.close()
     }
 
@@ -186,11 +226,12 @@ actor BrowserDesk {
 
         if case .number(let rawID) = dict["id"] {
             let reqID = Int(rawID)
-            guard let continuation = pending.removeValue(forKey: reqID) else { return }
+            guard let entry = pending.removeValue(forKey: reqID) else { return }
+            entry.timeout?.cancel()
             if case .string(let message) = dict["error"] {
-                continuation.resume(returning: .failure(Problem(.internalError, detail: message)))
+                entry.continuation.resume(returning: .failure(Problem(.internalError, detail: message)))
             } else {
-                continuation.resume(returning: .success(dict["result"] ?? .null))
+                entry.continuation.resume(returning: .success(dict["result"] ?? .null))
             }
             return
         }
@@ -245,6 +286,10 @@ actor BrowserDesk {
     }
 
     func sendRPC(to profileKey: String, method: String, params: JSONValue) async -> Result<JSONValue, Problem> {
+        let deadline = BrowserCallContext.deadline
+        if let deadline, deadline.remaining <= .zero {
+            return .failure(Self.rpcTimedOut(method: method))
+        }
         guard let link = links[profileKey] else {
             return .failure(Problem(.appNotFound, detail: "That browser profile disconnected."))
         }
@@ -265,8 +310,48 @@ actor BrowserDesk {
             return .failure(Problem(.appNotFound, detail: "Could not send command to the browser extension."))
         }
         return await withCheckedContinuation { continuation in
-            pending[id] = continuation
+            var timeoutTask: Task<Void, Never>?
+            if let deadline {
+                let wait = deadline.remaining
+                timeoutTask = Task { [weak self] in
+                    do {
+                        try await Task.sleep(for: wait)
+                    } catch {
+                        return
+                    }
+                    await self?.expirePendingRPC(id: id, method: method)
+                }
+            }
+            pending[id] = PendingRPC(profileKey: profileKey, continuation: continuation, timeout: timeoutTask)
         }
+    }
+
+    private func expirePendingRPC(id: Int, method: String) {
+        guard let entry = pending.removeValue(forKey: id) else { return }
+        entry.timeout?.cancel()
+        entry.continuation.resume(returning: .failure(Self.rpcTimedOut(method: method)))
+    }
+
+    private func failPendingRPCs(forProfile profileKey: String, with problem: Problem) {
+        let matchingIDs = pending.compactMap { $0.value.profileKey == profileKey ? $0.key : nil }
+        for id in matchingIDs {
+            guard let entry = pending.removeValue(forKey: id) else { continue }
+            entry.timeout?.cancel()
+            entry.continuation.resume(returning: .failure(problem))
+        }
+    }
+
+    private static func rpcTimedOut(method: String) -> Problem {
+        let readOnly =
+            method == "tabs.list" || method == "tab.state" || method == "tab.read"
+            || method == "tab.screenshot" || method == "tab.network" || method == "tab.selection"
+            || method == "tab.webmcp.list"
+        return Problem(
+            .deadlineReached,
+            detail: readOnly
+                ? "The browser command (\(method)) reached its time limit before finishing. Front Desk is still running — retry or shorten the wait."
+                : "The browser command (\(method)) reached its time limit before finishing. Front Desk is still running — check `computer tab state` before repeating it.",
+            effect: readOnly ? .none : .unknown)
     }
 
     func resolveTarget(tabID: Int?, session: SessionKey, nameTag: String) async -> SessionTabState? {

@@ -96,6 +96,48 @@ struct SocketTests {
         }
     }
 
+    @Test func aSilentHostReportsDeadlineReachedNotNotRunning() async throws {
+        let dir = URL(filePath: "/tmp/cu-to-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { _ = try? FileManager.default.removeItem(at: dir) }
+        let socketURL = dir.appending(path: "silent.sock")
+        let address = try #require(UnixSocketAddress(socketURL))
+        let listener = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        #expect(listener >= 0)
+        defer { Darwin.close(listener) }
+        #expect(address.withSockaddr { Darwin.bind(listener, $0, $1) } == 0)
+        #expect(Darwin.listen(listener, 1) == 0)
+
+        let outcome: Result<BrowserReply, Problem> = try await withCheckedThrowingContinuation { continuation in
+            Thread {
+                let peerThread = Thread {
+                    let accepted = Darwin.accept(listener, nil, nil)
+                    if accepted >= 0 {
+                        Thread.sleep(forTimeInterval: 0.5)
+                        Darwin.close(accepted)
+                    }
+                }
+                peerThread.start()
+                guard case .connected(let connection) = HostConnection.open(address) else {
+                    continuation.resume(throwing: Harness.Unreachable())
+                    return
+                }
+                let req = BrowserRequest(
+                    session: nil, shell: .antigravity, deadline: Deadline(fromNow: .milliseconds(150)),
+                    action: .listTabs(profile: nil))
+                let result = connection.call(
+                    .browser(req), expecting: BrowserReply.self, deadline: Deadline(fromNow: .milliseconds(150)))
+                continuation.resume(returning: result)
+            }.start()
+        }
+        guard case .failure(let problem) = outcome else {
+            Issue.record("silent host unexpectedly succeeded")
+            return
+        }
+        #expect(problem.type == .deadlineReached)
+        #expect(problem.effect == .none)
+    }
+
     fileprivate static var deadline: Deadline { Deadline(fromNow: .seconds(5)) }
 
     /// A host socket in a short temporary home (`sun_path` allows 104 bytes), serving a fake engine.

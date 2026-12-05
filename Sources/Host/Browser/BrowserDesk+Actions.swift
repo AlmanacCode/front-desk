@@ -10,6 +10,17 @@ extension BrowserDesk {
     func run(
         _ action: BrowserAction,
         session: SessionKey,
+        agent: Agent,
+        deadline: Deadline? = nil
+    ) async -> BrowserReply {
+        await BrowserCallContext.$deadline.withValue(deadline) {
+            await executeAction(action, session: session, agent: agent)
+        }
+    }
+
+    private func executeAction(
+        _ action: BrowserAction,
+        session: SessionKey,
         agent: Agent
     ) async -> BrowserReply {
         let nameTag = agent.name
@@ -335,9 +346,11 @@ extension BrowserDesk {
             return needles.allSatisfy { hay.contains($0) }
         }
         if matches.isEmpty {
-            return BrowserReply(output: "No elements matched \"\(words)\".")
+            return BrowserReply(output: "No elements matched \"\(words)\".", data: .array([]))
         }
-        return BrowserReply(output: matches.map(\.line).joined(separator: "\n"))
+        return BrowserReply(
+            output: matches.map(\.line).joined(separator: "\n"),
+            data: .array(matches.map(\.jsonValue)))
     }
 
     func handleScreenshot(tabID: Int?, file: String?, session: SessionKey) async -> BrowserReply {

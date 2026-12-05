@@ -73,7 +73,22 @@ struct AgentShellTests {
     @Test func callBudgetsStayInsideEachShellsLimit() {
         #expect(Timing.callBudget(for: .codex) < .seconds(10))
         #expect(Timing.callBudget(for: .claudeCode) < .seconds(120))
+        #expect(Timing.callBudget(for: .antigravity) == Timing.callBudget(for: .claudeCode))
         #expect(Timing.callBudget(for: .other) == Timing.callBudget(for: .codex))
+    }
+
+    @Test func browserBudgetsHonorExplicitWaitsAndParallelRuns() {
+        let parallel = BrowserAction.parallel(
+            profile: nil,
+            tasksJSON: #"[{"url":"https://a.test","steps":[{"op":"waitFor","text":"DOB","timeoutMs":15000}]}]"#)
+        #expect(Timing.browserBudget(for: parallel, shell: .other) >= .seconds(27))
+        #expect(Timing.browserBudget(for: parallel, shell: .other) <= .seconds(110))
+
+        let tx = BrowserAction.transaction(
+            tabID: nil, profile: nil, url: "https://a.test", foreground: false, closeAfter: true,
+            stepsJSON: #"[{"op":"waitFor","text":"Ready","timeoutMs":20000}]"#)
+        #expect(Timing.browserBudget(for: tx, shell: .other) >= .seconds(34))
+        #expect(Timing.browserBudget(for: .listTabs(profile: nil), shell: .other) == Timing.callBudget(for: .other))
     }
 }
 

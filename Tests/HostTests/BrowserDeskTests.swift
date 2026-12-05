@@ -134,14 +134,29 @@ struct BrowserDeskTests {
         #expect(selected.output.contains("Selected cell: =SUM(B2:B10)"))
         #expect(selected.output.contains("100000 menuitem \"File\""))
 
-        // 4. Subsequent click -> returns compact diff (`~ 100000 menuitem "File (open)"`)
+        // 4. Find returns both human-readable text and structured elements for `computer js`
+        let found = await desk.run(.find(tabID: nil, words: "File"), session: session, agent: agent)
+        #expect(found.problem == nil)
+        #expect(found.output.contains("100000 menuitem \"File\""))
+        if case .array(let items) = found.data, case .object(let first) = items.first {
+            #expect(first["id"] == .number(100_000))
+            #expect(first["role"] == .string("menuitem"))
+            #expect(first["title"] == .string("File"))
+            #expect(first["line"] == .string("100000 menuitem \"File\""))
+        } else {
+            Issue.record("Expected structured elements array in BrowserReply.data for find")
+        }
+        let missing = await desk.run(.find(tabID: nil, words: "Nonexistent"), session: session, agent: agent)
+        #expect(missing.data == .array([]))
+
+        // 5. Subsequent click -> returns compact diff (`~ 100000 menuitem "File (open)"`)
         let clicked = await desk.run(
             .click(tabID: nil, target: .element(id: ElementID(100_000)), options: Click()),
             session: session, agent: agent)
         #expect(clicked.problem == nil)
         #expect(clicked.output.contains("~ 100000 menuitem \"File (open)\""))
 
-        // 5. Stop switch blocks subsequent actions
+        // 6. Stop switch blocks subsequent actions
         _ = stops.stop(session, at: .now)
         let afterStop = await desk.run(
             .state(tabID: nil, full: false, screenshot: false), session: session, agent: agent)
@@ -150,6 +165,63 @@ struct BrowserDeskTests {
         extEnd.shutdown()
         extEnd.close()
         extTask.cancel()
+        serveTask.cancel()
+    }
+
+    @Test("expires hung browser RPC cleanly at deadline and fails pending RPCs on disconnect")
+    func deadlineAndDisconnectCleanup() async throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "fd-browser-timeout-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let stops = StopSwitch(file: dir.appending(path: "stops.json"), now: .now)
+        let desk = BrowserDesk(stops: stops, caches: dir)
+
+        var pair: [Int32] = [-1, -1]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        let hostEnd = Descriptor(pair[0])
+        let extEnd = Descriptor(pair[1])
+
+        let serveTask = Task { await desk.serve(hostEnd) }
+        let hello = JSONValue.object([
+            "event": .string("hello"),
+            "browser": .string("Chrome"),
+            "profile": .string("Silent"),
+            "fileAccessAllowed": .bool(true),
+            "tabs": .array([]),
+        ])
+        let helloData = try WireCoding.encodeLine(hello)
+        #expect(extEnd.writeAll(helloData))
+        for _ in 0..<20 {
+            if !(await desk.connectedProfiles()).isEmpty { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        let session = SessionKey("timeout-session")
+        let agent = Agent(name: "Antigravity", process: ProcessIdentity(pid: 5151, startMicroseconds: 1))
+
+        // 1. Silent extension -> returns deadline_reached (never hangs or claims computer_not_running)
+        let timedOut = await desk.run(
+            .parallel(profile: nil, tasksJSON: #"[{"url":"https://example.com"}]"#),
+            session: session,
+            agent: agent,
+            deadline: Deadline(fromNow: .milliseconds(150)))
+        #expect(timedOut.problem?.type == .deadlineReached)
+
+        // 2. Extension disconnects mid-RPC -> fails immediately instead of leaking continuation
+        let inflight = Task {
+            await desk.run(
+                .parallel(profile: nil, tasksJSON: #"[{"url":"https://example.com"}]"#),
+                session: session,
+                agent: agent,
+                deadline: Deadline(fromNow: .seconds(10)))
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        extEnd.shutdown()
+        extEnd.close()
+        let disconnected = await inflight.value
+        #expect(disconnected.problem?.type == .appNotFound)
+
         serveTask.cancel()
     }
 }

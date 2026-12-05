@@ -347,7 +347,8 @@ async function resolveSemanticInPage(tabId, { kind, target, timeoutMs = 3500 }) 
           finish({ found: false, reason: "Timed out after " + timeoutMs + "ms waiting for " + JSON.stringify(raw) });
         }, timeoutMs);
       });
-    })()`
+    })()`,
+    timeoutMs + 3000
   );
 }
 
@@ -376,41 +377,58 @@ async function resolveNonceToBackendNodeId(tabId, nonce) {
 }
 
 /**
- * Reactive waitFor text or CSS selector inside the page.
+ * Reactive waitFor text or CSS selector inside the page, resilient across full page navigations.
+ * Runs short in-page MutationObserver slices so a mid-wait navigation (which destroys the old
+ * document's execution context) transparently continues waiting in the newly loaded document.
  */
 async function waitForInPage(tabId, { text, selector, timeoutMs = 6000 }) {
-  const spec = JSON.stringify({ text: text || "", selector: selector || "", timeoutMs });
-  return await cdp.evalJS(
-    tabId,
-    `(async () => {
-      const spec = ${spec};
-      const needle = spec.text.toLowerCase();
-      function matched() {
-        if (spec.selector && document.querySelector(spec.selector)) return true;
-        if (needle && (document.body?.innerText || "").toLowerCase().includes(needle)) return true;
-        return false;
-      }
-      if (matched()) return { ok: true };
-      return await new Promise((resolve) => {
-        let done = false;
-        const finish = (v) => {
-          if (done) return;
-          done = true;
-          obs.disconnect();
-          clearInterval(poll);
-          clearTimeout(timer);
-          resolve(v);
-        };
-        const check = () => { if (matched()) finish({ ok: true }); };
-        const obs = new MutationObserver(check);
-        if (document.documentElement) {
-          obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
-        }
-        const poll = setInterval(check, 120);
-        const timer = setTimeout(() => finish({ ok: false, reason: "Timed out waiting for " + (spec.text || spec.selector) }), spec.timeoutMs);
-      });
-    })()`
-  );
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  while (true) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return { ok: false, reason: "Timed out waiting for " + (text || selector) };
+    }
+    const sliceMs = Math.min(remaining, 2500);
+    const spec = JSON.stringify({ text: text || "", selector: selector || "", timeoutMs: sliceMs });
+    try {
+      const res = await cdp.evalJS(
+        tabId,
+        `(async () => {
+          const spec = ${spec};
+          const needle = spec.text.toLowerCase();
+          function matched() {
+            if (spec.selector && document.querySelector(spec.selector)) return true;
+            if (needle && (document.body?.innerText || "").toLowerCase().includes(needle)) return true;
+            return false;
+          }
+          if (matched()) return { ok: true };
+          return await new Promise((resolve) => {
+            let done = false;
+            const finish = (v) => {
+              if (done) return;
+              done = true;
+              obs.disconnect();
+              clearInterval(poll);
+              clearTimeout(timer);
+              resolve(v);
+            };
+            const check = () => { if (matched()) finish({ ok: true }); };
+            const obs = new MutationObserver(check);
+            if (document.documentElement) {
+              obs.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+            }
+            const poll = setInterval(check, 100);
+            const timer = setTimeout(() => finish({ ok: false }), spec.timeoutMs);
+          });
+        })()`,
+        sliceMs + 2500
+      );
+      if (res?.ok) return { ok: true };
+    } catch {
+      // Navigation or transient context teardown while page transitions; keep waiting until deadline.
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  }
 }
 
 /**
@@ -517,8 +535,16 @@ export async function fetchInPage(tabId, { url, method = "GET", headers = {}, bo
 /**
  * Executes a full multi-step semantic transaction inside one tab over a single RPC call.
  */
-export async function runTransaction(tabId, steps, { nameTag = "Front Desk", closeAfter = false } = {}) {
+export async function runTransaction(
+  tabId,
+  steps,
+  { nameTag = "Front Desk", closeAfter = false, deadlineAt = null } = {}
+) {
   const startedAt = Date.now();
+  const clampTimeout = (requested) => {
+    if (deadlineAt == null) return requested;
+    return Math.max(0, Math.min(requested, deadlineAt - Date.now()));
+  };
   await cdp.ensureAttached(tabId);
   const outputs = [];
   let closed = false;
@@ -526,27 +552,46 @@ export async function runTransaction(tabId, steps, { nameTag = "Front Desk", clo
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i] || {};
     const op = String(step.op || step.action || "").toLowerCase();
+    if (deadlineAt != null && Date.now() >= deadlineAt) {
+      return {
+        ok: false,
+        timedOut: true,
+        failedStep: i,
+        op,
+        reason: "Transaction reached its time limit before completing all steps.",
+        outputs,
+        durationMs: Date.now() - startedAt,
+        tabId,
+        closed: false,
+      };
+    }
     const tabBefore = await chrome.tabs.get(tabId).catch(() => null);
     const prevUrl = tabBefore?.url || "";
 
     if (op === "goto" || op === "navigate") {
       await chrome.tabs.update(tabId, { url: step.url });
-      await waitForInteractive(tabId, step.timeoutMs || 10_000, step.url || "");
+      await waitForInteractive(tabId, clampTimeout(step.timeoutMs || 10_000), step.url || "");
       continue;
     }
 
     if (op === "waitfor" || op === "wait") {
+      const requested = step.timeoutMs || 6000;
+      const effective = clampTimeout(requested);
       const waitRes = await waitForInPage(tabId, {
         text: step.text || (typeof step.target === "string" ? step.target : ""),
         selector: step.selector || step.css || "",
-        timeoutMs: step.timeoutMs || 6000,
+        timeoutMs: effective,
       });
       if (!waitRes?.ok) {
+        const hitBudget = deadlineAt != null && effective < requested;
         return {
           ok: false,
+          timedOut: hitBudget,
           failedStep: i,
           op,
-          reason: waitRes?.reason || "waitFor timed out",
+          reason: hitBudget
+            ? "Transaction reached its time limit while waiting for the page."
+            : (waitRes?.reason || "waitFor timed out"),
           outputs,
           durationMs: Date.now() - startedAt,
           tabId,
@@ -623,6 +668,11 @@ export async function runTransaction(tabId, steps, { nameTag = "Front Desk", clo
           });
         } else if (kind === "fill") {
           await cdp.setValue(tabId, { backendNodeId: step.backendNodeId, text: String(step.value ?? step.text ?? ""), nameTag });
+          if (step.enter) {
+            await cdp.pressKeys(tabId, [{ modifiers: [], key: "Return" }]);
+          }
+        } else if (op === "check" || op === "uncheck") {
+          await cdp.click(tabId, { backendNodeId: step.backendNodeId, button: "left", count: 1, modifiers: [], nameTag });
         } else if (op === "upload") {
           await cdp.uploadFiles(tabId, { backendNodeId: step.backendNodeId, files: step.files || [], nameTag });
         }
@@ -644,7 +694,7 @@ export async function runTransaction(tabId, steps, { nameTag = "Front Desk", clo
       const resolved = await resolveSemanticInPage(tabId, {
         kind,
         target,
-        timeoutMs: step.timeoutMs ?? 3500,
+        timeoutMs: clampTimeout(step.timeoutMs ?? 3500),
       });
 
       if (resolved?.ambiguous) {

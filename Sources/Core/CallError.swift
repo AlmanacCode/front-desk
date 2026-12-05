@@ -257,7 +257,7 @@ public enum CallError: Error, Sendable, Equatable {
     static func seconds(_ shell: AgentShell) -> Int {
         switch shell {
         case .codex, .other: 10
-        case .claudeCode: 120
+        case .claudeCode, .antigravity: 120
         }
     }
 }
