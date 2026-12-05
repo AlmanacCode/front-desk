@@ -5,7 +5,7 @@ import AppKit
 import Core
 import SwiftUI
 
-/// The last screen: the agents setup found, each with a printed tag, and the first thing to ask.
+/// The last screen: the agents setup found, each on its own chip, and the first thing to ask.
 struct ReadyView: View {
     let setup: Setup
     @State private var printed: Int
@@ -25,105 +25,132 @@ struct ReadyView: View {
     }
 
     static let mission = "Open Notes and write me a four-line poem about Thursday."
+    /// The first ask once the browser is connected too: one task that crosses both.
+    static func browserMission(_ browser: String) -> String {
+        "Look up tomorrow’s weather in \(browser) and put it in a new note."
+    }
     static let sentence =
         "To see and operate apps on this Mac, use the `computer` command. Run `computer --help` first."
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !connected.isEmpty {
-                // Centred in the window; the cords run up to its top edge.
-                tags.frame(maxWidth: .infinity, minHeight: HangingTag.height, alignment: .top)
-            }
-            Text(headline)
-                .font(Ink.display(30))
-                .foregroundStyle(Ink.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, connected.isEmpty ? 46 : 18)
-            if setup.menuItemSeen != false {
-                HStack(spacing: 6) {
-                    Text("Its menu, from anywhere:").font(Ink.small).foregroundStyle(Ink.muted)
-                    menuKeys
+        StepPage(step: .ready) {
+            VStack(spacing: 0) {
+                if connected.isEmpty {
+                    IconBadge(symbol: "person.crop.circle.badge.questionmark", tint: Ink.muted)
+                        .padding(.top, 22)
+                } else {
+                    chips.padding(.top, 22)
                 }
-                .padding(.top, 8)
-            }
-            if connected.isEmpty {
-                unknownAgent.padding(.top, 18)
-            } else {
-                missionCard.padding(.top, 16)
-            }
-            if setup.limited {
-                Text(SetupDecision.limitedMessage).font(Ink.small).foregroundStyle(Ink.muted).padding(.top, 8)
-            }
-            if !issues.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(issues) { agent in
-                            Text("\(agent.name): \(agent.issue ?? "Check the skill files.")").font(Ink.small)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text("You’re all set.")
+                    .font(Ink.display(22))
+                    .tracking(-0.4)
+                    .foregroundStyle(Ink.ink)
+                    .padding(.top, 18)
+                Text(subtitle)
+                    .font(Ink.body)
+                    .foregroundStyle(Ink.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                status.padding(.top, 14)
+                Group {
+                    if connected.isEmpty { unknownAgent } else { missionCard }
                 }
-                .frame(maxHeight: 55)
-                Button("Retry") { setup.connectAgents() }.buttonStyle(QuietButtonStyle())
+                .padding(.top, 20)
+                if !issues.isEmpty { issueList.padding(.top, 10) }
+                Spacer(minLength: 12)
+                bottomBar
             }
-            Spacer(minLength: 8)
-            HStack(alignment: .bottom) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if setup.menuItemSeen == false {
-                        hiddenItem
-                    } else {
-                        if setup.loginEnabled {
-                            Text("Open at login: on.").font(Ink.small).foregroundStyle(Ink.muted)
-                        } else {
-                            HStack {
-                                Text(
-                                    setup.loginAttempted
-                                        ? "macOS did not turn on Open at Login." : "Open at login: off."
-                                )
-                                .font(Ink.small).foregroundStyle(Ink.muted)
-                                Button("Open at login") { setup.openAtLogin() }.buttonStyle(QuietButtonStyle())
-                            }
-                        }
-                    }
-                    Button("What setup added") { showsChanges.toggle() }
-                        .buttonStyle(QuietButtonStyle())
-                        .popover(isPresented: $showsChanges, arrowEdge: .bottom) { changes }
-                }
-                Spacer()
-                Button("Done") { setup.done() }
-                    .buttonStyle(InkButtonStyle())
-                    .keyboardShortcut(.defaultAction)
-            }
+            .padding(.horizontal, 44)
+            .padding(.bottom, 24)
         }
-        .padding(.horizontal, 44)
-        .padding(.bottom, 28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        // The window's content runs under its transparent title bar; the tags hang from the very top.
-        .ignoresSafeArea(.container, edges: .top)
         .task(id: setup.connections) { await printTags() }
         .task { await lookForMenuItem() }
     }
 
-    private var menuKeys: some View {
-        HStack(spacing: 3) { ForEach(["⌃", "⌘", "C"], id: \.self) { MiniKeycap(symbol: $0) } }
+    private var subtitle: String {
+        switch names.count {
+        case 0: "\(setup.appName) is ready. No agent is connected yet."
+        case 1: "\(names[0]) can now use your Mac."
+        default: "\(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1]) can now use your Mac."
+        }
     }
 
-    /// A full menu bar hides the item; say so, how to make room, and the way in that needs no icon.
-    private var hiddenItem: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(
-                setup.menuBarNotched
-                    ? "Your menu bar is full, so macOS is hiding \(setup.appName) behind the notch."
-                    : "Your menu bar is full, so macOS is hiding \(setup.appName)."
-            )
-            .font(Ink.small.weight(.medium))
-            .foregroundStyle(Ink.ink)
-            Text("Hold ⌘ and drag a few icons out of the menu bar to make room. Or press ⌃⌘C to open its menu.")
+    /// One quiet row under the headline: the browser if it is connected, and the way to the menu.
+    private var status: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 12) {
+                if let browser = setup.browserProfiles.first?.browser {
+                    StatusDot(text: "\(browser) connected")
+                    Rectangle().fill(Ink.line).frame(width: 1, height: 12)
+                }
+                HStack(spacing: 6) {
+                    Text(menuWords).font(Ink.small).foregroundStyle(Ink.muted)
+                    menuKeys
+                }
+            }
+            if setup.limited {
+                Text("Screen access is off, so agents work without screenshots.")
+                    .font(Ink.small).foregroundStyle(Ink.muted)
+            }
+        }
+    }
+
+    /// A full menu bar hides the item; the shortcut is the way in that needs no icon.
+    private var menuWords: String {
+        switch setup.menuItemSeen {
+        case false?:
+            setup.menuBarNotched
+                ? "The menu bar is full, so its icon hides behind the notch. Its menu:"
+                : "The menu bar is full, so its icon is hidden. Its menu:"
+        default: "Menu shortcut"
+        }
+    }
+
+    private var issueList: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(issues) { agent in
+                        Text("\(agent.name): \(agent.issue ?? "Check the skill files.")")
+                    }
+                }
                 .font(Ink.small)
                 .foregroundStyle(Ink.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 40)
+            Button("Retry") { setup.connectAgents() }.buttonStyle(QuietButtonStyle())
         }
-        .frame(maxWidth: 470, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var bottomBar: some View {
+        HStack(alignment: .center, spacing: 20) {
+            HStack(spacing: 8) {
+                Toggle(
+                    "Open at login",
+                    isOn: Binding(get: { setup.loginEnabled }, set: { setup.setOpenAtLogin($0) })
+                )
+                .toggleStyle(InkSwitch())
+                Text("Open at login").font(.system(size: 13)).foregroundStyle(Ink.ink)
+            }
+            .help(
+                setup.loginAttempted && !setup.loginEnabled
+                    ? "macOS did not turn on Open at Login." : "Opens quietly in the menu bar.")
+            Button("What setup added") { showsChanges.toggle() }
+                .buttonStyle(QuietButtonStyle())
+                .popover(isPresented: $showsChanges, arrowEdge: .bottom) { changes }
+            Spacer()
+            Button("Done") { setup.done() }
+                .buttonStyle(InkButtonStyle())
+                .keyboardShortcut(.defaultAction)
+        }
+        .padding(.top, 16)
+        .overlay(alignment: .top) { Rectangle().fill(Ink.line).frame(height: 1).padding(.horizontal, -44) }
+    }
+
+    private var menuKeys: some View {
+        HStack(spacing: 3) { ForEach(["⌃", "⌘", "C"], id: \.self) { MiniKeycap(symbol: $0) } }
     }
 
     private var connected: [AgentConnections.Agent] { setup.connections.agents.filter(\.connected) }
@@ -131,36 +158,21 @@ struct ReadyView: View {
 
     private var names: [String] { connected.map(\.name) }
 
-    private var headline: String {
-        switch names.count {
-        case 0: "\(setup.appName) is ready. No agent connected."
-        case 1: "\(names[0]) is connected."
-        default: "\(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1]) are connected."
-        }
-    }
-
-    /// Each agent's tag hangs from the window's top edge on its own cord, printed in one at a time.
-    /// Every tag's place is kept from the start, so the row stays centred and no tag shifts sideways
-    /// when the next one drops in.
-    private var tags: some View {
-        HStack(alignment: .top, spacing: 22) {
+    /// Each agent's chip fades in one at a time, its dot lighting green once it settles. Every
+    /// chip's place is kept from the start, so the row stays centred and nothing shifts sideways.
+    private var chips: some View {
+        HStack(spacing: 10) {
             ForEach(Array(connected.enumerated()), id: \.element.id) { index, agent in
-                ZStack(alignment: .top) {
-                    Color.clear.frame(width: HangingTag.width, height: HangingTag.height)
-                    if index < printed {
-                        HangingTag(
-                            name: agent.name, tilt: HangingTag.tilts[index % HangingTag.tilts.count],
-                            stamped: index < stamped
-                        )
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                }
+                AgentChip(name: agent.name, ready: index < stamped)
+                    .opacity(index < printed ? 1 : 0)
+                    .offset(y: index < printed ? 0 : 6)
             }
         }
-        .animation(.spring(response: 0.6, dampingFraction: 0.85), value: printed)
+        .animation(.easeOut(duration: 0.35), value: printed)
+        .animation(.easeOut(duration: 0.2), value: stamped)
     }
 
-    /// The tags drop in one by one; once they have settled, each is stamped "Ready" in turn.
+    /// The chips appear one by one; once they have settled, each one's dot lights in turn.
     private func printTags() async {
         let count = connected.count
         guard printed < count || stamped < count else { return }
@@ -197,34 +209,54 @@ struct ReadyView: View {
         }
     }
 
+    private var prompt: String { setup.browserProfiles.first.map { Self.browserMission($0.browser) } ?? Self.mission }
+
     private var missionCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("“\(Self.mission)”")
-                .font(Ink.display(18).italic())
-                .foregroundStyle(Ink.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Text("Paste it into a new chat.").font(Ink.small).foregroundStyle(Ink.muted)
-                Spacer()
-                Button(copied ? "Copied" : "Copy") { copy(Self.mission) }
-                    .buttonStyle(QuietButtonStyle())
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Try asking your agent")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Ink.muted)
+                Text(prompt)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Ink.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
+            Spacer(minLength: 0)
+            Button {
+                copy(prompt)
+            } label: {
+                Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+            .buttonStyle(SecondaryButtonStyle())
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Ink.card))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Ink.line))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: 560)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.card)
+                .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Ink.line))
     }
 
     private var unknownAgent: some View {
-        HStack {
-            Text("Using an agent we don’t know yet?").font(Ink.body).foregroundStyle(Ink.ink)
-            Spacer()
+        HStack(spacing: 16) {
+            Text("Using an agent we don’t know yet?").font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(Ink.ink)
+            Spacer(minLength: 0)
             Button(copied ? "Copied" : "Copy one sentence for it") { copy(Self.sentence) }
-                .buttonStyle(QuietButtonStyle())
+                .buttonStyle(SecondaryButtonStyle())
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Ink.card))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Ink.line))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: 560)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.card)
+                .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Ink.line))
     }
 
     private var changes: some View {
@@ -262,5 +294,34 @@ struct ReadyView: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
         copied = true
+    }
+}
+
+/// An agent on the last screen: its icon, its name, and a dot that lights green once it is ready.
+private struct AgentChip: View {
+    let name: String
+    let ready: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            AgentMark(name: name, size: 20)
+            Text(name)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Ink.ink)
+                .lineLimit(1)
+            Circle()
+                .fill(ready ? Ink.success : Ink.muted.opacity(0.35))
+                .frame(width: 6, height: 6)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 12)
+        .frame(height: 38)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.card)
+                .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
+        )
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Ink.line))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ready ? "\(name), ready" : name)
     }
 }

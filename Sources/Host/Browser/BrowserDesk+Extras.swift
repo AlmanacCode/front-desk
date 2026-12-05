@@ -266,8 +266,8 @@ extension BrowserDesk {
                 cfg.isReady
                 ? "Jev is enabled (model: \(cfg.model))."
                 : (cfg.enabled
-                    ? "Jev is enabled, but no API key is set. Add one in Settings or set TYPESAFE_API_KEY."
-                    : "Jev is off (opt-in). Turn on Use Jev in Settings or run `computer jev enable`.")
+                    ? "Jev is enabled, but no API key is set. Pass an API key or set TYPESAFE_API_KEY."
+                    : "Jev is off (opt-in). Run `computer jev enable` to opt in.")
             return BrowserReply(
                 output: statusText,
                 data: .object([

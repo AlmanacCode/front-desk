@@ -157,9 +157,10 @@ struct SetupCardView: View {
             case .carryingOn(let agent, let app, let session): carryingOn(agent, app, session)
             case .fix(let permission): fix(permission)
             case .resume:
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Front Desk reopened").font(Ink.display(19)).foregroundStyle(Ink.ink)
-                    HStack {
+                VStack(alignment: .leading, spacing: 14) {
+                    title("Front Desk reopened")
+                    HStack(spacing: 16) {
+                        Spacer()
                         Button("Not now") { card.hide() }.buttonStyle(QuietButtonStyle())
                         Button("Resume Setup") { card.actions.resume() }.buttonStyle(InkButtonStyle())
                     }
@@ -167,68 +168,69 @@ struct SetupCardView: View {
             case nil: Color.clear.frame(height: 1)
             }
         }
-        .padding(18)
+        .padding(16)
         .frame(width: SetupCard.width - 24, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Ink.paper)
-                .shadow(color: .black.opacity(0.16), radius: 16, y: 8)
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.card)
+                .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
         )
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Ink.line))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Ink.line))
         .padding(12)
         .animation(.easeOut(duration: 0.18), value: card.form)
     }
 
     private func contact(_ agent: String, _ app: String?) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
-                SwingingTag(name: agent)
-                Text(app.map { "\(agent) wants to use \($0)." } ?? "\(agent) wants to use your apps.")
-                    .font(Ink.display(19))
-                    .foregroundStyle(Ink.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            AgentPill(name: agent, size: 11)
+            title(app.map { "\(agent) wants to use \($0)" } ?? "\(agent) wants to use your apps")
+                .padding(.top, 12)
             Text("Finish setup before \(agent) tries again.")
                 .font(Ink.small)
                 .foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 4)
             HStack(spacing: 16) {
                 Spacer()
                 Button("Not now") { card.actions.notNow() }.buttonStyle(QuietButtonStyle())
                 Button("Let’s go") { card.actions.letsGo() }.buttonStyle(InkButtonStyle())
             }
+            .padding(.top, 14)
         }
     }
 
     private func carryingOn(_ agent: String, _ app: String?, _ session: SessionKey) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
-                SwingingTag(name: agent)
-                Text(app.map { "Done. \(agent) is back at work in \($0)." } ?? "Done. \(agent) is back at work.")
-                    .font(Ink.display(19))
-                    .foregroundStyle(Ink.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack {
+        VStack(alignment: .leading, spacing: 0) {
+            AgentPill(name: agent, size: 11)
+            title(app.map { "\(agent) is back at work in \($0)" } ?? "\(agent) is back at work")
+                .padding(.top, 12)
+            HStack(spacing: 8) {
                 Text("Stop it anytime:").font(Ink.small).foregroundStyle(Ink.muted)
                 HStack(spacing: 4) { ForEach(["⌃", "⌘", "esc"], id: \.self) { MiniKeycap(symbol: $0) } }
                 Spacer()
                 Button("Stop") { card.actions.stop(session) }.buttonStyle(InkButtonStyle())
             }
+            .padding(.top, 12)
         }
+    }
+
+    private func title(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 15, weight: .semibold))
+            .tracking(-0.2)
+            .foregroundStyle(Ink.ink)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func fix(_ permission: Permission) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
-                NeedsYouTag()
-                Text(
+                IconBadge(symbol: "exclamationmark.triangle.fill", tint: Ink.accent, size: 30)
+                title(
                     permission == .accessibility
                         ? "Agents can’t use your apps anymore"
                         : "Agents can’t see the apps they work in anymore"
                 )
-                .font(Ink.display(18))
-                .foregroundStyle(Ink.ink)
-                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 5)
                 Spacer(minLength: 0)
                 Button {
                     card.hide()
@@ -242,43 +244,12 @@ struct SetupCardView: View {
                 .font(Ink.small)
                 .foregroundStyle(Ink.muted)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 42)
             HStack {
                 Spacer()
                 Button("Fix it") { card.actions.fix() }.buttonStyle(InkButtonStyle())
             }
         }
-    }
-}
-
-/// The agent's name tag, swinging in on its clip as the card arrives (at most 3°, then still).
-private struct SwingingTag: View {
-    let name: String
-    @State private var angle: Double = -9
-
-    var body: some View {
-        AgentPill(name: name, size: 12)
-            .rotationEffect(.degrees(angle), anchor: .top)
-            .padding(.top, 3)
-            .onAppear {
-                guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-                    angle = 0
-                    return
-                }
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.45)) { angle = 0 }
-            }
-    }
-}
-
-/// The menu bar glyph's "needs you" state, drawn on paper: a tag outline with the wine dot.
-private struct NeedsYouTag: View {
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .strokeBorder(Ink.ink, lineWidth: 1.4)
-                .frame(width: 26, height: 20)
-            Circle().fill(Ink.accent).frame(width: 8, height: 8).offset(x: 3, y: -3)
-        }
-        .padding(.top, 2)
     }
 }
 

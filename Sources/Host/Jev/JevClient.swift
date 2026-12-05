@@ -5,7 +5,7 @@ import Foundation
 import Wire
 
 /// Persistent opt-in settings for Jev (TypeSafe AI's fast System-1 decision model).
-/// Disabled by default for open-source users; activates when toggled in Settings or via `TYPESAFE_API_KEY`.
+/// Disabled by default for every user; requires explicit opt-in (`computer jev enable`).
 struct JevConfig: Sendable, Equatable {
     static let enabledKey = "frontDesk.useJev"
     static let apiKeyKey = "frontDesk.jevAPIKey"
@@ -36,12 +36,8 @@ struct JevConfig: Sendable, Equatable {
             resolvedKey = ""
         }
 
-        let enabled: Bool
-        if defaults.object(forKey: enabledKey) != nil {
-            enabled = defaults.bool(forKey: enabledKey)
-        } else {
-            enabled = !resolvedKey.isEmpty
-        }
+        // Strict opt-in: never send requests just because an environment variable happens to exist.
+        let enabled = defaults.bool(forKey: enabledKey)
 
         let model = environment["TYPESAFE_JEV_MODEL"] ?? defaultModel
         let endpoint = environment["TYPESAFE_JEV_ENDPOINT"] ?? defaultEndpoint

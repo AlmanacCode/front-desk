@@ -4,10 +4,10 @@
 import AppKit
 import SwiftUI
 
-/// Settings: one window, one scrolling page, setup's paper and ink.
+/// Settings: one compact window with three tabs, in the app's own surfaces.
 @MainActor
 final class SettingsWindow: NSObject, NSWindowDelegate {
-    static let size = NSSize(width: 580, height: 680)
+    static let size = NSSize(width: 540, height: 580)
 
     struct Actions {
         var fix: @MainActor () -> Void = {}
@@ -61,10 +61,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.backgroundColor = NSColor(name: nil) { appearance in
-            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                ? NSColor(hex: 0x161514) : NSColor(hex: 0xFBFAF7)
-        }
+        window.backgroundColor = Ink.paperColor
         let content = NSHostingView(rootView: SettingsView(model: model, setup: setup, actions: actions))
         content.sizingOptions = []
         window.contentView = content

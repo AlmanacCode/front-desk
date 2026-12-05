@@ -8,7 +8,7 @@ import Testing
 
 @Suite("JevClient")
 struct JevClientTests {
-    @Test("defaults to off without key and respects explicit opt-in/opt-out")
+    @Test("defaults to off even when env key exists and respects explicit opt-in/opt-out")
     func configDefaultsAndOverrides() throws {
         let suite = "front-desk-jev-test-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -18,10 +18,16 @@ struct JevClientTests {
         #expect(!off.enabled)
         #expect(!off.isReady)
 
-        let fromEnv = JevConfig.load(defaults: defaults, environment: ["TYPESAFE_API_KEY": "test-key"])
-        #expect(fromEnv.enabled)
-        #expect(fromEnv.isReady)
-        #expect(fromEnv.apiKey == "test-key")
+        // Having TYPESAFE_API_KEY in the shell must never silently enable outbound calls.
+        let envOnly = JevConfig.load(defaults: defaults, environment: ["TYPESAFE_API_KEY": "test-key"])
+        #expect(!envOnly.enabled)
+        #expect(!envOnly.isReady)
+        #expect(envOnly.apiKey == "test-key")
+
+        JevConfig.save(enabled: true, defaults: defaults)
+        let enabledWithEnv = JevConfig.load(defaults: defaults, environment: ["TYPESAFE_API_KEY": "test-key"])
+        #expect(enabledWithEnv.enabled)
+        #expect(enabledWithEnv.isReady)
 
         JevConfig.save(enabled: false, defaults: defaults)
         let disabledWithEnv = JevConfig.load(defaults: defaults, environment: ["TYPESAFE_API_KEY": "test-key"])

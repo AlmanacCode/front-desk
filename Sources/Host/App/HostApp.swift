@@ -219,6 +219,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 MainActor.assumeIsolated { menu?.open() }
             })
         setup.launched(launch)
+        if setup.isFinished && setup.decision.allowsApps { setup.connectAgents() }
         if launch == .resume, MacStatus.current().screen == .unlocked { card.show(.resume) }
         let liveView = LiveView(stop: { [weak self] session in self?.stop(session) })
         self.liveView = liveView
