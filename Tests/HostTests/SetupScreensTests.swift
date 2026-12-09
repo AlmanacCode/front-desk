@@ -70,11 +70,21 @@ struct SetupScreensTests {
                     screen: .browser,
                     browserProfiles: [
                         BrowserProfileInfo(
-                            id: "chrome:Profile 1", browser: "Chrome", profile: "Personal — Kushagra",
+                            id: "chrome:Profile 1", browser: "Chrome", profile: "Personal",
                             fileAccessAllowed: true, tabCount: 7, attachedCount: 0)
                     ])
             ),
             ("30-ready", .preview(screen: .ready, agents: ["Claude Code", "Codex", "Gemini"])),
+            (
+                "32-ready-browser",
+                .preview(
+                    screen: .ready, agents: ["Claude Code", "Codex", "Gemini"],
+                    browserProfiles: [
+                        BrowserProfileInfo(
+                            id: "chrome:Profile 1", browser: "Chrome", profile: "Personal",
+                            fileAccessAllowed: true, tabCount: 7, attachedCount: 0)
+                    ])
+            ),
             ("31-ready-none", .preview(screen: .ready)),
             (
                 "33-ready-menu-hidden",

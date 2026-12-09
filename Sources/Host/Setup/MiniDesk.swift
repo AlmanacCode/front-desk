@@ -3,8 +3,8 @@
 
 import SwiftUI
 
-/// Hello's picture: a tiny desk where two agents' cursors, each wearing its name tag, work in two
-/// windows at once. Drawn from the same tag and cursor the real product uses, on a loop.
+/// Hello's picture: a tiny desk where two agents' cursors, each wearing its name pill, work in two
+/// windows at once. Drawn from the same pill and cursor the real product uses, on a loop.
 struct MiniDesk: View {
     /// One loop of the scene, in seconds.
     private static let loop = 9.0
@@ -19,25 +19,29 @@ struct MiniDesk: View {
     }
 
     private func scene(at t: Double) -> some View {
-        // The scene fades out and back in at the end of each loop.
+        // The windows' contents fade out and back in at the end of each loop; the desk stays.
         let fade = t > Self.loop - 0.6 ? (Self.loop - t) / 0.6 : min(t / 0.4, 1)
         return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Ink.Hue.slate.opacity(0.07))
-            note(at: t)
-                .offset(x: 22, y: 34)
-            checklist(at: t)
-                .offset(x: 128, y: 150)
-            cursor("Codex", at: codexPoint(t))
-            cursor("Claude", at: claudePoint(t))
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Ink.ink.opacity(0.035))
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Ink.line)
+            ZStack(alignment: .topLeading) {
+                note(at: t)
+                    .offset(x: 18, y: 30)
+                checklist(at: t)
+                    .offset(x: 112, y: 136)
+                cursor("Codex", at: codexPoint(t))
+                cursor("Claude", at: claudePoint(t))
+            }
+            .opacity(fade)
         }
-        .opacity(fade)
-        .frame(width: 300, height: 300)
+        .frame(width: 280, height: 280)
     }
 
     // The note Claude writes: four lines that grow one after another.
 
-    private static let lines: [CGFloat] = [150, 128, 158, 84]
+    private static let lines: [CGFloat] = [146, 124, 154, 82]
 
     private func lineWidth(_ index: Int, at t: Double) -> CGFloat {
         let start = 0.6 + Double(index) * 1.4
@@ -46,10 +50,10 @@ struct MiniDesk: View {
     }
 
     private func note(at t: Double) -> some View {
-        MiniWindow(width: 196, height: 132) {
+        MiniWindow(width: 190, height: 128) {
             VStack(alignment: .leading, spacing: 9) {
                 ForEach(0..<Self.lines.count, id: \.self) { index in
-                    Capsule().fill(Ink.ink.opacity(0.75)).frame(width: lineWidth(index, at: t), height: 4)
+                    Capsule().fill(Ink.ink.opacity(0.7)).frame(width: lineWidth(index, at: t), height: 4)
                 }
             }
             .padding(.top, 14)
@@ -59,8 +63,8 @@ struct MiniDesk: View {
 
     private func claudePoint(_ t: Double) -> CGPoint {
         let index = min(max(Int((t - 0.6) / 1.4), 0), Self.lines.count - 1)
-        let x = 22 + 14 + lineWidth(index, at: t)
-        let y = 34 + 18 + 14 + CGFloat(index) * 13
+        let x = 18 + 14 + lineWidth(index, at: t)
+        let y = 30 + 22 + 14 + CGFloat(index) * 13
         return CGPoint(x: x, y: y)
     }
 
@@ -73,12 +77,12 @@ struct MiniDesk: View {
     private static let items: [CGFloat] = [70, 54, 82]
 
     private func checklist(at t: Double) -> some View {
-        MiniWindow(width: 150, height: 112) {
+        MiniWindow(width: 148, height: 112) {
             VStack(alignment: .leading, spacing: 11) {
                 ForEach(0..<3, id: \.self) { index in
                     HStack(spacing: 8) {
                         CheckBox(ticked: ticked(index, at: t))
-                        Capsule().fill(Ink.muted.opacity(0.45)).frame(width: Self.items[index], height: 4)
+                        Capsule().fill(Ink.muted.opacity(0.4)).frame(width: Self.items[index], height: 4)
                     }
                 }
             }
@@ -89,9 +93,9 @@ struct MiniDesk: View {
 
     private func codexPoint(_ t: Double) -> CGPoint {
         // Glides from box to box, arriving just before each tick.
-        // The checklist sits at (128, 150); its boxes start 31 pt down and 21 pt in, 23 pt apart.
-        let boxes: [CGPoint] = (0..<3).map { index in CGPoint(x: 149, y: 189 + 23 * CGFloat(index)) }
-        let start = CGPoint(x: 250, y: 120)
+        // The checklist sits at (112, 136); its boxes start 42 pt down and 21 pt in, 23 pt apart.
+        let boxes: [CGPoint] = (0..<3).map { index in CGPoint(x: 133, y: 178 + 23 * CGFloat(index)) }
+        let start = CGPoint(x: 232, y: 108)
         var from = start
         for (index, box) in boxes.enumerated() {
             let arrive = 2.2 + Double(index) * 1.7
@@ -109,26 +113,29 @@ struct MiniDesk: View {
 
     private func cursor(_ name: String, at point: CGPoint) -> some View {
         VStack(alignment: .leading, spacing: 2) {
+            // The macOS pointer: black with a white edge, in either appearance.
             ArrowShape()
                 .fill(Ink.tagText)
                 .overlay(ArrowShape().stroke(Ink.tagPaper, lineWidth: 1.2))
                 .frame(width: 11, height: 17)
-                .shadow(color: .black.opacity(0.2), radius: 1.5, y: 1)
+                .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
             AgentPill(name: name, size: 9.5)
+                .shadow(color: .black.opacity(0.12), radius: 3, y: 1.5)
                 .padding(.leading, 8)
         }
         .offset(x: point.x, y: point.y)
     }
 }
 
-/// A checkbox in the agent's hue once ticked.
+/// A checkbox filled with the accent once ticked.
 private struct CheckBox: View {
     let ticked: Bool
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 3).fill(ticked ? Ink.Hue.indigo : Color.clear)
-            RoundedRectangle(cornerRadius: 3).strokeBorder(Ink.ink.opacity(0.5), lineWidth: 1.2)
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous).fill(ticked ? Ink.accent : Ink.card)
+            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                .strokeBorder(ticked ? Ink.accent : Ink.muted.opacity(0.5), lineWidth: 1)
             Image(systemName: "checkmark")
                 .font(.system(size: 7, weight: .heavy))
                 .foregroundStyle(Color.white)
@@ -138,7 +145,10 @@ private struct CheckBox: View {
     }
 }
 
-/// A small window: a title bar with three dots, and content.
+/// A window's close, minimise and zoom buttons, in macOS's own colours.
+private let trafficLights: [Color] = [Color(hex: 0xFF5F57), Color(hex: 0xFEBC2E), Color(hex: 0x28C840)]
+
+/// A small macOS window: a title bar with its traffic lights, and content.
 private struct MiniWindow<Content: View>: View {
     let width: CGFloat
     let height: CGFloat
@@ -147,18 +157,19 @@ private struct MiniWindow<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                ForEach(0..<3, id: \.self) { _ in Circle().fill(Ink.line).frame(width: 6, height: 6) }
+                ForEach(0..<3, id: \.self) { index in
+                    Circle().fill(trafficLights[index]).frame(width: 6.5, height: 6.5)
+                }
             }
-            .padding(.leading, 8)
-            .frame(height: 18)
-            Rectangle().fill(Ink.line).frame(height: 1)
+            .padding(.leading, 9)
+            .frame(height: 22)
             content()
             Spacer(minLength: 0)
         }
         .frame(width: width, height: height, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Ink.card))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Ink.line))
-        .shadow(color: .black.opacity(0.06), radius: 6, y: 3)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Ink.card))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Ink.line))
+        .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
     }
 }
 

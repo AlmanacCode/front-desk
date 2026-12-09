@@ -18,10 +18,10 @@ struct Storyboard: View {
             frame(1, caption: "Click “Open System Settings”", active: now == 0) {
                 PromptMiniature(permission: permission, appName: appName)
             }
-            Image(systemName: "arrow.right")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Ink.muted.opacity(0.6))
-                .padding(.top, 52)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Ink.muted.opacity(0.5))
+                .padding(.top, 48)
             frame(2, caption: "Turn on \(appName)", active: now == 1) {
                 SettingsRowMiniature(permission: permission, appName: appName)
             }
@@ -31,22 +31,42 @@ struct Storyboard: View {
     private func frame(
         _ number: Int, caption: String, active: Bool, @ViewBuilder content: () -> some View
     ) -> some View {
+        StoryFrame(number: number, caption: caption, active: active, content: content)
+    }
+}
+
+/// One frame of a storyboard: a small drawing of what's coming, and its numbered caption. Setup's
+/// switches and its browser step share it, so every storyboard reads the same.
+struct StoryFrame<Content: View>: View {
+    let number: Int
+    let caption: String
+    var active = false
+    @ViewBuilder let content: Content
+
+    var body: some View {
         VStack(spacing: 10) {
-            content()
+            content
                 .frame(width: 236, height: 108)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Ink.card)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Ink.card)
+                        .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(active ? Ink.accent : Ink.line, lineWidth: active ? 1.5 : 1)
+                )
+                // A soft halo outside an active frame, as macOS draws keyboard focus.
+                .background(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(Ink.accent.opacity(active ? 0.16 : 0))
+                        .padding(-3)
                 )
             HStack(spacing: 6) {
                 Text("\(number)")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(Ink.paper)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(active ? Color.white : Ink.muted)
                     .frame(width: 16, height: 16)
-                    .background(Circle().fill(active ? Ink.accent : Ink.muted.opacity(0.7)))
+                    .background(Circle().fill(active ? Ink.accent : Ink.ink.opacity(0.07)))
                 Text(caption)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(active ? Ink.ink : Ink.muted)
@@ -75,12 +95,12 @@ struct PromptMiniature: View {
                 Spacer()
                 Text("Deny")
                     .padding(.horizontal, 8).frame(height: 17)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Ink.line))
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Ink.ink.opacity(0.08)))
                 Text("Open System Settings")
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8).frame(height: 17)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Color(hex: 0x2F7CF6)))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Ink.accent, lineWidth: 1.5).padding(-3))
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Ink.accent))
+                    .overlay(FocusRing(cornerRadius: 6))
             }
             .font(.system(size: 8.5, weight: .medium))
             .foregroundStyle(Ink.ink)
@@ -114,8 +134,8 @@ struct SettingsRowMiniature: View {
                     icon: AnyView(RoundedRectangle(cornerRadius: 4).fill(Ink.line).frame(width: 18, height: 18)),
                     name: "Another app", on: true, highlighted: false)
             }
-            .background(RoundedRectangle(cornerRadius: 7).fill(Ink.paper))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Ink.line))
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Ink.paper))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Ink.line))
         }
         .padding(12)
         .task {
@@ -137,15 +157,27 @@ struct SettingsRowMiniature: View {
                 .foregroundStyle(highlighted ? Ink.ink : Ink.muted)
             Spacer()
             Capsule()
-                .fill(on ? Color(hex: 0x2F7CF6) : Ink.line)
+                .fill(on ? Ink.accent : Ink.ink.opacity(0.12))
                 .frame(width: 24, height: 14)
                 .overlay(
                     Circle().fill(.white).shadow(color: .black.opacity(0.2), radius: 0.5, y: 0.5)
                         .frame(width: 12, height: 12)
                         .offset(x: on ? 5 : -5)
                 )
+                .overlay { if highlighted { FocusRing(cornerRadius: 10) } }
         }
         .padding(.horizontal, 8)
         .frame(height: 28)
+    }
+}
+
+/// The ring macOS draws around a focused control: the accent, soft and just outside its edge.
+struct FocusRing: View {
+    var cornerRadius: CGFloat = 6
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(Ink.accent.opacity(0.5), lineWidth: 2.5)
+            .padding(-3)
     }
 }

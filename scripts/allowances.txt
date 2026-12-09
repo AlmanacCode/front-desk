@@ -24,7 +24,7 @@ Sources/Host/AgentConnections/CodexSandbox.swift | try? | 1 | a config.toml that
 Sources/Host/Setup/Miniatures.swift | Task.sleep | 1 | the drawn System Settings switch turning on and off on a loop, while the view shows
 Sources/Host/Setup/PracticeRun.swift | Task { | 5 | the practice agent's output and its exit arrive on Process callbacks; the limit on its first word; the stamp's hold before the last screen; the coach after a pause with no Stop
 Sources/Host/Setup/PracticeRun.swift | Task.sleep | 3 | the waits of the three timed tasks
-Sources/Host/Setup/ReadyView.swift | Task.sleep | 5 | the tags printed one by one, their settling before the stamps, the stamps one by one, the wait for the tags before the first look at the menu bar, and that look every couple of seconds
+Sources/Host/Setup/ReadyView.swift | Task.sleep | 5 | agent chips revealed one by one, their settling before status dots turn green, the dots lighting one by one, the wait before the first look at the menu bar, and that look every couple of seconds
 Sources/Host/Setup/Ring.swift | assumeIsolated | 1 | the ring's fade-out completion handler, which AppKit calls on the main thread
 Sources/Host/Setup/Setup.swift | Task { | 1 | setup's quarter-second loop while its window shows
 Sources/Host/Setup/Setup+Browser.swift | Task { | 1 | refreshing connected browser profiles from the BrowserDesk actor when Settings or browser setup opens

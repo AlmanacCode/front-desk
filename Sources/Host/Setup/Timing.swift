@@ -58,11 +58,11 @@ extension Timing {
     /// rarely enough that a busy agent does not nag.
     static let setupDeclinedQuiet: Duration = .seconds(3_600)
 
-    /// 0.25 s, then 0.38 s each: the agents' tags drop in one by one, quick enough to read as one
-    /// printing, slow enough to see each.
+    /// 0.25 s, then 0.38 s each: the agents' chips appear one by one on the last screen, quick
+    /// enough to read as one arrival, slow enough to see each.
     static let firstTag: Duration = .milliseconds(250)
     static let nextTag: Duration = .milliseconds(380)
 
-    /// 0.7 s: the tags finish swinging before their "Ready" stamps land.
+    /// 0.7 s: the chips settle before their ready dots light.
     static let tagsSettle: Duration = .milliseconds(700)
 }

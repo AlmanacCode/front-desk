@@ -58,9 +58,14 @@ struct SetupCardTests {
             PermissionStatus(permission: .accessibility, granted: true),
             PermissionStatus(permission: .screenRecording, granted: false),
         ])
-        let view = SettingsView(
-            model: model, setup: setup, actions: SettingsWindow.Actions(canCheckForUpdates: { true }))
-        try draw(view, NSSize(width: SettingsWindow.size.width, height: 1_200), "70-settings")
+        for tab in SettingsView.Tab.allCases {
+            let view = SettingsView(
+                model: model, setup: setup, actions: SettingsWindow.Actions(canCheckForUpdates: { true }),
+                initialTab: tab)
+            try draw(
+                view, NSSize(width: SettingsWindow.size.width, height: 620),
+                "70-settings-\(tab.rawValue.lowercased())")
+        }
         try draw(
             RemoveSheet(appName: "Front Desk", actions: SettingsWindow.Actions()), NSSize(width: 440, height: 220),
             "71-remove-confirm")

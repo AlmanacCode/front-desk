@@ -40,6 +40,7 @@ struct AgentConnections: Sendable {
         Kind(name: "Claude Code", homes: [".claude"], skills: ".claude/skills"),
         Kind(name: "Codex", homes: [".codex", ".agents"], skills: ".agents/skills"),
         Kind(name: "Gemini", homes: [".gemini"], skills: ".gemini/skills"),
+        Kind(name: "Cursor", homes: [".cursor"], skills: ".cursor/skills"),
     ]
 
     /// Where an agent's skill folder is, under the home folder: "~/.agents/skills/computer" for Codex.
@@ -138,8 +139,17 @@ struct AgentConnections: Sendable {
         do {
             let text = try Data(contentsOf: source)
             if exists(folder), !written.contains(folder.path(percentEncoded: false)) {
-                // Another copy of Front Desk (a development build, say) put it there.
-                return (try Data(contentsOf: file)) == text ? file : nil
+                let existing: Data?
+                do {
+                    existing = try Data(contentsOf: file)
+                } catch {
+                    existing = nil
+                }
+                if existing == text {
+                    written.insert(file.path(percentEncoded: false))
+                    return file
+                }
+                guard let existing, Self.isFrontDeskSkill(existing) else { return nil }
             }
             if !exists(folder) { try create(folder, &written) }
             if (try? Data(contentsOf: file)) != text {
@@ -153,6 +163,13 @@ struct AgentConnections: Sendable {
             Log.setup.error("Could not give \(path, privacy: .public) the skill: \(error, privacy: .public)")
             return nil
         }
+    }
+
+    /// Whether an existing `SKILL.md` was written by Front Desk, so an update can refresh it
+    /// safely without touching an unrelated user skill that happens to share the folder name.
+    private static func isFrontDeskSkill(_ data: Data) -> Bool {
+        guard let content = String(data: data, encoding: .utf8) else { return false }
+        return content.contains("name: computer") && content.contains("Front Desk")
     }
 
     /// Creates `folder` and any missing parents, recording each one it created.

@@ -13,12 +13,19 @@ struct SetupView: View {
         ZStack {
             switch setup.screen {
             case .move:
-                VStack(spacing: 18) {
+                VStack(spacing: 0) {
                     AppIcon(size: 64)
-                    Text("Move to Applications").font(Ink.display(30)).foregroundStyle(Ink.ink)
+                    Text("Move to Applications")
+                        .font(Ink.display(24)).tracking(-0.4).foregroundStyle(Ink.ink)
+                        .padding(.top, 18)
                     Text(InstalledApp.moveInstruction)
                         .font(Ink.body).foregroundStyle(Ink.muted)
-                    Text(setup.appPath).font(Ink.small).foregroundStyle(Ink.muted).textSelection(.enabled)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 8)
+                    Text(setup.appPath)
+                        .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Ink.muted)
+                        .textSelection(.enabled)
+                        .padding(.top, 14)
                 }
                 .padding(32)
             case .hello: HelloView(setup: setup)
@@ -43,62 +50,66 @@ struct HelloView: View {
     var body: some View {
         HStack(spacing: 0) {
             MiniDesk()
-                .frame(width: 300, height: 300)
+                .frame(width: 280, height: 280)
                 .padding(.leading, 40)
             VStack(alignment: .leading, spacing: 0) {
                 Spacer()
-                title
-                    .font(Ink.display(34))
+                Text("Let your agents use your Mac.")
+                    .font(Ink.display(30))
+                    .tracking(-0.5)
                     .foregroundStyle(Ink.ink)
-                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(bodyText)
+                Text("Background control for your real Mac apps and logged-in browser tabs.")
                     .font(Ink.body)
                     .foregroundStyle(Ink.muted)
-                    .lineSpacing(3)
+                    .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 16)
-                Text("One minute, once.")
-                    .font(Ink.body.weight(.medium))
-                    .foregroundStyle(Ink.ink)
-                    .padding(.top, 10)
-                Button("Let’s go") { setup.letsGo() }
+                    .padding(.top, 12)
+                Button("Get started") { setup.letsGo() }
                     .buttonStyle(InkButtonStyle())
                     .keyboardShortcut(.defaultAction)
-                    .padding(.top, 28)
+                    .padding(.top, 26)
                 Spacer()
-                Text("Nothing about you leaves this Mac.")
-                    .font(Ink.small)
-                    .foregroundStyle(Ink.muted)
-                    .padding(.bottom, 30)
+                Label("100% local. Nothing leaves your Mac.", systemImage: "lock.fill")
+                    .labelStyle(QuietLine())
+                    .padding(.bottom, 28)
             }
-            .padding(.leading, 40)
+            .padding(.leading, 36)
             .padding(.trailing, 44)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
-
-    private var title: Text { Text.headline("Let your agents ", italic: "use", " your Mac.") }
-
-    private var bodyText: String { "They work in your apps behind your windows. Your pointer stays yours." }
 }
 
-/// A switch that was turned off is back on: the stamp lands, and the window closes itself.
+/// A small muted line with its symbol: Hello's privacy line.
+private struct QuietLine: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon.font(.system(size: 10, weight: .semibold))
+            configuration.title.font(.system(size: 12, weight: .medium))
+        }
+        .foregroundStyle(Ink.muted)
+    }
+}
+
+/// A switch that was turned off is back on: the check shows, and the window closes itself.
 struct FixedView: View {
     let setup: Setup
 
     var body: some View {
-        VStack(spacing: 22) {
-            NameTag(spots: TripView.spots(stamps: setup.stamps))
-            Text.headline("You’re ", italic: "set", ".")
-                .font(Ink.display(30))
+        VStack(spacing: 0) {
+            IconBadge(symbol: "checkmark", done: true, size: 52)
+            Text("You’re all set.")
+                .font(Ink.display(24))
+                .tracking(-0.4)
                 .foregroundStyle(Ink.ink)
+                .padding(.top, 20)
             Text("Agents can use your apps again.")
                 .font(Ink.body)
                 .foregroundStyle(Ink.muted)
-            Spacer()
+                .padding(.top, 6)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxHeight: .infinity)
         .task {
             do {
                 try await Task.sleep(for: Timing.practiceStoppedHold + Timing.setupStampHold)
