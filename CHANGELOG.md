@@ -6,35 +6,28 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
-- When an app comes to the front because of an agent (Chrome opening a tab, an app another app
-  started on the agent's click), your app is put back at once instead of a second or two later. A
-  click or key press of yours just before always wins.
+## [0.2.0]
 
-- Opening an app for an agent no longer takes your front app away, even for a moment. Front Desk
-  opens apps behind yours itself, and does not open an app that brings itself to the front when it
-  opens (apps built on Chromium, such as Slack and Chrome, or an app it saw do so): the agent asks
-  you to open it.
-- An app that quits or crashes now answers `app_quit` with how to open it again. Before, its
-  state said it had no window open and suggested File > New.
-- A dialog that blocks its app (an alert, an Open panel) is now the app's state, even when it
-  opened between commands. Input to the app's other windows is refused with `element_covered`
-  until the dialog is answered, instead of ending with an unknown outcome.
-- The display stays on while an agent works in an app, so an unattended Mac no longer locks
-  part way through a task. `computer doctor` says whether it is being kept on.
-- Apps in your own Applications folder can be opened by name while they are not running.
-- `app` waits up to 4 s for the first window of an app it just opened, and says the app is still
-  opening instead of suggesting File > New when none has appeared yet.
-- An element ID from before Front Desk restarted is refused with how to read the app again.
+### Added
+
+- **Background Chrome browser layer:** zero-flag multi-profile Chrome automation with extension-backed profile detection, atomic semantic transactions (`computer.run`), concurrent background tabs (`computer.parallel`), heredoc batching, and full JS/MCP parity (`tab.find()`, deadline propagation, and timeout reporting).
+- **FocusShield:** proactive focus protection returns your app immediately when an agent action causes Chrome or another app to steal focus, while keeping your clipboard, held keys, and drags isolated from agent input.
+- **Shadow Display & Electron AX hydration:** optional hidden virtual display (`CGVirtualDisplay`) for background Electron/Chromium apps with automatic accessibility hydration.
+- **On-device OCR, local JIT skills & opt-in Jev:** built-in Vision OCR (`ocr`, `clickText`), reusable local skills (`computer.skill.save/run/list`), and strictly opt-in System-1 Jev (`computer jev enable`).
+- **Polished onboarding, Settings & Cursor support:** streamlined setup flow, minimal Settings UI with a real `Open at login` toggle, automatic skill updates on app upgrade, and Cursor auto-discovery alongside Claude Code, Codex, and Gemini.
+- **Ask loop & app guides:** agents ask you when a step genuinely needs your input instead of failing blindly; added built-in guides for Chrome, Slack, Notion, Preview, Finder, Music, Spotify, Calendar, Clock, and Numbers.
+
+### Changed
+
+- **Breaking agent API change:** `window_in_use` (exit 80) replaces `app_in_use`. Agents can work in different windows of the same app simultaneously.
+- Opening an app for an agent no longer takes your front app away, even for a moment. Front Desk opens apps behind yours itself, and asks you before opening apps that force themselves forward (such as Chromium apps).
+- An app that quits or crashes now answers `app_quit` with how to open it again. Blocking dialogs (alerts, Open panels) become the app's state and refuse input to covered windows with `element_covered`.
+- The display stays awake while an agent works (`computer doctor` reports keep-awake status).
+- Apps in your own Applications folder can be opened by name while not running; `app` waits up to 4 s for the first window.
+- Commands re-read changed windows once and proceed unless your changes conflict; `app_changed` now reports only real clashes.
+- Removed hardcoded terminal, editor, and agent-app blocks from `ProtectedApps` (customizable in Settings).
+- Stale element IDs from before a Front Desk restart are refused with instructions to re-read.
 - Supported Chrome toolbar dropdowns open on the first click in a background window.
-- A command no longer stops just because you or the app changed the window after the agent last
-  looked, or because the agent paused. It reads the window once and runs when the change is not
-  in its way. Its output first says what changed and whether you did it, so new messages or your
-  typing are not taken for the agent's work.
-- `app_changed` now means a real clash: you typed in the field the agent writes to (your text is
-  kept), changed the element it named, moved the keyboard focus, opened another page or document,
-  or the window changed under a point from its screenshot. The error says which.
-- Breaking agent API change for the next minor release. `window_in_use` (exit 80) replaces
-  `app_in_use`. Agents can use different windows in the same app.
 
 ## [0.1.1]
 
@@ -75,6 +68,7 @@ The first release.
 - Settings, and Remove Front Desk…, which takes away everything the app wrote.
 - Signed automatic updates, installed only while no agent is working.
 
-[Unreleased]: https://github.com/AlmanacCode/front-desk/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/AlmanacCode/front-desk/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/AlmanacCode/front-desk/releases/tag/v0.2.0
 [0.1.1]: https://github.com/AlmanacCode/front-desk/releases/tag/v0.1.1
 [0.1.0]: https://github.com/AlmanacCode/front-desk/releases/tag/v0.1.0
