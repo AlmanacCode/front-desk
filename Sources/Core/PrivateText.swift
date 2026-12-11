@@ -19,7 +19,19 @@ public enum PrivateText {
         #"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{28,}(?![A-Za-z0-9_-])"#)
 
     public static func redact(_ text: String) -> String {
-        guard text.utf8.count >= 7 else { return text }
+        let bytes = text.utf8
+        guard bytes.count >= 7 else { return text }
+        // Below the opaque-token length, an ASCII match needs an assignment, a JWT dot,
+        // or the initial B in Bearer. Let ICU handle all non-ASCII case folding.
+        if bytes.count < 28 {
+            let candidate = bytes.contains { byte in
+                switch byte {
+                case UInt8(ascii: "="), UInt8(ascii: "."), UInt8(ascii: "B"), UInt8(ascii: "b"), 128...255: true
+                default: false
+                }
+            }
+            if !candidate { return text }
+        }
         var clean = text
         let range = NSRange(text.startIndex..., in: text)
         let matches = text.contains("=") ? assignments.matches(in: text, range: range) : []
