@@ -2,8 +2,8 @@
 # The cask for the project's own tap. scripts/release fills in the version and sha256 from the
 # notarized zip it builds; the url follows the release's tag.
 cask "front-desk" do
-  version "0.2.0"
-  sha256 "43609d2567ffc6f56fdb9a1e342f851295e908131d842b54ab6c98a160d2d04e"
+  version "0.3.0"
+  sha256 "903db242434fbbbcf87170f74c421ef2ac4d78f80b049ae1fcb91cc7a2c94d0f"
 
   url "https://github.com/AlmanacCode/front-desk/releases/download/v#{version}/Front-Desk-#{version}.zip"
   name "Front Desk"
