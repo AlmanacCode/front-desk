@@ -626,6 +626,82 @@ with zero blur events, focus requests, tab switches, app activations, shared
 panels or keyboard exceptions in 207 samples. The full local browser suite
 also passed, including the regression that restores the old selection.
 
+## Receipts from auto-upload forms, December 13
+
+A loopback-only invoice form posted the correct PDF once, cleared the picker
+and showed its receipt. The previous version stopped with outcome_unknown.
+The first implementation accepted a fresh visible prefix alone. A hostile
+fixture fooled it twice, including once without sending any request.
+
+The final check requires a trusted input event with the requested backing
+paths in order, one matching completed browser write and a new visible
+status beginning with the specified success phrase. It accepts a cleared
+picker, but refuses a substituted selection or a detached input. A phrase
+uses the form's status regions. A selector can narrow the check. Ordinary
+uploads still verify selection only. Older extensions without receipt
+support cannot start a receipt-dependent batch on the updated host.
+
+Chrome evicted the file request's response body in the first experiment.
+The check uses HTTP status and Content-Length, allowing for multipart
+overhead. This corroborates the site's message, not its persisted bytes.
+Coincidental writes and misleading site content remain possible. A service
+worker, a redirect, missing length, a chunked upload, or a receipt that
+never changes can leave the action unconfirmed. Do not repeat the upload.
+
+On the first network-aware candidate, Claude Code read the correct new code
+from the upload call, entered it in the memo and inspected the form. The
+trial took 10.77 seconds and four MCP calls. The local server received exactly
+one matching PDF. All 66 simulated owner keystrokes stayed in the active tab.
+
+The same candidate ran 3,681 three-client transactions in 20 minutes.
+Each consumed a PDF, uploaded it over loopback, verified a fresh receipt,
+edited a memo, toggled a checkbox and read the title. One form used multipart
+requests and one delayed every fourth response by 120 ms. The server checked
+the exact SHA-256 and request count independently on every round. All 369
+exported packets were re-parsed and matched across restart. Median latency
+was 136.91 ms and p95 was 231.97 ms. All 1,227 simulated characters stayed
+in the owner's draft. No blur, tab activation, focus request, app activation,
+shared panel or keyboard exception was observed in 2,231 keyboard samples.
+
+Across 234 complete footprint samples the first and last twelve-sample
+medians were 115.4 and 122.8 MiB for ten Dev processes (123.2 peak).
+Three workers within that total went from 33.2 to 37.6 MiB. All three exited
+on disconnect while the host stayed up. Chromium went from 658.8 to
+836.2 MiB (843.6 peak). The cause of browser growth remains unproven.
+
+An adversarial sequence replaced the file control after an uncertain upload.
+A subsequent find returned the old ID and stopped before dispatch. A full
+state read recovered the correct control. The host now discards stale
+handles after effects that may have changed the page. A subsequent lookup
+refreshes the tree without reclaiming a tab after user input.
+
+On the installed final build, all 25 disposable cases passed without an
+explicit refresh. They included hidden, stale, duplicated and unrelated
+receipts, late success, optimistic rollback, changed selection, status 202,
+status 422 and a wrong-size request. The 422 case stopped in 34.15 ms
+despite a 2,400 ms timeout. In separate trials a simulated person typed in
+the target tab while waiting for the response and while waiting for the
+receipt to render. The call ended within 16 ms after typing began in each
+case. Both retained the person's text and recorded one POST and zero saves.
+
+Claude Code also handled two background invoice tabs with identical stale
+receipt codes and different files sharing a basename. It used the phrase
+form of the receipt check in a single parallel call. Only the accepted
+archive was reviewed and saved. A rejected upload left the pending tab
+unchecked and unsaved. The server saw each intended hash exactly once.
+Claude identified the fresh code and rejected tab in 18.25 seconds with
+four MCP calls. All 110 simulated owner characters remained in the active
+tab with no recorded activation, shared panel or keyboard exception.
+
+A 95-second repeat on that build verified 294 transactions, including
+30 exports, at 135.45 ms median and 219.49 ms p95. The peak across 18
+complete footprint samples was 118.5 MiB for Dev and 701.3 MiB for Chromium.
+All 98 simulated characters stayed in the owner tab. No focus requests,
+switches, blur events, shared panels, app activations or keyboard exceptions
+were observed in 180 keyboard samples. The full local browser suite passed.
+These tests used headless Chromium and disposable local sites. Physical
+input, external services and long-term browser memory are unqualified.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.

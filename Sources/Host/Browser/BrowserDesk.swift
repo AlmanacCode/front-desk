@@ -86,6 +86,7 @@ actor BrowserDesk {
         var instanceID: String?
         var fileAccessAllowed = false
         var verifiedUploads = false
+        var uploadReceipts = false
         var tabs: [BrowserTabInfo] = []
 
         var slug: String {
@@ -243,7 +244,7 @@ actor BrowserDesk {
                 let type: ProblemType =
                     switch dict["errorName"]?.stringValue {
                     case "TimeoutError": .deadlineReached
-                    case "UploadUnconfirmedError": .outcomeUnknown
+                    case "UploadUnconfirmedError", "UploadReceiptUnconfirmedError": .outcomeUnknown
                     case "AbortError": .userActing
                     case "UnsavedChangesError": .appChanged
                     default: .internalError
@@ -280,6 +281,7 @@ actor BrowserDesk {
                 in: .whitespacesAndNewlines)
             link.profile = label.isEmpty || label.contains(":") ? "Profile \(id.prefix(8))" : ElementText.clean(label)
             link.verifiedUploads = dict["verifiedUploads"] == .bool(true)
+            link.uploadReceipts = dict["uploadReceipts"] == .bool(true)
             if case .bool(let allowed) = dict["fileAccessAllowed"] { link.fileAccessAllowed = allowed }
             updateTabs(for: profileKey, from: decoded)
             Log.ui.info(
@@ -587,14 +589,5 @@ actor BrowserDesk {
     func boolField(_ value: JSONValue, _ key: String) -> Bool {
         guard case .object(let dict) = value, case .bool(let b) = dict[key] else { return false }
         return b
-    }
-
-    func renderJSON(_ value: JSONValue) -> String {
-        do {
-            let data = try WireCoding.encodeLine(value)
-            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
-        } catch {
-            return String()
-        }
     }
 }

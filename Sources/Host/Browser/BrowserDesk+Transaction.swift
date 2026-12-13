@@ -481,7 +481,11 @@ extension BrowserDesk {
     }
 
     func unsupportedUpload(in steps: [JSONValue], profileID: String) -> Bool {
-        links[profileID]?.verifiedUploads != true && steps.contains { stepOp($0) == "upload" }
+        let link = links[profileID]
+        return steps.contains { step in
+            stepOp(step) == "upload"
+                && (link?.verifiedUploads != true || (step["receipt"] != nil && link?.uploadReceipts != true))
+        }
     }
 
     func prepareTransactionSteps(_ steps: inout [JSONValue]) -> Problem? {
@@ -527,5 +531,14 @@ extension BrowserDesk {
             lines.append(contentsOf: changes)
         }
         return lines.joined(separator: "\n")
+    }
+
+    func renderJSON(_ value: JSONValue) -> String {
+        do {
+            let data = try WireCoding.encodeLine(value)
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .newlines)
+        } catch {
+            return String()
+        }
     }
 }

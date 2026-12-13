@@ -95,6 +95,7 @@ extension BrowserDesk {
                 let reason =
                     switch result["errorName"]?.stringValue {
                     case "UnsavedChangesError": "may have unsaved changes"
+                    case "UploadReceiptUnconfirmedError": "has no verified new upload receipt"
                     case "UploadUnconfirmedError": "has an unconfirmed file selection"
                     case "AbortError": "changed hands"
                     default: "did not finish"

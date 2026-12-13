@@ -148,7 +148,9 @@ enum Prelude {
               key: (keys) => printedText(on('key', keys)),
               scroll: (target, direction, pages) => printedText(on('scroll', target, direction, pages)),
               drag: (from, to) => printedText(on('drag', from, to)),
-              upload: (target, files) => printedText(on('upload', target, files)),
+              upload: (target, files, receipt) => receipt === undefined
+                ? printedText(on('upload', target, files))
+                : tab.run([{ op: 'upload', target, files, receipt }]).outputs[0].value,
               goto: (url) => printedText(on('goto', url)),
               navigate: (url) => printedText(on('goto', url)),
               back: () => printedText(on('back')),

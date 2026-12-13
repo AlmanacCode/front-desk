@@ -88,6 +88,7 @@ async function sendHello() {
     version: chrome.runtime.getManifest().version,
     fileAccessAllowed: Boolean(fileAccess),
     verifiedUploads: true,
+    uploadReceipts: true,
     tabs,
   });
 }

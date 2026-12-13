@@ -39,7 +39,10 @@ enum MCPTools {
               fill(label, val, {enter}), check(label), uncheck(label), click(id|label|[x,y]),
               upload(id|label, path|paths), waitFor(text), read(what|css), ocr(query?), clickText(text),
               network(), fetch(url, opts), state/getAXState, find(words), eval(expr), back(), forward(), reload(), close().
-              Upload verifies Chrome's file selection. Check the site separately for acceptance.
+              Upload verifies selection. For auto-uploads use tab.upload(target, path, "Receipt stored")
+              or receipt:"Receipt stored" on an upload step. Use a specific success phrase. A fresh visible
+              form status and a matching completed write are required. Returns the site's message as page data.
+              For a specific status element use {css:"#receipt",prefix:"Receipt stored"} instead of the phrase.
               If selection is unconfirmed, inspect the form without repeating the upload or the batch.
               For downloads compare tab.network() before and after. Look for a new DOWNLOAD guid, state and
               receivedBytes. A click alone does not confirm a download. Never retry an uncertain export.

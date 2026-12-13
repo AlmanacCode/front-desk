@@ -7,6 +7,8 @@
 //   fallback) guarantees occluded background tabs never hang.
 // - File-chooser interception uploads local files silently with no OS Open panel.
 
+import { observeUpload, UploadWrites } from "./upload.js";
+
 const ATTACHED = new Map(); // tabId -> { screencastActive, liveStream, lastDialog, overlayInjected, networkLog }
 const SCREECAST_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
 const FILE_CHOOSER_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
@@ -28,6 +30,8 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   const tabId = source.tabId;
   if (tabId == null) return;
   const info = ATTACHED.get(tabId);
+
+  if (info?.writes && !source.sessionId && params?.requestId) info.writes.observe(method, params);
 
   // A document editor can live in a child frame. Only page worlds in this
   // debugger session can be addressed by these execution context IDs.
@@ -108,7 +112,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
         requestId: params.requestId,
         method: req.method || "GET",
         url: String(req.url || "").slice(0, 500),
-        postDataPreview: req.postData ? String(req.postData).slice(0, 400) : null,
+        postDataPreview: !UPLOADING.has(tabId) && req.postData ? String(req.postData).slice(0, 400) : null,
         status: null,
         mimeType: null,
         at: Date.now(),
@@ -128,6 +132,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 chrome.debugger.onDetach.addListener((source, reason) => {
   const tabId = source.tabId;
   if (tabId == null) return;
+  ATTACHED.get(tabId)?.writes?.cancel();
   ATTACHED.delete(tabId);
   rejectWaiters(SCREECAST_WAITERS, tabId, new Error(`Debugger detached (${reason})`));
   rejectWaiters(FILE_CHOOSER_WAITERS, tabId, new Error(`Debugger detached (${reason})`));
@@ -164,6 +169,7 @@ export function userActed(tabId, kind, at) {
   }
   info.yielded = Symbol();
   info.control = Symbol();
+  info.cancelUpload?.();
   return true;
 }
 
@@ -283,6 +289,7 @@ export async function detach(tabId) {
   if (!info) return;
   info.yielded = Symbol();
   info.control = Symbol();
+  info.cancelUpload?.();
   if (info.liveStream) {
     info.liveStream = false;
     await cdp(tabId, "Page.stopScreencast", {}, 2000).catch(() => {});
@@ -755,63 +762,96 @@ export async function drag(tabId, {
   }
 }
 
-// Take one snapshot. A page can swap the selection while Chrome resolves a
-// large batch, so recheck File identity after inspecting its backing paths.
-async function verifySelection(tabId, objectId, files, control) {
-  const objectGroup = crypto.randomUUID();
-  try {
-    const { result } = await cdp(tabId, "Runtime.callFunctionOn", {
-      objectId, objectGroup,
-      functionDeclaration: `function(count) {
-        if (this.isConnected && this.files?.length === count) return Array.from(this.files);
-      }`,
-      arguments: [{ value: files.length }],
-    });
-    if (!result?.objectId) return false;
-    const props = await cdp(tabId, "Runtime.getProperties", {
-      objectId: result.objectId, ownProperties: true,
-    });
-    const handles = new Map(props.result.map(p => [p.name, p.value?.objectId]));
-    for (const [index, path] of files.entries()) {
-      checkControl(tabId, control);
-      const file = handles.get(String(index));
-      if (!file) return false;
-      const info = await cdp(tabId, "DOM.getFileInfo", { objectId: file });
-      if (info.path !== path) return false;
-    }
-    const check = await cdp(tabId, "Runtime.callFunctionOn", {
-      objectId, objectGroup,
-      functionDeclaration: `function(selected) {
-        return this.isConnected && this.files?.length === selected.length &&
-          selected.every((file, i) => this.files[i] === file);
-      }`,
-      arguments: [{ objectId: result.objectId }], returnByValue: true,
-    });
-    return check.result?.value === true;
-  } finally {
-    // The snapshot and its property handles belong to the same object group.
-    await cdp(tabId, "Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+// Chrome can report success even when the form replaces a selection. Verify
+// every backing path in order, then recheck identity before the next action.
+async function verifySelection(tabId, watch, files, control, timeout, writes) {
+  const until = Date.now() + timeout;
+  const { result } = await cdp(tabId, "Runtime.callFunctionOn", {
+    ...watch, functionDeclaration: "function(count) { return this.files(count); }",
+    arguments: [{ value: files.length }],
+  });
+  if (!result?.objectId) return false;
+  const props = await cdp(tabId, "Runtime.getProperties", {
+    objectId: result.objectId, ownProperties: true,
+  });
+  const handles = new Map(props.result.map(p => [p.name, p.value?.objectId]));
+  for (const [index, path] of files.entries()) {
+    checkControl(tabId, control);
+    const file = handles.get(String(index));
+    if (!file) return false;
+    const info = await cdp(tabId, "DOM.getFileInfo", { objectId: file });
+    if (info.path !== path) return false;
   }
+  // Wait for the write first. An HTTP failure should stop immediately even
+  // when the form never renders an error, and optimistic text may disappear.
+  const bytes = props.result.find(p => p.name === "bytes")?.value?.value;
+  if (writes && (!Number.isSafeInteger(bytes) || !await writes.confirmed(bytes, until))) return false;
+  checkControl(tabId, control);
+  const ms = Math.max(0, until - Date.now());
+  const check = await cdp(tabId, "Runtime.callFunctionOn", {
+    ...watch, functionDeclaration: "function(files, ms) { return this.confirm(files, ms); }",
+    arguments: [{ objectId: result.objectId }, { value: ms }],
+    awaitPromise: true, returnByValue: true,
+  }, ms + 1000);
+  const value = check.result?.value;
+  if (!writes) return value === true;
+  return typeof value === "string" && writes.result(bytes) === true && value;
 }
 
-// Chrome acknowledges assignment even when a change handler replaces the
-// selection. Compare the backing paths, including order, before a later step
-// can submit the form. File names, sizes and timestamps alone can all match.
-async function assignFiles(tabId, backendNodeId, files, mode, control, settle) {
+async function assignFiles(tabId, backendNodeId, params, mode, control, settle) {
+  const { files, receipt, deadlineAt } = params;
+  const objectGroup = crypto.randomUUID();
   checkControl(tabId, control);
+  const info = ATTACHED.get(tabId);
+  let dispose;
   try {
-    await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId, files }, 5000);
-    await settle();
-    const verified = await withNode(tabId, backendNodeId,
-      objectId => verifySelection(tabId, objectId, files, control));
-    if (!verified) throw new Error("Selection changed");
+    const { result, exceptionDetails } = await withNode(tabId, backendNodeId, objectId =>
+      cdp(tabId, "Runtime.callFunctionOn", {
+        objectId, objectGroup, functionDeclaration: observeUpload.toString(),
+        arguments: [{ value: receipt ?? null }],
+      }));
+    if (exceptionDetails || !result?.objectId) {
+      throw new Error("Check the file input and use a unique receipt selector. No file was assigned.");
+    }
+    const watch = { objectId: result.objectId, objectGroup };
+    if (receipt) {
+      info.writes = new UploadWrites();
+      dispose = () => cdp(tabId, "Runtime.callFunctionOn", {
+        ...watch, functionDeclaration: "function() { this.dispose(); }",
+      }).catch(() => {});
+      info.cancelUpload = () => {
+        info.writes.cancel();
+        dispose();
+      };
+    }
     checkControl(tabId, control);
-    return { uploaded: files.length, mode, verified: true };
-  } catch {
-    throw new DOMException(
-      "Chrome could not confirm the selected files. Check the form before continuing. Do not repeat the upload.",
-      "UploadUnconfirmedError"
-    );
+    if (deadlineAt != null && Date.now() >= deadlineAt) throw new DOMException("Upload expired.", "TimeoutError");
+    try {
+      await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId, files }, 5000);
+      await settle();
+      const remaining = deadlineAt == null ? 4000 : Math.max(0, deadlineAt - Date.now());
+      const timeout = receipt ? Math.min(remaining, params.timeoutMs ?? 4000, 10000) : 0;
+      const verified = await verifySelection(tabId, watch, files, control, timeout, info.writes);
+      checkControl(tabId, control);
+      if (!verified) throw new Error("Unconfirmed");
+      return { uploaded: files.length, mode, verified: true, receipt: receipt ? verified : undefined };
+    } catch {
+      if (info.yielded) {
+        throw new DOMException("Tab control changed during upload. Leave the form alone. Do not repeat the upload.", "AbortError");
+      }
+      const missing = receipt ? "the selected files and a new receipt" : "the selected files";
+      throw new DOMException(
+        `Chrome could not confirm ${missing}. Check the form before continuing. Do not repeat the upload.`,
+        receipt ? "UploadReceiptUnconfirmedError" : "UploadUnconfirmedError"
+      );
+    }
+  } finally {
+    if (dispose) {
+      delete info.writes;
+      delete info.cancelUpload;
+      await dispose();
+    }
+    await cdp(tabId, "Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
   }
 }
 
@@ -827,7 +867,8 @@ export async function uploadFiles(tabId, params, settle) {
   }
 }
 
-async function selectFiles(tabId, { backendNodeId, x, y, files, nameTag }, settle) {
+async function selectFiles(tabId, params, settle) {
+  const { backendNodeId, x, y, nameTag } = params;
   const { control } = await ensureAttached(tabId);
   // Check if target is already an <input type="file"> for direct assignment.
   if (backendNodeId != null) {
@@ -837,7 +878,7 @@ async function selectFiles(tabId, { backendNodeId, x, y, files, nameTag }, settl
       desc?.node?.nodeName?.toLowerCase() === "input" &&
       attrs.some((a, i) => i % 2 === 0 && a === "type" && attrs[i + 1]?.toLowerCase() === "file");
     if (isFileInput) {
-      return assignFiles(tabId, backendNodeId, files, "direct", control, settle);
+      return assignFiles(tabId, backendNodeId, params, "direct", control, settle);
     }
   }
 
@@ -856,7 +897,7 @@ async function selectFiles(tabId, { backendNodeId, x, y, files, nameTag }, settl
     if (!chooser?.backendNodeId) {
       throw new Error("Chrome file chooser did not expose a target file input.");
     }
-    return await assignFiles(tabId, chooser.backendNodeId, files, "chooser", control, settle);
+    return await assignFiles(tabId, chooser.backendNodeId, params, "chooser", control, settle);
   } finally {
     clearTimeout(timer);
     FILE_CHOOSER_WAITERS.delete(tabId);

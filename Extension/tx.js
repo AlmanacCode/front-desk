@@ -823,7 +823,10 @@ export async function runTransaction(
         }
       } else {
         const files = Array.isArray(step.files) ? step.files : step.file ? [step.file] : [];
-        await cdp.uploadFiles(tabId, { ...location, files, nameTag }, () => waitReactiveSettle(tabId, prevUrl));
+        const result = await cdp.uploadFiles(tabId, {
+          ...location, files, nameTag, receipt: step.receipt, timeoutMs: step.timeoutMs, deadlineAt,
+        }, () => waitReactiveSettle(tabId, prevUrl));
+        if (step.receipt) outputs.push({ step: i, op, key: step.as || null, value: result.receipt });
         continue;
       }
       await waitReactiveSettle(tabId, prevUrl);

@@ -18,6 +18,13 @@ extension BrowserDesk {
             await executeAction(action, session: session, agent: agent)
         }
         if !emit || reply.problem != nil { sessionTabs[session]?.shown = false }
+        // A form can replace its controls even when an upload or batch stops.
+        // Invalidate the old handles. Only the next read should fetch a new tree.
+        if let problem = reply.problem, problem.effect != .none {
+            sessionTabs[session]?.lastElements.removeAll()
+            sessionTabs[session]?.backendByElement.removeAll()
+            sessionTabs[session]?.elementByBackend.removeAll()
+        }
         return reply
     }
 
@@ -154,6 +161,7 @@ extension BrowserDesk {
                     "profile": .string(link.profile),
                     "fileAccessAllowed": .bool(link.fileAccessAllowed),
                     "verifiedUploads": .bool(link.verifiedUploads),
+                    "uploadReceipts": .bool(link.uploadReceipts),
                     "tabCount": .number(Double(link.tabs.count)),
                 ])
             })
@@ -351,6 +359,8 @@ extension BrowserDesk {
             return noTabSelected()
         }
         if target.lastElements.isEmpty {
+            // An implicit refresh must not reclaim a tab from its owner.
+            if let yielded = checkYielded(target) { return yielded }
             let reply = await handleState(
                 tabID: target.tabID, full: true, withScreenshot: false, session: session, nameTag: nameTag)
             if reply.problem != nil { return reply }

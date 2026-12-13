@@ -44,6 +44,13 @@ enum BrowserUpload {
         }
     }
 
+    private static let invalidReceipt = Problem(
+        .invalidCommand, detail: "Use a success phrase for receipt, or an object with css and prefix.")
+
+    private static func validText(_ text: String, limit: Int) -> Bool {
+        text.utf8.count <= limit && !text.allSatisfy(\.isWhitespace) && !text.utf8.contains(0)
+    }
+
     static func normalize(_ step: inout [String: JSONValue]) throws(Problem) {
         let paths: [String]
         switch (step["file"], step["files"]) {
@@ -53,6 +60,24 @@ enum BrowserUpload {
             paths = values.compactMap(\.stringValue)
             guard paths.count == values.count else { throw invalid }
         default: throw invalid
+        }
+        if let receipt = step["receipt"] {
+            let prefix: String
+            switch receipt {
+            case .string(let text): prefix = text
+            case .object(let spec):
+                guard spec.count == 2, let css = spec["css"]?.stringValue, validText(css, limit: 512),
+                    let text = spec["prefix"]?.stringValue
+                else { throw invalidReceipt }
+                prefix = text
+            default: throw invalidReceipt
+            }
+            guard validText(prefix, limit: 256) else { throw invalidReceipt }
+            if let timeout = step["timeoutMs"] {
+                guard let ms = timeout.numberValue, let value = Int(exactly: ms), (1...10000).contains(value) else {
+                    throw Problem(.invalidCommand, detail: "Choose a receipt timeout from 1 to 10000 milliseconds.")
+                }
+            }
         }
         try validate(paths)
         step.removeValue(forKey: "file")

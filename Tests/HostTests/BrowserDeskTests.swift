@@ -24,6 +24,30 @@ struct BrowserDeskTests {
         var ordered: [String: JSONValue] = ["files": .array([second, first])]
         try BrowserUpload.normalize(&ordered)
         #expect(ordered["files"] == .array([second, first]))
+        let receipt: JSONValue = .object(["css": .string("#result"), "prefix": .string("Stored")])
+        for expectation in [receipt, .string("Stored")] {
+            var step: [String: JSONValue] = ["file": first, "receipt": expectation]
+            try BrowserUpload.normalize(&step)
+            #expect(step == ["files": .array([first]), "receipt": expectation])
+        }
+        let invalidReceipts: [[String: JSONValue]] = [
+            ["file": first, "receipt": .string(" ")],
+            ["file": first, "receipt": .null],
+            ["file": first, "receipt": .object(["css": .string("output")])],
+            ["file": first, "receipt": .object(["prefix": .string("OK"), "css": .string("")])],
+            ["file": first, "receipt": receipt, "timeoutMs": .number(-1)],
+            ["file": first, "receipt": receipt, "timeoutMs": .number(10001)],
+        ]
+        for var step in invalidReceipts {
+            do {
+                try BrowserUpload.normalize(&step)
+                Issue.record("Invalid receipt was accepted")
+            } catch {
+                #expect(error.type == .invalidCommand)
+                #expect(error.effect == .none)
+                #expect(error != BrowserUpload.invalid)
+            }
+        }
         let bad: [[String: JSONValue]] = [
             [:], ["files": .array([])], ["files": .array([first, .null])],
             ["files": .string("relative.pdf")], ["file": first, "files": second],
@@ -225,11 +249,15 @@ struct BrowserDeskTests {
                 "results": .array([
                     .object(["tabId": .number(10), "ok": .bool(true)]),
                     .object(["tabId": .number(11), "ok": .bool(false), "errorName": .string("UploadUnconfirmedError")]),
+                    .object([
+                        "tabId": .number(12), "ok": .bool(false), "errorName": .string("UploadReceiptUnconfirmedError"),
+                    ]),
                 ]),
             ]))
         #expect(mixed.problem?.effect == .partial)
-        #expect(mixed.problem?.detail.contains("Completed 1 of 2") == true)
+        #expect(mixed.problem?.detail.contains("Completed 1 of 3") == true)
         #expect(mixed.problem?.detail.contains("Tab 11 has an unconfirmed file selection") == true)
+        #expect(mixed.problem?.detail.contains("Tab 12 has no verified new upload receipt") == true)
 
         let close = await desk.run(.close(tabID: nil), session: session, agent: agent)
         #expect(close.problem?.type == .appChanged)

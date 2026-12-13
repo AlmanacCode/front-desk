@@ -28,6 +28,21 @@ INVOICE = b"FD-271 total 42"
 
 
 class Site(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/receipt" or "bench=allowed" not in self.headers.get("Cookie", ""):
+            self.send_error(403)
+            return
+        size = int(self.headers.get("Content-Length", "0"))
+        if size != len(INVOICE):
+            self.send_error(400)
+            return
+        digest = hashlib.sha256(self.rfile.read(size)).hexdigest()
+        self.server.receipts.append(digest)
+        self.send_response(201)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(f"Stored {digest}".encode())
+
     def do_GET(self):
         if self.path == "/login":
             self.send_response(200)
@@ -381,6 +396,36 @@ def exercise(ctx, folder, url, args):
     assert field.input_value() == memo
     assert page.evaluate("document.querySelector('input[type=file]').files[0].text()") == INVOICE.decode()
     check_active("unconfirmed upload")
+    # An auto-upload field clears immediately. Only fresh corroborated feedback
+    # allows the next action. Neither a stale receipt nor UI text alone suffices.
+    page.evaluate("""() => {
+        const input = document.querySelector("input[type=file]");
+        const output = document.querySelector("output");
+        input.onchange = async () => {
+            window.assignments++;
+            const body = input.files[0];
+            input.value = "";
+            const response = await fetch("/receipt", {method:"POST", body});
+            output.textContent = await response.text();
+        };
+    }""")
+    digest = hashlib.sha256(other.read_bytes()).hexdigest()
+    upload = dict(op="upload", target="Receipt", file=str(other), receipt="Stored", timeoutMs=600)
+    response = cli(*prefix, "run", json.dumps([upload]))
+    assert f"Stored {digest}" in response
+    assert page.evaluate("document.querySelector('input[type=file]').files.length") == 0
+    forbidden = dict(op="fill", target="Memo", value="Should not run")
+    cli(*prefix, "run", json.dumps([upload, forbidden]), failure="Do not repeat the upload")
+    assert field.input_value() == memo and page.evaluate("window.assignments") == 3
+    page.evaluate("""() => {
+        document.querySelector("input[type=file]").onchange = () => {
+            window.assignments++;
+            document.querySelector("output").textContent = "Stored without a request";
+        };
+    }""")
+    cli(*prefix, "run", json.dumps([upload, forbidden]), failure="Do not repeat the upload")
+    assert field.input_value() == memo and page.evaluate("window.assignments") == 4
+    check_active("auto-upload receipt")
     cli(
         "parallel",
         json.dumps(
@@ -615,6 +660,7 @@ def main():
         tempfile.TemporaryDirectory() as tmp,
         sync_playwright() as pw,
     ):
+        server.receipts = []
         folder = Path(tmp)
 
         def launch(profile):
@@ -654,6 +700,8 @@ def main():
                     trial["exercise"](ctx, url, CLI, cli, args.concurrent_out, hard=args.hard, prefer_downloads=args.download_only)
             with launch("primary") as ctx:
                 exercise(ctx, folder, url, args)
+                digest = hashlib.sha256(INVOICE.replace(b"42", b"57")).hexdigest()
+                assert server.receipts == [digest, digest]
             exercise_profiles(launch, extension_id, url)
         finally:
             server.shutdown()
