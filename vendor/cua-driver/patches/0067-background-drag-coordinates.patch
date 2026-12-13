@@ -1,0 +1,254 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 01:13:00 -0800
+Subject: [PATCH] Use the click's window coordinates for background drags
+
+Sonoma can interpret the initial down in window coordinates. Stamp every
+point consistently, including the held drop, and remove the extra off-window
+click just as for ordinary background clicks.
+
+---
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+--- a/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/input/mouse.rs
+@@ -562,21 +562,6 @@
+     delay_after: std::time::Duration,
+ }
+ 
+-/// Whether WindowServer hands the `CGEventSetWindowLocation` stamp of a
+-/// pid-routed click to the target as its window-local point. macOS 27 does:
+-/// a screen-point stamp arrives as `locationInWindow == (screen_x, height -
+-/// screen_y)`, so the click lands shifted by the window's origin (AppKit,
+-/// Chromium and GPUI windows alike). Earlier releases derived the local point
+-/// from the screen stamp themselves.
+-fn window_location_is_window_local() -> bool {
+-    static WINDOW_LOCAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+-    *WINDOW_LOCAL.get_or_init(|| {
+-        crate::tools::macos_product_version()
+-            .and_then(|version| version.split('.').next()?.parse::<u32>().ok())
+-            .is_some_and(|major| major >= 27)
+-    })
+-}
+-
+ // Let the target update its tracking state after the stamped move.
+ const BACKGROUND_MOVE_SETTLE: std::time::Duration = std::time::Duration::from_millis(15);
+ const BACKGROUND_MULTI_CLICK_GAP: std::time::Duration = std::time::Duration::from_millis(80);
+@@ -779,10 +764,6 @@
+ enum BackgroundDragEventKind {
+     /// Stamped `mouseMoved` at the start point (cursor-tracking primer).
+     Move,
+-    /// Off-screen left down/up at (-1, -1): the same Chromium user-activation
+-    /// primer the background click recipe sends before its target pair.
+-    PrimerDown,
+-    PrimerUp,
+     Down,
+     Dragged,
+     Up,
+@@ -793,7 +774,7 @@
+     kind: BackgroundDragEventKind,
+     /// Screen point: the event location.
+     point: (f64, f64),
+-    /// Field 0 gesture phase: move 2, primer down 1, primer up 2, gesture 3.
++    /// Field 0 gesture phase: move 2, gesture 3.
+     phase: i64,
+     click_state: i64,
+     delay_after_ms: u64,
+@@ -801,8 +782,7 @@
+ 
+ /// The complete background drag gesture, as data.
+ ///
+-/// One stamped move primes the target's cursor-tracking state, an off-screen
+-/// primer click satisfies Chromium's user-activation gate, and then one
++/// As for a click, one stamped move primes tracking. Only the requested
+ /// down, `steps` interpolated drags and one up make the gesture. Every event
+ /// is posted exactly once.
+ fn background_drag_plan(
+@@ -814,7 +794,6 @@
+     use BackgroundDragEventKind::*;
+     let steps = steps.max(1);
+     let step_delay_ms = duration_ms / steps as u64;
+-    let off_screen = (-1.0, -1.0);
+     let step = |kind, point, phase, click_state, delay_after_ms| BackgroundDragStep {
+         kind,
+         point,
+@@ -822,10 +801,8 @@
+         click_state,
+         delay_after_ms,
+     };
+-    let mut plan = Vec::with_capacity(steps + 5);
++    let mut plan = Vec::with_capacity(steps + 3);
+     plan.push(step(Move, from, 2, 0, 15));
+-    plan.push(step(PrimerDown, off_screen, 1, 1, 1));
+-    plan.push(step(PrimerUp, off_screen, 2, 1, 100));
+     // A short hold before the first drag lets drag sources (NSTableView,
+     // Chromium pointer capture) arm their tracking.
+     plan.push(step(Down, from, 3, 1, 30));
+@@ -846,14 +823,9 @@
+ }
+ 
+ impl BackgroundDragStep {
+-    /// The `CGEventSetWindowLocation` stamp. `stamp_origin` is the window's
+-    /// screen origin on macOS 27+, which reads the stamp as window-local, and
+-    /// `(0, 0)` before, which reads it as the screen point. The off-screen
+-    /// primer keeps `(-1, -1)` either way, as the click recipe does.
++    /// AppKit reads the mouse-down stamp in window coordinates even on Sonoma.
++    /// A valid screen point can be negative on a secondary display.
+     fn window_location(&self, stamp_origin: (f64, f64)) -> (f64, f64) {
+-        if self.point == (-1.0, -1.0) {
+-            return self.point;
+-        }
+         (self.point.0 - stamp_origin.0, self.point.1 - stamp_origin.1)
+     }
+ }
+@@ -864,9 +836,8 @@
+ /// is posted to the process (SkyLight `SLEventPostToPid`, or the public
+ /// per-pid API only when the SPI is absent), carries the exact window in the
+ /// routing fields (f51/f91/f92), the target pid (f40) and one gesture ID
+-/// (f58), and is stamped with its own location: window-local on macOS 27+,
+-/// using `window_origin` (the window's screen origin), the screen point
+-/// before. The hardware pointer is never
++/// (f58), and uses a window-local stamp alongside the screen point.
++/// The hardware pointer is never
+ /// warped and nothing is posted to the global HID tap, so the user's pointer,
+ /// frontmost app and window order stay as they were. The caller makes the
+ /// window AppKit-key without raising it first
+@@ -933,23 +904,14 @@
+     let route = post_route(MousePostMode::SkyLightPreferred, skylight_available());
+     let window_id = wid as i64;
+ 
+-    let stamp_origin = if window_location_is_window_local() {
+-        window_origin
+-    } else {
+-        (0.0, 0.0)
+-    };
+     let mut session: Option<bool> = None;
+     for step in background_drag_plan(from, to, steps, duration_ms) {
+         if session.is_some() && step.kind == Dragged {
+             continue;
+         }
+-        // (type, button, button number, subtype). Primers keep the click
+-        // recipe's left button and touch subtype; the gesture itself is a
+-        // plain mouse drag (subtype 0), like the foreground drag.
++        // Match the click's tracking move, then use a plain mouse gesture.
+         let (event_type, event_button, event_button_number, subtype) = match step.kind {
+             Move => (CGEventType::MouseMoved, CGMouseButton::Left, 0, 3),
+-            PrimerDown => (CGEventType::LeftMouseDown, CGMouseButton::Left, 0, 3),
+-            PrimerUp => (CGEventType::LeftMouseUp, CGMouseButton::Left, 0, 3),
+             Down => (down_type, cg_button, button_number, 0),
+             Dragged => (dragged_type, cg_button, button_number, 0),
+             Up => (up_type, cg_button, button_number, 0),
+@@ -978,8 +940,10 @@
+             set(92, window_id);
+             set(58, gesture_id);
+             let stamped = BackgroundDragStep { point, ..step };
+-            let (stamp_x, stamp_y) = stamped.window_location(stamp_origin);
+-            crate::input::skylight::set_window_location(ptr, stamp_x, stamp_y);
++            let (stamp_x, stamp_y) = stamped.window_location(window_origin);
++            if !crate::input::skylight::set_window_location(ptr, stamp_x, stamp_y) {
++                anyhow::bail!("could not stamp the background drag's window location");
++            }
+             set_explicit_flags(&event, flags);
+             dispatch_mouse_event(route, pid, &event);
+             Ok(())
+@@ -2272,37 +2236,30 @@
+         let kinds: Vec<_> = plan.iter().map(|step| step.kind).collect();
+         assert_eq!(
+             kinds,
+-            [Move, PrimerDown, PrimerUp, Down, Dragged, Dragged, Dragged, Dragged, Up]
++            [Move, Down, Dragged, Dragged, Dragged, Dragged, Up]
+         );
+         assert_eq!(plan[0].point, (100.0, 200.0));
++        assert_eq!(plan[1].point, (100.0, 200.0));
++        assert_eq!(plan[2].point, (150.0, 175.0));
+         assert_eq!(
+-            plan[1].point,
+-            (-1.0, -1.0),
+-            "the primer click stays off-screen"
+-        );
+-        assert_eq!(plan[3].point, (100.0, 200.0));
+-        assert_eq!(plan[4].point, (150.0, 175.0));
+-        assert_eq!(
+-            plan[7].point,
++            plan[5].point,
+             (300.0, 100.0),
+             "the last drag lands on the drop point"
+         );
+-        assert_eq!(plan[8].point, (300.0, 100.0));
+-        for step in &plan[3..] {
++        assert_eq!(plan[6].point, (300.0, 100.0));
++        for step in &plan[1..] {
+             assert_eq!(step.phase, 3, "down, drags and up share one gesture phase");
+             assert_eq!(step.click_state, 1);
+         }
+-        assert_eq!(plan[4].delay_after_ms, 100);
++        assert_eq!(plan[2].delay_after_ms, 100);
+         assert!(
+-            plan[7].delay_after_ms >= 50,
++            plan[5].delay_after_ms >= 50,
+             "the drop point settles before release"
+         );
+     }
+ 
+     #[test]
+-    fn macos_27_background_drag_stamps_window_local_points() {
+-        // A window at (170, 194): on macOS 27 a screen-point stamp at
+-        // (270, 294) would land at (270, 294) inside the window, not (100, 100).
++    fn background_drag_stamps_window_local_points() {
+         let origin = (170.0, 194.0);
+         let plan = background_drag_plan((270.0, 294.0), (370.0, 394.0), 2, 0);
+         let stamps: Vec<_> = plan
+@@ -2314,21 +2271,14 @@
+             stamps,
+             [
+                 (Move, (100.0, 100.0)),
+-                (PrimerDown, (-1.0, -1.0)),
+-                (PrimerUp, (-1.0, -1.0)),
+                 (Down, (100.0, 100.0)),
+                 (Dragged, (150.0, 150.0)),
+                 (Dragged, (200.0, 200.0)),
+                 (Up, (200.0, 200.0)),
+             ]
+         );
+-        for step in &plan {
+-            assert_eq!(
+-                step.window_location((0.0, 0.0)),
+-                step.point,
+-                "before macOS 27 the stamp stays the screen point"
+-            );
+-        }
++        let left = background_drag_plan((-1.0, -1.0), (0.0, 0.0), 1, 0);
++        assert_eq!(left[1].window_location((-101.0, -101.0)), (100.0, 100.0));
+     }
+ 
+     #[test]
+@@ -2367,8 +2317,6 @@
+             [
+                 "MouseMoved",
+                 "LeftMouseDown",
+-                "LeftMouseUp",
+-                "LeftMouseDown",
+                 "LeftMouseDragged",
+                 "LeftMouseDragged",
+                 "LeftMouseUp"
+@@ -2418,7 +2366,7 @@
+         assert!(posted
+             .iter()
+             .all(|posted| posted.route == PostRoute::PublicPid));
+-        let gesture: Vec<_> = posted[3..]
++        let gesture: Vec<_> = posted[1..]
+             .iter()
+             .map(|posted| (posted.event.as_str(), posted.button))
+             .collect();
+@@ -2459,10 +2407,10 @@
+         )
+         .unwrap();
+         assert_eq!(outcome, BackgroundDragOutcome::DragSession { ended: true });
+-        let gesture: Vec<_> = capture.posted()[3..]
++        let gesture: Vec<_> = capture.posted()[1..]
+             .iter()
+             .map(|posted| posted.event.clone())
+-            .zip(capture.locations()[3..].iter().copied())
++            .zip(capture.locations()[1..].iter().copied())
+             .collect();
+         let at = |event: &str, x: f64| (event.to_owned(), (x, 0.0));
+         assert_eq!(
