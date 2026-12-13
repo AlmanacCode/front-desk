@@ -311,7 +311,7 @@ async function dispatch(method, params) {
 
     case "tab.network": {
       await cdp.ensureAttached(params.tabId);
-      return { requests: cdp.getNetworkLog(params.tabId) };
+      return cdp.getNetworkLog(params.tabId, params.download);
     }
 
     case "tab.fetch": {

@@ -113,6 +113,33 @@ preserves the entire file, even when the initial read only listed 12 pages.
 - `cua.getApp("/absolute/file.pdf")` selects an existing Preview window by document URL. Use this
   to see unsaved edits. A missing or ambiguous match returns `window_not_found` without a launch.
 
+## Attaching a browser export
+
+For an authorized transfer between two tabs in one session and profile,
+use the control that actually starts the download. The following example
+assumes that the destination confirms uploads with a “Stored” status.
+
+```js
+const source = computer.tab(sourceId)
+const destination = computer.tab(destinationId)
+const file = source.download("Export")
+const receipt = destination.upload("Receipt", file, "Stored")
+```
+
+`download` clicks once and waits up to five seconds for a single completed
+transfer within the call budget. It returns a short-lived file reference.
+For keyboard exports or slower sites, compare `source.network()` before and
+after. Use the new completed `DOWNLOAD` entry's `file` field. The CLI shows
+the same reference in `computer tab network`. Use it wherever an upload
+accepts a path. Never guess from a filename or repeat an uncertain export.
+
+The extension needs Chrome's downloads permission. It queries the exact URL
+of a download seen on an attached tab. Redirects, multiple history matches,
+private browsing and unsafe downloads cannot produce a new reference.
+The host keeps up to 40 references per session and profile, checks the file
+revision again before dispatch, and clears references at session end. A
+completed transfer without a file reference cannot be attached this way.
+
 ## Keyboard diagnostics
 
 `computer --json doctor` reports current keyboard ownership in `safety.keyboard`.

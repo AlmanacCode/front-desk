@@ -26,9 +26,6 @@ extension BrowserDesk {
             return BrowserReply(
                 output: "", problem: Problem(.invalidCommand, detail: "Transaction steps must be a valid JSON array."))
         }
-        if let violation = prepareTransactionSteps(&parsedSteps) {
-            return BrowserReply(output: "", problem: violation)
-        }
 
         let profileID: String
         var resolvedTabID = tabID
@@ -51,6 +48,9 @@ extension BrowserDesk {
             profileID = matched
         }
 
+        if let violation = prepareTransactionSteps(&parsedSteps, profile: profileID, session: session) {
+            return BrowserReply(output: "", problem: violation)
+        }
         return await executeTransactionSteps(
             profileID: profileID,
             initialTabID: resolvedTabID,
@@ -255,28 +255,28 @@ extension BrowserDesk {
         }
     }
 
-    func handleNetwork(tabID: Int?, session: SessionKey, nameTag: String) async -> BrowserReply {
+    func handleNetwork(tabID: Int?, download: String?, session: SessionKey, nameTag: String) async -> BrowserReply {
         guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: nameTag) else {
             return noTabSelected()
         }
-        switch await sendRPC(
-            to: active.profileID,
-            method: "tab.network",
-            params: .object(["tabId": .number(Double(active.tabID))]))
-        {
+        var params: [String: JSONValue] = ["tabId": .number(Double(active.tabID))]
+        if let download { params["download"] = .string(download) }
+        switch await sendRPC(to: active.profileID, method: "tab.network", params: .object(params)) {
         case .failure(let problem):
             return BrowserReply(output: "", problem: problem)
         case .success(let value):
-            guard case .object(let obj) = value, case .array(let reqs) = obj["requests"], !reqs.isEmpty else {
+            guard case .object(let obj) = value, case .array(let requests) = obj["requests"], !requests.isEmpty else {
                 return BrowserReply(output: "No requests or downloads recorded yet.", data: .array([]))
             }
+            let reqs = downloadReceipts(requests, files: obj["files"], profile: active.profileID, session: session)
             let lines = reqs.map { item -> String in
                 let method = stringField(item, "method")
                 if method == "DOWNLOAD" {
                     let state = stringField(item, "state")
                     let bytes = intField(item, "receivedBytes").map(String.init) ?? "unknown"
                     let name = ElementText.clean(stringField(item, "suggestedFilename"))
-                    return "Download [\(state)] \(name) (\(bytes) bytes)"
+                    let file = item["file"]?.stringValue.map { " " + $0 } ?? String()
+                    return "Download [\(state)] \(name) (\(bytes) bytes)" + file
                 }
                 let status = intField(item, "status").map(String.init) ?? "-"
                 let url = stringField(item, "url")
@@ -488,7 +488,7 @@ extension BrowserDesk {
         }
     }
 
-    func prepareTransactionSteps(_ steps: inout [JSONValue]) -> Problem? {
+    func prepareTransactionSteps(_ steps: inout [JSONValue], profile: String, session: SessionKey) -> Problem? {
         for index in steps.indices {
             let op = stepOp(steps[index])
             guard case .object(var obj) = steps[index], !op.isEmpty,
@@ -503,7 +503,9 @@ extension BrowserDesk {
                 return Problem(.appProtected, detail: blocked.reason)
             }
             if op == "upload" {
-                do { try BrowserUpload.normalize(&obj) } catch { return error }
+                do {
+                    try BrowserUpload.normalize(&obj, downloads: links[profile]?.downloads[session] ?? [])
+                } catch { return error }
                 steps[index] = .object(obj)
             }
         }

@@ -45,8 +45,10 @@ enum MCPTools {
               Verified chunks extend the default wait within the call deadline. An upload step can set timeoutMs (1–50000).
               For a specific status element use {css:"#receipt",prefix:"Receipt stored"} instead of the phrase.
               If selection is unconfirmed, inspect the form without repeating the upload or the batch.
-              For downloads compare tab.network() before and after. Look for a new DOWNLOAD guid, state and
-              receivedBytes. A click alone does not confirm a download. Never retry an uncertain export.
+              For one export click use const file = source.download("Export"), then destination.upload(target, file)
+              in the same profile and session. For other gestures compare tab.network() before and after for a new
+              completed DOWNLOAD guid, receivedBytes and file. Use entry.file as the path, never guess it.
+              If uncertain, inspect tab.network() without repeating the export.
               Use tab.screenshot() for a canvas or tab.screenshot({region:[x,y,width,height]}) for a viewport crop.
               After actions only changed controls may print. Use tab.state({full:true}) for a fresh tree.
             - Optional System-1 (when Use Jev is enabled): computer.jev.status/choose/verify/locate.

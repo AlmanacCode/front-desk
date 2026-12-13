@@ -125,8 +125,8 @@ extension BrowserDesk {
             return await handleOCR(tabID: tabID, query: query, session: session, nameTag: nameTag)
         case .clickText(let tabID, let text):
             return await handleClickText(tabID: tabID, text: text, session: session, nameTag: nameTag)
-        case .network(let tabID):
-            return await handleNetwork(tabID: tabID, session: session, nameTag: nameTag)
+        case .network(let tabID, let download):
+            return await handleNetwork(tabID: tabID, download: download, session: session, nameTag: nameTag)
         case .fetch(let tabID, let url, let method, let body, let headersJSON):
             return await handleFetch(
                 tabID: tabID, url: url, method: method, body: body, headersJSON: headersJSON, session: session,

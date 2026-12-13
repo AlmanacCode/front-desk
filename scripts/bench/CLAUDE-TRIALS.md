@@ -775,6 +775,93 @@ server verifies the bytes independently. Signed-in external sites and physical
 typing are unqualified. The download-to-upload trial still uses the harness
 to save the download at a known path.
 
+## Handing a Chrome export to another tab, December 13
+
+Previously the test harness saved a Chrome download at a path it supplied
+to the agent. The browser trial now keeps that path private and checks the
+file independently after the agent attaches it. The extension uses the
+downloads permission. Chrome's debugger supplied a GUID and byte count
+but no path, and the downloads API used a different integer ID. On two
+identically named 87-byte SVGs, the hashes and GUIDs differed. A page
+that revoked its blob immediately prevented reading the URL after the click.
+
+The extension looks up an observed URL with at most two results. A
+non-unique history match provides no new reference. The host checks the
+revision at lookup and before dispatch. The reference is scoped to the
+connection and agent session. This does not lock a file against changes
+after dispatch or prove that a site stored its bytes.
+
+On the initial candidate, a quiet Claude Code run drew a four-node flow
+in an offline copy of Excalidraw, exported one 890 by 100 PNG, found it
+through the network log and attached it to a loopback invoice. All three
+arrows were bound at both ends. The server received the exact 21,760 bytes
+and Claude saved only after a fresh receipt (21.224 seconds, seven calls).
+All 120 simulated characters stayed in the owner tab. No activation, panel
+or keyboard exception occurred in 41 samples. Some UI fonts fell back
+locally. No personal data or signed-in service was used.
+
+A rapid single-tab trial timed out waiting for a download. No uncertain
+click was repeated. A fresh profile with a 330 ms interval completed 120
+same-name transfers. A separate three-client rehearsal read three of 33
+files before completion. The network read now briefly waits on a recent
+in-progress transfer. A dedicated export action waits for one observed
+download during the click and rejects ambiguity.
+
+Before the single-click shortcut, three independent MCP clients ran for
+16 minutes in seven headless tabs. Every agent exported a distinct SVG with
+the same name and size, checked its network log, uploaded, confirmed the
+receipt, filled a memo and changed a checkbox. The server verified each of
+2,976 digests and exact request counts. Median workflow latency was 188.51 ms
+and p95 was 280.07 ms. All 992 simulated keystrokes remained in the owner's
+field. There were no blur events, focus requests, tab switches, activations,
+shared panels or keyboard exceptions in 1,802 samples.
+
+Across 187 complete samples, the first and last twelve-sample medians were
+118.3 and 129.5 MiB for ten Dev processes (130.2 peak). Three workers within
+that figure went from 35.8 to 39.2 MiB and exited at disconnect with the
+host still running. Chrome went from 848.5 to 1,024.1 MiB (1,030.6 peak).
+The browser memory increase is unresolved.
+
+On the final signed Dev app the local browser suite passed. A delayed click
+produced one verified reference. A separate MCP session could not use it.
+Replacing the file with same-length content stopped a parallel batch before
+a sibling edit. Two downloads from one click stopped the attachment. When
+a simulated person typed during an export, the call yielded in 17 ms,
+preserving the text. The source click ran once and the server saw no upload.
+
+Claude's first two-revision run exported twice. Its invoice element ID had
+expired when switching tabs, then the label-based attempt returned an
+unconfirmed upload. The browser's active tab check failed near teardown.
+That trial receives no credit. No uncertain export was repeated.
+
+In a fresh run with the Receipt label and explicit background instructions,
+Claude exported a four-node Excalidraw flow, added a second row, exported
+again and attached the first version only after both same-name downloads
+completed. The final scene contained all eight labels and six arrows bound
+at both ends. The server received the exact 21,148-byte first PNG (790 by
+100), not the 45,967-byte revision (790 by 300). The receipt matched SHA-256
+prefix fde75508f677. Claude saved once (39.481 seconds, 15 calls).
+
+All 233 simulated characters remained in the owner tab. There was no tab
+switch, recorded app activation or shared panel. All 75 periodic keyboard
+samples passed, but the high-frequency trace showed Front Desk as the system
+keyboard target for 31 ms about one second after the last check and save
+call began. Cause and impact on physical input remain unproven.
+
+A later shortcut stress trial stopped on an active-tab mismatch after
+153 fully checked workflows. No event snapshot was retained at that
+assertion. In those first 153 workflows the shortcut median was 160.82 ms
+against 177.79 ms for the first 153 full-log workflows. This is a partial
+run comparison, not evidence of a sustained speedup. The active-tab failure
+and the brief system keyboard observation need separate attribution.
+
+A fresh 66-second diagnostic run with activation logging at the assertion
+completed 213 shortcut workflows (157.56 ms median, 250.87 ms p95).
+All 71 owner characters arrived. Neither keyboard monitor saw a transfer,
+and no tab switch, focus request, panel or activation was recorded. Peak
+Dev footprint was 114.8 MiB and Chrome reached 905.3 MiB in 13 complete
+samples. A clean repeat does not explain the earlier mismatches.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.

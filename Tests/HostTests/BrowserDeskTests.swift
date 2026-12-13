@@ -58,6 +58,28 @@ struct BrowserDeskTests {
         }
     }
 
+    @Test func downloadReferencesAreBoundToOneFileRevision() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        let file = dir.appending(path: "Diagram #7.svg")
+        try Data("red".utf8).write(to: file)
+        let guid = UUID().uuidString
+        let ended = Date().timeIntervalSince1970 * 1000
+        let ref = try #require(BrowserDownload(guid: guid, path: file.path, bytes: 3, ended: ended))
+        #expect(BrowserDownload(guid: guid, path: file.path, bytes: 4, ended: ended) == nil)
+        #expect(BrowserDownload(guid: guid, path: file.path, bytes: 3, ended: 0) == nil)
+        #expect(throws: Problem.self) { try BrowserUpload.resolve([ref.file], downloads: []) }
+        let selection = [#filePath, ref.file]
+        #expect(try BrowserUpload.resolve(selection, downloads: [ref]) == [#filePath, file.path])
+        try Data("tan".utf8).write(to: file, options: .atomic)
+        #expect(throws: Problem.self) { try BrowserUpload.resolve(selection, downloads: [ref]) }
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: URL(filePath: #filePath))
+        let size = try Data(contentsOf: file).count
+        #expect(BrowserDownload(guid: guid, path: file.path, bytes: Double(size), ended: ended + 1000) == nil)
+        try FileManager.default.removeItem(at: dir)
+    }
+
     @Test("discovers profile, opens background tab, diffs elements, enforces protected domains and Stop")
     func endToEndBrowserProtocol() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "fd-browser-test-\(UUID().uuidString)")

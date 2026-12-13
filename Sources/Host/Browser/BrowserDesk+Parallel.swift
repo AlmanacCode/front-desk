@@ -54,7 +54,7 @@ extension BrowserDesk {
                     return BrowserReply(
                         output: "", problem: Problem(.invalidCommand, detail: "Use an array of steps for each tab."))
                 }
-                if let violation = prepareTransactionSteps(&nested) {
+                if let violation = prepareTransactionSteps(&nested, profile: profileID, session: session) {
                     return BrowserReply(output: "", problem: violation)
                 }
                 if unsupportedUpload(in: nested, profileID: profileID) {

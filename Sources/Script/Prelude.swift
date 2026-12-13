@@ -172,6 +172,12 @@ enum Prelude {
               ocr: (query) => on('ocr', query).data,
               clickText: (text) => printedText(on('clickText', text)),
               network: () => on('network').data || [],
+              download: (target) => {
+                const guid = tab.run([{ op: 'download', target }]).outputs?.[0]?.value;
+                const entry = guid && on('network', guid).data?.find(item => item.guid === guid);
+                if (!entry || !entry.file) throw Error('No verified file. Inspect tab.network(). Do not repeat the export.');
+                return entry.file;
+              },
               fetch: (url, options) => on('fetch', url, options).data,
               focus: () => { on('focus'); },
               close: () => { on('close'); },

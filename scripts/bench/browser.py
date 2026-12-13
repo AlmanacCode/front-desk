@@ -360,27 +360,23 @@ def exercise(ctx, folder, url, args):
         cli(*prefix, "run", json.dumps([dict(op=op, target="Reviewed")]))
         check_active(op)
         assert box.is_checked() == (op == "check")
+    # Only the verifier knows Chromium's path. The agent must attach the
+    # completed download using Front Desk's file reference in one JS call.
     with page.expect_download() as download:
-        cli(*prefix, "run", json.dumps([dict(op="click", target="Download invoice")]))
+        cli(
+            "js",
+            f"""const invoiceTab = computer.tab({tab}, {{emit:false}});
+            const file = invoiceTab.download("Download invoice");
+            const inputs = invoiceTab.find("Receipt").filter(e => e.role === "button");
+            if (inputs.length !== 1) throw Error("Ambiguous receipt input");
+            invoiceTab.run([{{op:"upload",target:String(inputs[0].id),files:[file]}}]);""",
+        )
     check_active("download")
-    receipt = folder / "receipt.txt"
-    download.value.save_as(receipt)
+    receipt = download.value.path()
     assert receipt.read_bytes() == INVOICE
-    expected = f"Download [completed] invoice.txt ({len(INVOICE)} bytes)"
-    for _ in range(25):
-        if expected in cli(*prefix, "network"):
-            break
-        page.wait_for_timeout(40)
-    else:
-        raise AssertionError("Downloaded bytes never confirmed on the originating tab")
-    # Use the ID as printed by an agent. It must bind to the file input even as a string.
-    cli(
-        "js",
-        f"""const invoiceTab = computer.tab({tab}, {{emit:false}});
-        const inputs = invoiceTab.find("Receipt").filter(e => e.role === "button");
-        if (inputs.length !== 1) throw Error("Ambiguous receipt input");
-        invoiceTab.run([{{op:"upload",target:String(inputs[0].id),files:[{json.dumps(str(receipt))}]}}]);""",
-    )
+    network = cli(*prefix, "network")
+    assert f"Download [completed] invoice.txt ({len(INVOICE)} bytes) download:" in network
+    assert str(receipt) not in network
     page.get_by_text(INVOICE.decode(), exact=True).wait_for()
     check_active("upload")
 

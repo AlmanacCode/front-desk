@@ -87,6 +87,7 @@ actor BrowserDesk {
         var fileAccessAllowed = false
         var verifiedUploads = false
         var uploadReceipts = false
+        var downloads: [SessionKey: [BrowserDownload]] = [:]
         var tabs: [BrowserTabInfo] = []
 
         var slug: String {
@@ -199,6 +200,7 @@ actor BrowserDesk {
     func detachAll() async {
         let sessions = Array(sessionTabs.keys)
         sessionTabs.removeAll()
+        for link in links.values { link.downloads.removeAll() }
         for session in sessions { onLiveEnded(session) }
         for key in links.keys {
             _ = await sendRPC(to: key, method: "tab.detachAll", params: .object([:]))
@@ -207,6 +209,7 @@ actor BrowserDesk {
 
     /// Releases and detaches the tab held by one session (called on per-session Stop or `computer end`).
     func release(session: SessionKey) async {
+        for link in links.values { link.downloads.removeValue(forKey: session) }
         guard let held = sessionTabs.removeValue(forKey: session) else { return }
         onLiveEnded(session)
         guard !sessionTabs.values.contains(where: { $0.profileID == held.profileID && $0.tabID == held.tabID })
@@ -244,7 +247,8 @@ actor BrowserDesk {
                 let type: ProblemType =
                     switch dict["errorName"]?.stringValue {
                     case "TimeoutError": .deadlineReached
-                    case "UploadUnconfirmedError", "UploadReceiptUnconfirmedError": .outcomeUnknown
+                    case "UploadUnconfirmedError", "UploadReceiptUnconfirmedError", "DownloadUnconfirmedError":
+                        .outcomeUnknown
                     case "AbortError": .userActing
                     case "UnsavedChangesError": .appChanged
                     default: .internalError

@@ -348,7 +348,8 @@ extension ScriptArguments {
             }
             return .success(.browser(action: .clickText(tabID: tabID, text: text), emit: true))
         case "network":
-            return .success(.browser(action: .network(tabID: tabID), emit: false))
+            let action = BrowserAction.network(tabID: tabID, download: args.first?.stringValue)
+            return .success(.browser(action: action, emit: false))
         case "fetch":
             guard let url = args.first?.stringValue, !url.isEmpty else {
                 return .failure(browserInvalid("tab.fetch(url, options) needs a URL."))

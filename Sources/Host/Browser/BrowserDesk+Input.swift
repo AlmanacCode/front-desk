@@ -189,10 +189,13 @@ extension BrowserDesk {
         }
         if let yielded = checkYielded(active) { return yielded }
         guard links[active.profileID]?.verifiedUploads == true else { return BrowserUpload.unsupported }
-        do { try BrowserUpload.validate(files) } catch { return BrowserReply(output: "", problem: error) }
+        let resolved: [String]
+        do {
+            resolved = try BrowserUpload.resolve(files, downloads: links[active.profileID]?.downloads[session] ?? [])
+        } catch { return BrowserReply(output: "", problem: error) }
         var params: [String: JSONValue] = [
             "tabId": .number(Double(active.tabID)),
-            "files": .array(files.map { .string($0) }),
+            "files": .array(resolved.map { .string($0) }),
             "nameTag": .string(nameTag),
         ]
         switch target {

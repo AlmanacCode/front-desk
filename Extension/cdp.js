@@ -7,6 +7,7 @@
 //   fallback) guarantees occluded background tabs never hang.
 // - File-chooser interception uploads local files silently with no OS Open panel.
 
+import { Downloads } from "./downloads.js";
 import { header, observeUpload, UploadWrites } from "./upload.js";
 
 const ATTACHED = new Map(); // tabId -> { screencastActive, liveStream, lastDialog, overlayInjected, networkLog }
@@ -16,9 +17,17 @@ const UPLOADING = new Set();
 let onLiveFrameCallback = null;
 let onDetachCallback = null;
 
-export function getNetworkLog(tabId) {
+export async function getNetworkLog(tabId, guid) {
   const info = ATTACHED.get(tabId);
-  return info ? info.networkLog.slice(-40) : [];
+  return info.downloads.snapshot(info.networkLog, guid);
+}
+
+export async function download(tabId, click, deadlineAt) {
+  const { downloads, control } = ATTACHED.get(tabId);
+  checkControl(tabId, control);
+  const guid = await downloads.capture(click, deadlineAt);
+  checkControl(tabId, control);
+  return guid;
 }
 
 export function setCallbacks({ onLiveFrame, onDetach }) {
@@ -92,18 +101,10 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   } else if (method === "Page.frameNavigated" && params?.frame && !params.frame.parentId) {
     if (info) info.overlayInjected = false;
   } else if (method === "Page.downloadWillBegin" && params && info) {
-    // Observe only this attached tab. Keep no local path or signed URL.
-    info.networkLog.push({
-      method: "DOWNLOAD", guid: params.guid, at: Date.now(), state: "inProgress",
-      suggestedFilename: params.suggestedFilename, receivedBytes: 0,
-    });
+    info.networkLog.push(info.downloads.begin(params));
     if (info.networkLog.length > 50) info.networkLog.shift();
   } else if (method === "Page.downloadProgress" && params && info) {
-    const entry = info.networkLog.findLast(item => item.guid === params.guid);
-    if (entry) {
-      entry.state = params.state;
-      entry.receivedBytes = params.receivedBytes;
-    }
+    info.downloads.progress(params);
   } else if (method === "Network.requestWillBeSent" && params && info) {
     const rtype = params.type || "";
     if (rtype === "Fetch" || rtype === "XHR") {
@@ -136,6 +137,7 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   const tabId = source.tabId;
   if (tabId == null) return;
   ATTACHED.get(tabId)?.writes?.cancel();
+  ATTACHED.get(tabId)?.downloads.cancel();
   ATTACHED.delete(tabId);
   rejectWaiters(SCREECAST_WAITERS, tabId, new Error(`Debugger detached (${reason})`));
   rejectWaiters(FILE_CHOOSER_WAITERS, tabId, new Error(`Debugger detached (${reason})`));
@@ -173,6 +175,7 @@ export function userActed(tabId, kind, at) {
   info.yielded = Symbol();
   info.control = Symbol();
   info.cancelUpload?.();
+  info.downloads.cancel();
   return true;
 }
 
@@ -228,7 +231,7 @@ export async function ensureAttached(tabId) {
       throw err;
     }
   }
-  const info = { worlds: new Map(), presses: [], control: Symbol(), yielded: null, liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [] };
+  const info = { downloads: new Downloads(), worlds: new Map(), presses: [], control: Symbol(), yielded: null, liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [] };
   ATTACHED.set(tabId, info);
 
   await Promise.allSettled([
@@ -293,6 +296,7 @@ export async function detach(tabId) {
   info.yielded = Symbol();
   info.control = Symbol();
   info.cancelUpload?.();
+  info.downloads.cancel();
   if (info.liveStream) {
     info.liveStream = false;
     await cdp(tabId, "Page.stopScreencast", {}, 2000).catch(() => {});

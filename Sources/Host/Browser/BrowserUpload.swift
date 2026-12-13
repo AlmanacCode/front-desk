@@ -51,7 +51,7 @@ enum BrowserUpload {
         text.utf8.count <= limit && !text.allSatisfy(\.isWhitespace) && !text.utf8.contains(0)
     }
 
-    static func normalize(_ step: inout [String: JSONValue]) throws(Problem) {
+    static func normalize(_ step: inout [String: JSONValue], downloads: [BrowserDownload] = []) throws(Problem) {
         let paths: [String]
         switch (step["file"], step["files"]) {
         case (.string(let path), nil), (nil, .string(let path)):
@@ -79,9 +79,16 @@ enum BrowserUpload {
                 }
             }
         }
-        try validate(paths)
+        let resolved = try resolve(paths, downloads: downloads)
         step.removeValue(forKey: "file")
-        step["files"] = .array(paths.map(JSONValue.string))
+        step["files"] = .array(resolved.map(JSONValue.string))
+    }
+
+    static func resolve(_ paths: [String], downloads: [BrowserDownload]) throws(Problem) -> [String] {
+        var resolved: [String] = []
+        for file in paths { resolved.append(try BrowserDownload.resolve(file, in: downloads)) }
+        try validate(resolved)
+        return resolved
     }
 }
 

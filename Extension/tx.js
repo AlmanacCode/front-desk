@@ -743,12 +743,12 @@ export async function runTransaction(
       continue;
     }
 
-    if (op === "select" || op === "hover" || op === "scroll" || op === "click" || op === "fill" || op === "set" || op === "check" || op === "uncheck" || op === "upload") {
-      const kind = op === "set" ? "fill" : op;
+    if (op === "select" || op === "hover" || op === "scroll" || op === "click" || op === "fill" || op === "set" || op === "check" || op === "uncheck" || op === "upload" || op === "download") {
+      const kind = op === "set" ? "fill" : op === "download" ? "click" : op;
       const target = step.target;
 
       const point = Array.isArray(target) && target.length === 2 && target.every(Number.isFinite);
-      if (point && !["hover", "scroll", "click", "upload"].includes(op)) throw new Error("Use an element or label for this action.");
+      if (point && !["hover", "scroll", "click", "upload"].includes(kind)) throw new Error("Use an element or label for this action.");
       let backendNodeId = step.backendNodeId;
       if (!point && backendNodeId == null) {
         if (step.elementId != null) throw new Error("This element is no longer available. Read the tab.");
@@ -811,6 +811,13 @@ export async function runTransaction(
           throw new Error("Scroll needs a direction and a positive whole number of pages.");
         }
         await cdp.scroll(tabId, { ...location, direction, pages, nameTag });
+      } else if (op === "download") {
+        const guid = await cdp.download(tabId, async () => {
+          await cdp.click(tabId, { ...location, nameTag });
+          await waitReactiveSettle(tabId, prevUrl);
+        }, deadlineAt);
+        outputs.push({ step: i, op, key: step.as || null, value: guid });
+        continue;
       } else if (op === "click") {
         await cdp.click(tabId, {
           ...location, button: step.button || "left", count: step.count || 1, modifiers: step.modifiers || [], nameTag,

@@ -117,7 +117,7 @@ public enum BrowserAction: Sendable, Equatable, Codable {
     case read(tabID: Int?, what: String, selector: String?)
     case ocr(tabID: Int?, query: String?)
     case clickText(tabID: Int?, text: String)
-    case network(tabID: Int?)
+    case network(tabID: Int?, download: String? = nil)
     case fetch(tabID: Int?, url: String, method: String, body: String?, headersJSON: String?)
     case skill(op: String, name: String?, payloadJSON: String?)
     case jev(op: String, payloadJSON: String)
