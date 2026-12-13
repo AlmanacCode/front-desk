@@ -73,6 +73,7 @@ enum EngineInputs {
             return (
                 "drag",
                 pixelTarget.merging([
+                    "duration_ms": .number(Timing.dragPathMilliseconds),
                     "from_x": .number(from.x), "from_y": .number(from.y), "to_x": .number(to.x), "to_y": .number(to.y),
                 ]) { ours, _ in ours }
             )

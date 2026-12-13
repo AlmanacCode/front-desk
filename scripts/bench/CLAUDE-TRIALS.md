@@ -145,9 +145,56 @@ in 75.2 seconds for the longest agent, with all 341 owner characters and
 zero tab activations. The separate scripted browser checks also reset their
 own disposable CLI session. Normal client retention is unchanged.
 
+## Preview drag follow-up, December 13
+
+On macOS 14.6 a disposable AppKit window at (250, 240) received a drag
+starting at (315, 344) instead of (65, 104). The release reached the intended
+(179, 184). The old driver also delivered an extra off-window press and
+release. The new driver stamps each event in window coordinates and removes
+that extra click. On the same window the down and up now match the request.
+The first diagnostic app launch activated itself and was closed before any
+input. Subsequent measurement used a background launch with an activation
+observer and no activation during the measured gestures.
+
+On signed Dev build 155, eight warm MCP drags with the original 500 ms path
+had a median wall time of 1,412 ms. Eight with the 160 ms path took 1,007 ms.
+All 16 matched both endpoints in the receiving window. The test did not
+require a system drop session. It does not measure PDF completion time.
+
+Claude Code used only Front Desk MCP on fresh four-page files. During the
+first eight runs the harness detected no Preview or TextEdit activations,
+and all 376 agent-phase keyboard samples belonged to the owner. The largest
+five-second Dev footprint sample was 139.7 MiB, excluding Preview and Claude.
+
+- Both combined rotate and reorder trials passed (39.940 s and 31.622 s,
+  the latter with the shorter path). Both saved the order 1, 3, 2, 4 with
+  rotations 0°, 180°, 270°, 0°. The verifier read each PDF independently.
+- Only one of six reorder-only trials saved the requested order. It showed
+  page four but had no selected thumbnail after saving, so none passed every
+  check. Two trials hit an off-screen refusal. An agent tried Raise on the
+  first refusal. Later trials explicitly disallowed raising and the product
+  now tells agents to use element IDs or leave the step blocked. Three
+  other files retained their original order.
+- Preview can keep reporting the old page text through Accessibility even
+  when the thumbnails and the saved PDF show the new order. Check displayed
+  content, avoid repeating an uncertain drag and select the final page after
+  saving.
+
+The ninth trial added export. All file and view checks passed in 48.175 s.
+Both original and copy had the correct text and rotations. No Preview or
+TextEdit activation was recorded, but 11 of 92 keyboard samples failed.
+The old monitor kept only a count, so it cannot tell lost focus from limited
+visibility into keyboard ownership. Subsequent monitoring records the state
+and relative time of each exception. A tenth reorder-only run left the
+original order unchanged with no activation or keyboard exception.
+
+Overall, four of ten Claude trials saved the requested page order and two
+passed every check. Neither accurate event coordinates nor the successful
+combined workflow guarantees a reliable drop in a fresh, unedited PDF.
+
 ## Next failures to address
 
-1. Verify where native drags land, and confirm the resulting page or file order.
+1. Diagnose keyboard exceptions during Preview export, then isolate why an unedited document sometimes only selects a thumbnail.
 2. Handle sites without a download fallback, native folder selection and disabled Save buttons.
 3. Qualify grid selection, formulas, sort, filters and charts on a signed-in test profile.
 4. Check whether active worker memory levels off during longer browser workloads.

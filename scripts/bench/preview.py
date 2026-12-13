@@ -88,14 +88,18 @@ def dispatch_trial(page, tab, out, owner_state, *, manifest=False):
         != 1
     ):
         raise RuntimeError("Quit TextEdit before running the manifest trial.")
+    run_observed(out, dispatch, page, tab, owner_state, manifest)
+
+
+def run_observed(out, trial, *args):
     observe = runpy.run_path(str(Path(__file__).with_name("native_focus.py")))[
         "observe"
     ]
     with observe(CLI) as focus:
-        result = dispatch(page, tab, out, owner_state, manifest, focus)
+        result = trial(out, *args, focus)
     result["nativeFocus"] = focus
     (out / "result.json").write_text(json.dumps(result, indent=2))
-    print("Dispatch", result["seconds"], result["observed"], focus)
+    print(trial.__name__, result["seconds"], result["observed"], focus)
     assert result["code"] == 0 and not result["timeout"]
     assert result["arm_tool_calls"] == result["tool_calls"] > 0
     assert all(result["observed"].values())
@@ -106,7 +110,7 @@ def dispatch_trial(page, tab, out, owner_state, *, manifest=False):
         ), phase
 
 
-def dispatch(page, tab, out, owner_state, manifest, focus):
+def dispatch(out, page, tab, owner_state, manifest, focus):
     pdf, count = prepare(out)
     digest = hashlib.sha256(pdf.read_bytes()).hexdigest()
     try:
@@ -189,6 +193,10 @@ def main():
     args = parser.parse_args()
     out = args.agent_out.resolve()
     os.environ["T3CODE_THREAD_ID"] = "pdf-" + str(uuid.uuid4())
+    run_observed(out, preview, args)
+
+
+def preview(out, args, focus):
     pdf, count = prepare(out)
     digest = hashlib.sha256(pdf.read_bytes()).digest()
     try:
@@ -223,6 +231,10 @@ Check the resulting order before another action. Stop if delivery is uncertain."
 After that, use File > Export… to export all four pages as PDF to Downloads.
 Set the name to {copy.stem}. Verify PDF and Downloads, then save once.
 Never replace anything. If blocked cancel your own export sheet and report it."""
+        prompt += f"""
+Bind the window by its filename {pdf.name}. Stay in the background throughout.
+Never raise a window, switch focus or ask for help. Report any blocked action."""
+        focus["agentStart"] = time.time()
         result = bench["mcp_trial"](
             CLI,
             prompt,
@@ -276,11 +288,7 @@ Never replace anything. If blocked cancel your own export sheet and report it.""
             result["observed"]["export"] = verified
             if verified:
                 shutil.move(copy, out / copy.name)
-        (out / "result.json").write_text(json.dumps(result, indent=2))
-        print(result["seconds"], result["observed"])
-        assert result["code"] == 0 and not result["timeout"]
-        assert result["arm_tool_calls"] == result["tool_calls"] > 0
-        assert all(result["observed"].values())
+        return result
     finally:
         command("end")
 

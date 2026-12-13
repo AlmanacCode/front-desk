@@ -141,6 +141,10 @@ public enum Timing {
     /// Keep the cursor visible over several frames without making every click wait for a long arc.
     public static let cursorGlideMilliseconds: Double = 90
 
+    /// Keep all twenty drag samples. Shorten only the path between the initial
+    /// press and the drop, leaving the native pickup and release waits intact.
+    public static let dragPathMilliseconds: Double = 160
+
     /// Adjacent script operations may share a native button snapshot for one 60 Hz frame.
     /// A pause in the script or waiting for the person forces another read.
     static let adjacentRead: Duration = .milliseconds(16)

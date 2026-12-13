@@ -202,12 +202,13 @@ public enum CallError: Error, Sendable, Equatable {
         case .pointsMiss(let app, .stageStrip):
             Problem(
                 .windowInStageManagerStrip,
-                detail: Self.stageStripNotice + " Ask the user to click \(app) into the stage.")
+                detail: Self.stageStripNotice + " Use element IDs or leave this step blocked. Do not raise \(app).")
         case .pointsMiss(let app, let why):
             Problem(
                 .needsFront,
                 detail: Self.placement(why, app: app)
-                    + ", so the point was not sent. Use element IDs or ask the user to show the window.")
+                    + ", so the point was not sent. Use element IDs or leave this step blocked. Do not raise the window."
+            )
         case .appHidden(let app, let line):
             Problem(
                 .windowNotVisible,

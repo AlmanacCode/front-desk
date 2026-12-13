@@ -55,9 +55,17 @@ def observe(cli):
             activations = [
                 s for s in events if (float(s.split()[0]) < boundary) == before
             ]
-            keys = [k for t, k in samples if (t < boundary) == before]
+            keys = [(t, k) for t, k in samples if (t < boundary) == before]
+            # A missing reading and a confirmed focus mismatch both fail, but
+            # require different fixes. Record no keystrokes or window titles.
+            exceptions = [
+                {"secondsFromAgentStart": round(t - boundary, 3), "state": k}
+                for t, k in keys
+                if k != "yours"
+            ]
             stats[phase] = {
                 "activations": activations,
                 "keyboardSamples": len(keys),
-                "keyboardExceptions": sum(k != "yours" for k in keys),
+                "keyboardExceptions": len(exceptions),
+                "keyboardExceptionSamples": exceptions,
             }

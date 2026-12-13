@@ -280,8 +280,9 @@ verifier checks exact UTF-8 bytes, the other file, PDF hash, browser-computed
 attachment hash, count, shipping choice and action counters. This exercises
 editing in place. It does not exercise choosing a new Save As destination.
 
-Both dispatch trials record native trial-app activation events separately for
+Standalone Preview and dispatch trials record native app activations separately for
 setup and agent work, and sample the keyboard through `computer --json doctor`.
+Exceptions include the keyboard state and time relative to the agent start.
 A restored activation still fails. A person selecting a trial app can trigger
 the same failure. Keyboard sampling can miss short interruptions. Check the
 artifact and the two focus phases separately in result.json. The PDF stays open
