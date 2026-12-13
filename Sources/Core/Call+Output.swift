@@ -217,15 +217,23 @@ extension Call {
         do {
             let revision = try await read(window, app: focus.app, &run, by: readLimit, maxChildren: maxChildren)
             return (moved(focus, to: revision.window, &run), revision)
-        } catch EngineError.refused(.windowGone) {
-            if mac.windowExists(window) != false {
-                throw EngineError.appUnavailable
-            }
+        } catch let error as EngineError {
             if bound {
+                switch error {
+                case .refused(.windowGone): break
+                case .appUnavailable, .refused(.notReachable):
+                    guard run.acted else { throw error }
+                default: throw error
+                }
+                guard try await confirmedClosed(window, afterInput: run.acted, by: readLimit) else {
+                    throw error == .refused(.windowGone) ? EngineError.appUnavailable : error
+                }
                 run.state.forget(window)
                 await sessions.releaseWindow(window, in: focus.app, for: session)
                 throw CallError.documentClosed
             }
+            guard error == .refused(.windowGone) else { throw error }
+            guard mac.windowExists(window) == false else { throw EngineError.appUnavailable }
             if staysInWindow {
                 throw EngineError.refused(.windowGone)
             }
@@ -236,6 +244,21 @@ extension Call {
             guard let front = focus.window else { return (focus, nil) }
             return (focus, try await read(front, app: focus.app, &run, maxChildren: maxChildren))
         }
+    }
+
+    // A closing document can leave Accessibility before the window server.
+    // Check only its original PID and window number. Never repeat the input or
+    // infer closure from an unreadable app, missing permission or a sibling.
+    private func confirmedClosed(_ window: Window, afterInput: Bool, by limit: Deadline) async throws -> Bool {
+        var exists = mac.windowExists(window)
+        if afterInput {
+            for delay in Timing.closureChecks {
+                guard exists == true, limit.remaining > delay + Timing.lineReserve else { break }
+                try await clock.sleep(delay)
+                exists = mac.windowExists(window)
+            }
+        }
+        return exists == false
     }
 
     private static func isOnlyVisibleWindow(_ focus: SessionState.Focus, before: Set<Int>?, mac: MacAccess) -> Bool {

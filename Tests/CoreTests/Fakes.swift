@@ -100,8 +100,8 @@ actor ScriptedEngine: Engine {
 
     /// Whether Notes's own window was closed (the user closed it): it is no longer listed, and
     /// reading it is refused as a closed window is.
-    private var closesOnInput = false
-    func closingDuringNextInput() { closesOnInput = true }
+    private var closeReadError: EngineError?
+    func closingDuringNextInput(readError: EngineError = .refused(.windowGone)) { closeReadError = readError }
     var mainClosed = false
     var mainUnlisted = false
 
@@ -144,7 +144,7 @@ actor ScriptedEngine: Engine {
         lastReadBudget = deadline.remaining
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
         if quit { throw .refused(.appGone) }
-        if mainClosed, window.number == self.window.number { throw .refused(.windowGone) }
+        if mainClosed, window.number == self.window.number { throw closeReadError ?? .refused(.windowGone) }
         let body = Element(
             role: "AXTextArea", identity: ElementIdentity("body"), locator: ElementLocator("body"),
             roleDescription: "text entry area", value: value, settable: true, focused: textHasFocus)
@@ -197,7 +197,7 @@ actor ScriptedEngine: Engine {
     ) async throws(EngineError) {
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
         if quit { throw .refused(.appGone) }
-        if closesOnInput { mainClosed = true }
+        if closeReadError != nil { mainClosed = true }
         if quitsOnNextInput {
             quitsOnNextInput = false
             quit = true

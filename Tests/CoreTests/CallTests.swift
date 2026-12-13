@@ -15,7 +15,7 @@ struct CallTests {
     private func call(
         _ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions,
         deadline: Deadline = Deadline(fromNow: .seconds(30)), mac: MacAccess = .calm(),
-        peer: (SessionKey, Agent)? = nil
+        peer: (SessionKey, Agent)? = nil, clock: CallClock = .continuous
     ) -> Call {
         let (session, agent) = peer ?? (self.session, self.agent)
         return Call(
@@ -23,7 +23,8 @@ struct CallTests {
             request: RunRequest(session: session, shell: .claudeCode, deadline: deadline, lines: lines),
             engine: engine, sessions: sessions, mac: mac,
             instructions: AppInstructions(texts: ["com.apple.Notes": "Notes\n- Use paste."]),
-            files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")))
+            files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")),
+            clock: clock)
     }
 
     private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
@@ -46,14 +47,19 @@ struct CallTests {
 
     @Test(arguments: [true, false], [true, false, nil] as [Bool?])
     func boundClosureNeedsWindowServerConfirmation(observeImmediately: Bool, exists: Bool?) async throws {
+        let time = ManualClock()
         let engine = ScriptedEngine()
         let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
         let sibling = Window(pid: 7, number: 71, title: "Sibling")
         await engine.listingAlso([WindowListing(window: sibling, zIndex: 2, onScreen: true)])
         let visible = OSAllocatedUnfairLock<Bool?>(initialState: true)
         var mac = MacAccess.calm()
-        mac.windowExists = { window in window.number == 70 ? visible.withLock { $0 } : true }
-        let script = call([], engine: engine, sessions: sessions, mac: mac)
+        mac.windowExists = { window in
+            // Accessibility drops the closing window before its animation finishes.
+            if window.number != 70 || time.now - time.start < .milliseconds(85) { return true }
+            return visible.withLock { $0 }
+        }
+        let script = call([], engine: engine, sessions: sessions, mac: mac, clock: time.clock)
         var run = try await script.open().get()
         let choose = ScriptCall(app: nil, operation: .command(command: .app(name: "Notes"), emit: false))
         guard case .done(.app(let app), _) = await script.serve(choose, &run) else {
@@ -66,7 +72,7 @@ struct CallTests {
         let window = engine.window
         #expect(await sessions.holder(of: window) != nil)
         #expect(run.state.element(ElementID(2)) != nil)
-        await engine.closingDuringNextInput()
+        await engine.closingDuringNextInput(readError: observeImmediately ? .refused(.windowGone) : .appUnavailable)
         await engine.during { visible.withLock { $0 = exists } }
         if observeImmediately { await engine.failing(at: 0, with: .effectUnverified) }
         let click = ScriptCall(

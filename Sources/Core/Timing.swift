@@ -192,6 +192,10 @@ public enum Timing {
     /// output says so) rather than holding the call past the engine call deadline.
     public static let readWalk: Duration = .seconds(3)
 
+    /// Only on a failed post-input read. Cover the first few frames of a closing
+    /// window, then allow two more observations during AppKit's animation.
+    static let closureChecks: [Duration] = [.milliseconds(30), .milliseconds(60), .milliseconds(120)]
+
     /// A short exact-window read after an uncertain write. It must leave time to return the
     /// original Problem even if the same app still will not answer.
     public static let ambiguousObservation: Duration = .seconds(2)
