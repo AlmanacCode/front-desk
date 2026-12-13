@@ -431,9 +431,26 @@ async function resolveNonceToBackendNodeId(tabId, nonce) {
  * Runs short in-page MutationObserver slices so a mid-wait navigation (which destroys the old
  * document's execution context) transparently continues waiting in the newly loaded document.
  */
-async function waitForInPage(tabId, { text, selector, timeoutMs = 6000 }) {
+async function waitForInPage(tabId, { text, selector, timeoutMs = 6000 }, signal) {
+  signal.throwIfAborted();
+  let cancel;
+  const interrupted = new Promise((_, reject) => {
+    cancel = () => reject(signal.reason);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+  try {
+    // An in-flight read-only observer expires at the end of its current slice.
+    // Never start another slice after the person takes the tab.
+    return await Promise.race([observePage(tabId, text, selector, timeoutMs, signal), interrupted]);
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
+async function observePage(tabId, text, selector, timeoutMs, signal) {
   const deadline = Date.now() + Math.max(0, timeoutMs);
   while (true) {
+    signal.throwIfAborted();
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
       return { ok: false, reason: "Timed out waiting for " + (text || selector) };
@@ -657,7 +674,8 @@ export async function runTransaction(
         text: step.text || (typeof step.target === "string" ? step.target : ""),
         selector: step.selector || step.css || "",
         timeoutMs: effective,
-      });
+      }, connection.signal);
+      cdp.checkControl(tabId, connection);
       if (!waitRes?.ok) {
         const hitBudget = deadlineAt != null && effective < requested;
         return {

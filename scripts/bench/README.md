@@ -198,9 +198,14 @@ model and review time. Independent display verification passed.
 Use the installed Dev build and the matching checkout. Install Playwright's Chromium
 with `uv run --with playwright playwright install chromium`. The browser harness starts
 Chrome for Testing headlessly in temporary profiles, registers the Dev bridge there
-and loads the unpacked extension. No existing browser profile is needed.
+and loads the unpacked extension. Pass `--installed-chrome` to use the installed
+Google Chrome binary instead. This loads the extension through Playwright’s private
+pipe in a fresh headless profile. It leaves personal profiles alone. The harness
+also selects an agent tab during a pending wait and verifies that selection alone
+stops the next write until a fresh state read.
 
 ```sh
+uv run scripts/bench/browser.py --installed-chrome --public
 uv run scripts/bench/browser.py --public --samples 1000
 uv run scripts/bench/browser.py --endurance 1800
 uv run scripts/bench/browser.py --hard --concurrent-out /tmp/fd-team --download-only
@@ -249,7 +254,9 @@ See [Claude trials](CLAUDE-TRIALS.md), [observed results](CAPABILITIES.md) and t
 For physical memory, run `swift scripts/bench/footprint.swift` alongside the browser
 test. Stop with Control-C or use `--once` for a snapshot. It samples macOS
 `ri_phys_footprint` every five seconds, grouping Dev and its helpers separately
-from the Chrome for Testing processes with a live Dev bridge. Close unrelated
+from the Chrome for Testing processes with a live Dev bridge. Use the same
+`--installed-chrome` flag on the meter to sample Google Chrome processes with
+a live Dev bridge instead. Close unrelated
 Dev trials first. CPU is the change in user and system time for surviving PIDs
 as a percent of one core. Compare measured and found counts for missing samples.
 Within Dev, `scriptCount` and `scriptMiB` show the JavaScript workers already

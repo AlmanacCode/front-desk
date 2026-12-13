@@ -136,8 +136,8 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 chrome.debugger.onDetach.addListener((source, reason) => {
   const tabId = source.tabId;
   if (tabId == null) return;
-  ATTACHED.get(tabId)?.writes?.cancel();
-  ATTACHED.get(tabId)?.downloads.cancel();
+  const info = ATTACHED.get(tabId);
+  if (info) invalidateControl(info);
   ATTACHED.delete(tabId);
   rejectWaiters(SCREECAST_WAITERS, tabId, new Error(`Debugger detached (${reason})`));
   rejectWaiters(FILE_CHOOSER_WAITERS, tabId, new Error(`Debugger detached (${reason})`));
@@ -172,11 +172,16 @@ export function userActed(tabId, kind, at) {
     info.presses.splice(match, 1);
     return false;
   }
+  invalidateControl(info);
+  return true;
+}
+
+function invalidateControl(info) {
   info.yielded = Symbol();
-  info.control = Symbol();
+  info.control.abort(new DOMException("Tab control changed. Read the tab before continuing.", "AbortError"));
+  info.control = new AbortController();
   info.cancelUpload?.();
   info.downloads.cancel();
-  return true;
 }
 
 export function hasControl(tabId) {
@@ -231,7 +236,7 @@ export async function ensureAttached(tabId) {
       throw err;
     }
   }
-  const info = { downloads: new Downloads(), worlds: new Map(), presses: [], control: Symbol(), yielded: null, liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [] };
+  const info = { downloads: new Downloads(), worlds: new Map(), presses: [], control: new AbortController(), yielded: null, liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [] };
   ATTACHED.set(tabId, info);
 
   await Promise.allSettled([
@@ -293,10 +298,7 @@ export async function closeTab(tabId, connection) {
 export async function detach(tabId) {
   const info = ATTACHED.get(tabId);
   if (!info) return;
-  info.yielded = Symbol();
-  info.control = Symbol();
-  info.cancelUpload?.();
-  info.downloads.cancel();
+  invalidateControl(info);
   if (info.liveStream) {
     info.liveStream = false;
     await cdp(tabId, "Page.stopScreencast", {}, 2000).catch(() => {});

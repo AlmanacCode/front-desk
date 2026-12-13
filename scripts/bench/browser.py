@@ -189,11 +189,23 @@ def exercise_public(prefix, page, check_active):
     print("Verified TodoMVC")
 
 
-def exercise_takeover(page, prefix, field, wrong, kind):
+def exercise_takeover(page, prefix, field, wrong, kind, *, activate=None):
     before = f"before-{kind}"
+    if activate:
+        # Observe the first selector lookup so activation cannot race ahead of the wait.
+        page.evaluate("""() => {
+          const query = document.querySelector.bind(document);
+          document.querySelector = selector => {
+            if (selector === "#continue-now") {
+              window.waitStarted = true;
+              delete document.querySelector;
+            }
+            return query(selector);
+          };
+        }""")
     steps = [
         dict(op="fill", target="Memo", value=before),
-        dict(op="wait", text="continue-now"),
+        dict(op="wait", selector="#continue-now") if activate else dict(op="wait", text="continue-now"),
         wrong,
     ]
     with subprocess.Popen(
@@ -207,6 +219,10 @@ def exercise_takeover(page, prefix, field, wrong, kind):
               document.body.insertAdjacentHTML("beforeend","<p>continue-now</p>")
             }, {once:true})""")
             page.mouse.wheel(0, 120)
+        elif activate:
+            # No continuation text or input. Selection alone must interrupt the wait.
+            page.wait_for_function("window.waitStarted")
+            activate()
         else:
             if kind == "key":
                 field.focus()
@@ -216,10 +232,11 @@ def exercise_takeover(page, prefix, field, wrong, kind):
             page.evaluate(
                 'document.body.insertAdjacentHTML("beforeend","<p>continue-now</p>")'
             )
-        _, error = proc.communicate(timeout=10)
+        _, error = proc.communicate(timeout=2 if activate else 10)
         assert proc.returncode and "user_acting" in error, error
         assert field.input_value() == before + ("PERSON" if kind == "key" else "")
-    page.evaluate("document.querySelector('p').remove()")
+    if not activate:
+        page.evaluate("document.querySelector('p').remove()")
 
 
 def exercise(ctx, folder, url, args):
@@ -599,6 +616,19 @@ def exercise(ctx, folder, url, args):
         check_active("agent")
         assert draft.input_value() == "Keep my draft"
 
+    # Intentionally select a running tab only after measuring background work.
+    page.goto(url + "/invoice")
+    cli(*prefix, "state")
+    exercise_takeover(
+        page, prefix, page.get_by_label("Memo", exact=True), wrong, "activation",
+        activate=lambda: worker.evaluate("id => chrome.tabs.update(id, {active:true})", tab),
+    )
+    assert worker.evaluate(active) == tab
+    cli(*prefix, "state")
+    cli(*prefix, "run", json.dumps([dict(op="fill", target="Memo", value="resumed")]))
+    assert page.get_by_label("Memo", exact=True).input_value() == "resumed"
+    cli("end")
+
 
 def exercise_profiles(launch, extension_id, url):
     def identify(ctx, marker, rename):
@@ -665,6 +695,10 @@ def exercise_profiles(launch, extension_id, url):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
+        "--installed-chrome", action="store_true",
+        help="Use installed Google Chrome headlessly with temporary profiles.",
+    )
+    parser.add_argument(
         "--agent-out",
         type=Path,
         help="Run a real MCP trial, keeping private traces in a new directory.",
@@ -720,12 +754,25 @@ def main():
                 )
             )
             flags = [f"--disable-extensions-except={EXT}", f"--load-extension={EXT}"]
+            if args.installed_chrome:
+                # Stable ignores --load-extension. Use the private Playwright
+                # pipe on this disposable profile, never a user's running browser.
+                flags = ["--enable-unsafe-extension-debugging", "--disable-background-networking"]
             ctx = pw.chromium.launch_persistent_context(
                 str(home),
-                channel="chromium",
+                channel="chrome" if args.installed_chrome else "chromium",
+                ignore_default_args=["--disable-extensions"] if args.installed_chrome else None,
                 headless=True,
                 args=flags,
             )
+            if args.installed_chrome:
+                session = ctx.browser.new_browser_cdp_session()
+                try:
+                    print(session.send("Browser.getVersion")["product"])
+                    loaded = session.send("Extensions.loadUnpacked", {"path": str(EXT)})
+                    assert loaded["id"] == extension_id
+                finally:
+                    session.detach()
             ctx.set_default_timeout(5000)
             return ctx
 

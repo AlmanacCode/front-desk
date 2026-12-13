@@ -6,6 +6,9 @@
 import Darwin
 import Foundation
 
+let installedChrome = CommandLine.arguments.contains("--installed-chrome")
+let browserSuffix = installedChrome ? "/Google Chrome" : "/Google Chrome for Testing"
+
 struct Usage {
     var bytes: UInt64 = 0
     var ticks: UInt64 = 0
@@ -46,7 +49,7 @@ func groups() throws -> (processes: [String: Set<Int32>], scripts: Set<Int32>) {
             if path.hasSuffix("/computer-use-script") { scripts.insert(pid) }
             if path.hasSuffix("/front-desk-browser-bridge") { browsers.insert(parent) }
         } else {
-            if path.hasSuffix("/Google Chrome for Testing") { chrome.insert(pid) }
+            if path.hasSuffix(browserSuffix) { chrome.insert(pid) }
             children[parent, default: []].append(pid)
         }
     }
@@ -55,7 +58,7 @@ func groups() throws -> (processes: [String: Set<Int32>], scripts: Set<Int32>) {
     while let pid = queue.popLast() {
         for child in children[pid] ?? [] where browsers.insert(child).inserted { queue.append(child) }
     }
-    return (["dev": dev, "chromeForTesting": browsers], scripts)
+    return (["dev": dev, (installedChrome ? "googleChrome" : "chromeForTesting"): browsers], scripts)
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--pid" {

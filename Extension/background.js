@@ -463,12 +463,17 @@ async function dispatch(method, params) {
   }
 }
 
+function yieldToPerson(tabId, kind, at) {
+  if (cdp.userActed(tabId, kind, at)) send({ event: "user_acted", tabId, kind });
+}
+
+// Selecting a running tab (including from the live tile) can precede any
+// in-page input. Invalidate pending actions before they overwrite a draft.
+chrome.tabs.onActivated.addListener(({ tabId }) => yieldToPerson(tabId, "activation"));
+
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.type === "keepalive") return;
   if (msg?.type === "user_acted" && sender.tab?.id != null) {
-    const tabId = sender.tab.id;
-    if (!cdp.userActed(tabId, msg.kind, msg.at)) return;
-    send({ event: "user_acted", tabId, kind: msg.kind || "click" });
+    yieldToPerson(sender.tab.id, msg.kind || "click", msg.at);
   }
 });
 
