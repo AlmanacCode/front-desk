@@ -39,7 +39,8 @@ def observe(cli):
         ThreadPoolExecutor(max_workers=1) as pool,
     ):
         try:
-            if monitor.stdout.readline().strip() != "ready":
+            ready = monitor.stdout.readline().strip()
+            if ready not in ("ready", "ready panels"):
                 raise RuntimeError("Start with Preview and TextEdit in the background.")
             sample = pool.submit(sample_keyboard, cli, stop)
             yield stats
@@ -51,8 +52,11 @@ def observe(cli):
         events = monitor.communicate(timeout=5)[0].splitlines()
         samples = sample.result()
         boundary = stats["agentStart"]
+        stats["panelMonitor"] = ready == "ready panels" and not any(
+            line.endswith(" panel-unavailable") for line in events
+        )
         for phase, before in [("setup", True), ("agent", False)]:
-            activations = [
+            phase_events = [
                 s for s in events if (float(s.split()[0]) < boundary) == before
             ]
             keys = [(t, k) for t, k in samples if (t < boundary) == before]
@@ -64,7 +68,12 @@ def observe(cli):
                 if k != "yours"
             ]
             stats[phase] = {
-                "activations": activations,
+                "activations": [s for s in phase_events if " panel-" not in s],
+                "sharedPanelEvents": [
+                    {"secondsFromAgentStart": round(float(t) - boundary, 4), "event": event}
+                    for t, event in (s.split() for s in phase_events)
+                    if event.startswith("panel-")
+                ],
                 "keyboardSamples": len(keys),
                 "keyboardExceptions": len(exceptions),
                 "keyboardExceptionSamples": exceptions,

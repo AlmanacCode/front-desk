@@ -92,6 +92,10 @@ public enum Timing {
     /// window server's own answer, which never waits for an app, comes first anyway.
     public static let keyboardRead: Duration = .milliseconds(100)
 
+    /// The system announces panel focus before the remote view is attached.
+    /// Sample at most once per 120 Hz frame and abandon an unclaimed notification.
+    public static let panelFocusPoll: Duration = .milliseconds(8)
+
     /// 1 s: the longest Front Desk spends giving the keyboard back, across all its ways.
     public static let keyboardGiveBack: Duration = .seconds(1)
 

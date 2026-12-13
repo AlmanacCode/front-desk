@@ -55,6 +55,7 @@ final class FocusShield: Sendable {
         var perPid: [Int32: PidTaps] = [:]
         var watched: [Int32: ContinuousClock.Instant] = [:]
         var frontPID: Int32?
+        var panelToken: Int32?
         var windowOwners: [Int32: Int32] = [:]
         var responsibleCache: [Int32: Int32] = [:]
         var names: [Int32: String] = [:]
@@ -115,7 +116,10 @@ final class FocusShield: Sendable {
 
     /// Updates the user's current ordinary frontmost application.
     func setFrontApp(_ pid: Int32?) {
-        shared.withLock { $0.frontPID = pid }
+        shared.withLock {
+            if $0.frontPID != pid { $0.panelToken = nil }
+            $0.frontPID = pid
+        }
     }
 
     /// Marks `pids` as agent-controlled until `until`, installing per-PID taps on the shield's run
@@ -147,6 +151,7 @@ final class FocusShield: Sendable {
     func clearWatched() {
         let (loop, pids) = shared.withLock { state -> (RunLoopBox?, [Int32]) in
             let pids = Array(state.watched.keys)
+            state.panelToken = nil
             state.watched.removeAll()
             state.windowOwners.removeAll()
             return (state.runLoop, pids)
@@ -196,6 +201,7 @@ final class FocusShield: Sendable {
                 state.systemNotify = nil
                 state.keyReroute = nil
                 state.perPid.removeAll()
+                state.panelToken = nil
                 state.watched.removeAll()
                 state.windowOwners.removeAll()
             }
@@ -355,6 +361,7 @@ final class FocusShield: Sendable {
     fileprivate func handleProcessNotification(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             shared.withLock { state in
+                state.panelToken = nil
                 if let port = state.systemNotify?.port { CGEvent.tapEnable(tap: port, enable: true) }
             }
             return Unmanaged.passUnretained(event)
@@ -362,7 +369,8 @@ final class FocusShield: Sendable {
         let subtype = Self.fieldCPSSubtype.map { event.getIntegerValueField($0) } ?? -1
         let targetPID = Self.fieldTargetPID.map { Int32(event.getIntegerValueField($0)) } ?? -1
         let theftID = Self.fieldFocusTheftID.map { Int32(event.getIntegerValueField($0)) } ?? -1
-        let (frontPID, watched) = activeSnapshot()
+        let change = subtype == FocusShieldRule.ProcessNotification.keyFocusChanged
+        let (frontPID, watched, _) = activeSnapshot(focusChange: change ? theftID : nil)
         let action = FocusShieldRule.processNotification(
             subtype: subtype,
             targetPID: targetPID,
@@ -372,18 +380,33 @@ final class FocusShield: Sendable {
             responsibleOf: { responsibleProcess($0) })
         switch action {
         case .pass:
+            if change, theftID > 0,
+                let frontPID, !watched.isEmpty, executableName(targetPID) == "ViewBridgeAuxiliary"
+            {
+                let panel = SharedPanelFocus(
+                    bridge: targetPID, token: theftID, front: frontPID, watched: watched,
+                    deadline: .now + Timing.keyboardGiveBack)
+                panel.check { [weak self] in
+                    guard let self else { return (nil, []) }
+                    let snapshot = activeSnapshot()
+                    return (snapshot.token, snapshot.watched)
+                } release: { token in
+                    Self.releaseFocus(token)
+                }
+            }
             return Unmanaged.passUnretained(event)
         case .drop:
             return nil
         case .releaseFocusTheft(let id):
-            if let ws = Self.windowServer {
-                let rc = ws.releaseKeyFocusWithID(id)
-                Log.ui.debug(
-                    "Released background key-focus theft \(id, privacy: .public) from pid \(targetPID, privacy: .public) (rc=\(rc, privacy: .public))"
-                )
-            }
+            Self.releaseFocus(id)
             return nil
         }
+    }
+
+    private static func releaseFocus(_ token: Int32) {
+        guard let ws = windowServer else { return }
+        let rc = ws.releaseKeyFocusWithID(token)
+        if rc != 0 { Log.ui.error("Could not release background key focus (rc=\(rc, privacy: .public))") }
     }
 
     fileprivate func handleKeyReroute(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -404,7 +427,7 @@ final class FocusShield: Sendable {
             target: targetPID,
             parentOf: { ProcessAncestry.parentProcess($0) },
             nameOf: { executableName($0) })
-        let (frontPID, watched) = activeSnapshot()
+        let (frontPID, watched, _) = activeSnapshot()
         switch FocusShieldRule.keyEvent(
             isUserKey: isUser,
             targetPID: targetPID,
@@ -431,7 +454,7 @@ final class FocusShield: Sendable {
         }
         let subtype = Self.fieldAppKitSubtype.map { event.getIntegerValueField($0) } ?? -1
         let targetPID = Self.fieldTargetPID.map { Int32(event.getIntegerValueField($0)) } ?? -1
-        let (frontPID, watched) = activeSnapshot()
+        let (frontPID, watched, _) = activeSnapshot()
         if FocusShieldRule.shouldDropAppKitEvent(
             subtype: subtype, pid: targetPID, frontPID: frontPID, watched: watched)
         {
@@ -449,7 +472,7 @@ final class FocusShield: Sendable {
         let own = EventOrigin.ownMarkers.contains(marker)
         let targetPID = Self.fieldTargetPID.map { Int32(event.getIntegerValueField($0)) } ?? -1
         let windowID = Self.fieldWindowID.map { Int32(event.getIntegerValueField($0)) } ?? -1
-        let (frontPID, watched) = activeSnapshot()
+        let (frontPID, watched, _) = activeSnapshot()
         let ownerPID = windowID > 0 ? windowOwner(of: windowID) : nil
         if FocusShieldRule.shouldDropOutsideMouseEvent(
             pid: targetPID,
@@ -463,11 +486,12 @@ final class FocusShield: Sendable {
         return Unmanaged.passUnretained(event)
     }
 
-    private func activeSnapshot() -> (frontPID: Int32?, watched: Set<Int32>) {
+    private func activeSnapshot(focusChange: Int32? = nil) -> (frontPID: Int32?, watched: Set<Int32>, token: Int32?) {
         let now = ContinuousClock.now
         return shared.withLock { state in
             let live = Set(state.watched.compactMap { $0.value > now ? $0.key : nil })
-            return (state.frontPID, live)
+            if let focusChange { state.panelToken = focusChange > 0 ? focusChange : nil }
+            return (state.frontPID, live, state.panelToken)
         }
     }
 

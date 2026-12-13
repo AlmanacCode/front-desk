@@ -284,6 +284,11 @@ Standalone Preview and dispatch trials record native app activations separately 
 setup and agent work, and sample the keyboard through `computer --json doctor`.
 Exceptions include the keyboard state and time relative to the agent start.
 A restored activation still fails. A person selecting a trial app can trigger
-the same failure. Keyboard sampling can miss short interruptions. Check the
-artifact and the two focus phases separately in result.json. The PDF stays open
+the same failure. Keyboard sampling can miss short interruptions. With existing
+event-listening access, the monitor also records shared panel focus changes in
+`sharedPanelEvents` without reading any key events. Check `panelMonitor` before
+interpreting an empty list. These macOS notifications can also come from an
+unrelated dialog. Compare their times with the trial actions and the keyboard
+samples before attributing them. Check the artifact and both focus phases in
+result.json. The PDF stays open
 for inspection. Keep private model traces outside the repository.

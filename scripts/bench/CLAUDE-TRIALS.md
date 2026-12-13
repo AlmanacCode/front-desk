@@ -192,9 +192,54 @@ Overall, four of ten Claude trials saved the requested page order and two
 passed every check. Neither accurate event coordinates nor the successful
 combined workflow guarantees a reliable drop in a fresh, unedited PDF.
 
+## Preview keyboard ownership, December 13
+
+In a repeat of the export workflow, Preview stayed behind the foreground
+app but the keyboard went elsewhere for 5.22 s (10 of 64 samples). The
+window server reported a shared macOS process, ViewBridgeAuxiliary. Its
+focused accessibility element identified Preview only after the dialog
+started opening. Front Desk now checks that association off the event tap,
+rechecks the foreground, current focus token and watched apps, and releases
+the matching token. It abandons an unknown client after one second.
+
+During development, 20 controlled Export openings on the same disposable
+PDF all returned keyboard ownership before Cancel. The median notification
+interval was 56 ms and the maximum was 91 ms. Two fresh Claude attempts
+recorded 182 and 198 ms. One saved the correct copy and the other found
+Save disabled. A different trial opened the View menu and left the keyboard
+in Preview for 73 s until the menu was dismissed. The notification named
+the same helper but the actual keyboard holder was Preview. Front Desk now
+checks that direct owner too. Ten subsequent background menu openings and
+cancellations all returned focus before cancellation, with no app activation.
+One separate setup attempt using macOS open -g on a running Preview activated
+the app. That attempt failed isolation and is excluded from those ten.
+
+On the final signed Dev build, a fresh Claude run rotated two pages, saved,
+read page four and exported a matching copy in 32.651 s. Neither app activated.
+All 63 agent keyboard samples looked clean, but process notifications recorded
+a roughly 100 ms transfer. The monitor now reports these events separately.
+No physical typing was tested. Another run added a page swap. The drag
+from (76, 410) to (76, 218) went from the selected third thumbnail to
+the gap above the second, but the saved order stayed unchanged. Claude
+stopped without repeating the drag.
+
+Two more fresh exports on this build took 51.173 and 31.169 s. Both originals
+were correct. The first had Save disabled, and the second produced a matching
+copy. Each had one keyboard exception, with notification intervals of 655 and
+625 ms respectively. Across the four final agent runs there were no Preview
+or TextEdit activations. Peak sampled physical footprint of the Dev processes
+ranged from 132 to 153 MiB, sampled every five seconds. This is too short
+to assess retention.
+
+Comparing the first accessibility snapshots of five export sheets across both
+builds, Save was disabled before the filename changed on both attempts where
+Preview had restored a second disposable PDF. All three single-document
+attempts had Save enabled and exported correctly. The association needs a
+controlled multi-window check.
+
 ## Next failures to address
 
-1. Diagnose keyboard exceptions during Preview export, then isolate why an unedited document sometimes only selects a thumbnail.
+1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.
 2. Handle sites without a download fallback, native folder selection and disabled Save buttons.
 3. Qualify grid selection, formulas, sort, filters and charts on a signed-in test profile.
 4. Check whether active worker memory levels off during longer browser workloads.

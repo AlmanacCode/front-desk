@@ -59,7 +59,7 @@ enum KeyboardReading {
         return focus
     }
 
-    private static func keyFocusProcess() -> Int32? {
+    static func keyFocusProcess() -> Int32? {
         guard let calls else { return nil }
         var psn = [UInt32](repeating: 0, count: 2)
         // Room for the second out-parameter, a connection id.
@@ -74,7 +74,7 @@ enum KeyboardReading {
         return pid(of: psn)
     }
 
-    private static func frontProcess() -> Int32? {
+    static func frontProcess() -> Int32? {
         guard let calls else { return nil }
         var psn = [UInt32](repeating: 0, count: 2)
         let status = psn.withUnsafeMutableBytes { bytes in bytes.baseAddress.map(calls.front) ?? -1 }
@@ -89,14 +89,13 @@ enum KeyboardReading {
         return status == 0 && pid > 0 ? pid : nil
     }
 
-    private static func focusedElementProcess() -> Int32? {
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, Float(Timing.keyboardRead.timeInterval))
-        guard let element: AXUIElement = AppReader.attribute(systemWide, kAXFocusedUIElementAttribute) else {
+    static func focusedElementProcess(of element: AXUIElement = AXUIElementCreateSystemWide()) -> Int32? {
+        AXUIElementSetMessagingTimeout(element, Float(Timing.keyboardRead.timeInterval))
+        guard let focused: AXUIElement = AppReader.attribute(element, kAXFocusedUIElementAttribute) else {
             return nil
         }
         var pid: pid_t = 0
-        return AXUIElementGetPid(element, &pid) == .success && pid > 0 ? pid : nil
+        return AXUIElementGetPid(focused, &pid) == .success && pid > 0 ? pid : nil
     }
 
     private static func focusedWindow(_ pid: Int32) -> Int? {
