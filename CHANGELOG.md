@@ -6,6 +6,29 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+### Updating
+
+- Reload Front Desk on the extensions page in each connected browser profile after updating the Mac app. Refresh tabs already in use. Click the extension to name a profile. Agents can use `computer browsers` to find the current IDs. Replace any saved profile selectors with the exact IDs shown.
+- Restart connected agent sessions to pick up the updated tool descriptions.
+
+### Added
+
+- Agents can draw multi-point paths, hold before dragging, use modifiers, hover, scroll sideways and drop items in browser tabs.
+- MCP agents can see browser screenshots directly and request just the part of a page they need. Mini players stay separate from those screenshots.
+
+### Changed
+
+- Mac controls can respond as soon as they are ready. Browser actions show changed controls by default. Request full state for a fresh view.
+- The browser extension identifies its own profile. Ambiguous and disconnected targets are refused. A click, key or scroll in a controlled tab can interrupt a batch.
+- Reduced memory use in long-running JavaScript sessions. Private MCP workers are released when their clients disconnect.
+- Remote file picker menus now use the same keyboard protection whether clicked directly or opened by a menu command.
+
+### Known limits
+
+- Opening a Mac document or a Save sheet can still take focus. Stage Manager can prevent pixel gestures on a thumbnail. Some exports and folder selections require the app in front.
+
 ## [0.2.0]
 
 ### Added
