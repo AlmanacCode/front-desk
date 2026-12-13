@@ -101,7 +101,7 @@ export async function waitForInteractive(tabId, timeoutMs = 8000, expectedUrl = 
  * Reactive DOM settle barrier: resolves as soon as the current paint + micro-mutations quiet down
  * (~20-40ms instead of fixed 500ms sleeps), or waits for navigation if a form submission triggered one.
  */
-async function waitReactiveSettle(tabId, prevUrl, maxMs = 300) {
+export async function waitReactiveSettle(tabId, prevUrl, maxMs = 300) {
   const tab = await chrome.tabs.get(tabId);
   if (tab.status === "loading" || (prevUrl && tab.url && tab.url !== prevUrl)) {
     await waitForInteractive(tabId, 6000);
@@ -823,7 +823,8 @@ export async function runTransaction(
         }
       } else {
         const files = Array.isArray(step.files) ? step.files : step.file ? [step.file] : [];
-        await cdp.uploadFiles(tabId, { ...location, files, nameTag });
+        await cdp.uploadFiles(tabId, { ...location, files, nameTag }, () => waitReactiveSettle(tabId, prevUrl));
+        continue;
       }
       await waitReactiveSettle(tabId, prevUrl);
       continue;

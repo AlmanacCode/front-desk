@@ -87,6 +87,7 @@ async function sendHello() {
     extensionId: chrome.runtime.id,
     version: chrome.runtime.getManifest().version,
     fileAccessAllowed: Boolean(fileAccess),
+    verifiedUploads: true,
     tabs,
   });
 }
@@ -411,7 +412,7 @@ async function dispatch(method, params) {
       return { ok: true };
 
     case "tab.upload":
-      return await cdp.uploadFiles(params.tabId, params);
+      return await cdp.uploadFiles(params.tabId, params, () => tx.waitReactiveSettle(params.tabId));
 
     case "tab.goto": {
       const loaded = await tx.navigate(params.tabId, params.url, 12_000);

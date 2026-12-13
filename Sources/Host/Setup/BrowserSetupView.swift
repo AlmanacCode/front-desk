@@ -69,7 +69,7 @@ struct BrowserSetupView: View {
                         .foregroundStyle(Ink.ink)
                         .lineLimit(1)
                     Spacer(minLength: 12)
-                    Text(profile.fileAccessAllowed ? "\(profile.tabCount) tabs" : "Uploads need file access")
+                    Text(profile.uploads == .ready ? "\(profile.tabCount) tabs" : profile.uploads.description)
                         .font(Ink.small)
                         .foregroundStyle(Ink.muted)
                         .lineLimit(1)

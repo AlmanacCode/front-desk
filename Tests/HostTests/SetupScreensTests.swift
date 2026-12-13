@@ -71,7 +71,7 @@ struct SetupScreensTests {
                     browserProfiles: [
                         BrowserProfileInfo(
                             id: "chrome:Profile 1", browser: "Chrome", profile: "Personal",
-                            fileAccessAllowed: true, tabCount: 7, attachedCount: 0)
+                            fileAccessAllowed: true, verifiedUploads: true, tabCount: 7, attachedCount: 0)
                     ])
             ),
             ("30-ready", .preview(screen: .ready, agents: ["Claude Code", "Codex", "Gemini"])),
@@ -82,7 +82,7 @@ struct SetupScreensTests {
                     browserProfiles: [
                         BrowserProfileInfo(
                             id: "chrome:Profile 1", browser: "Chrome", profile: "Personal",
-                            fileAccessAllowed: true, tabCount: 7, attachedCount: 0)
+                            fileAccessAllowed: true, verifiedUploads: true, tabCount: 7, attachedCount: 0)
                     ])
             ),
             ("31-ready-none", .preview(screen: .ready)),

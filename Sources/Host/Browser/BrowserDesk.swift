@@ -85,6 +85,7 @@ actor BrowserDesk {
         var profile: String = "Default"
         var instanceID: String?
         var fileAccessAllowed = false
+        var verifiedUploads = false
         var tabs: [BrowserTabInfo] = []
 
         var slug: String {
@@ -187,6 +188,7 @@ actor BrowserDesk {
                 browser: link.browser,
                 profile: link.profile,
                 fileAccessAllowed: link.fileAccessAllowed,
+                verifiedUploads: link.verifiedUploads,
                 tabCount: link.tabs.count,
                 attachedCount: link.tabs.filter(\.attached).count)
         }.sorted { ($0.browser, $0.profile) < ($1.browser, $1.profile) }
@@ -241,6 +243,7 @@ actor BrowserDesk {
                 let type: ProblemType =
                     switch dict["errorName"]?.stringValue {
                     case "TimeoutError": .deadlineReached
+                    case "UploadUnconfirmedError": .outcomeUnknown
                     case "AbortError": .userActing
                     case "UnsavedChangesError": .appChanged
                     default: .internalError
@@ -276,6 +279,7 @@ actor BrowserDesk {
             let label = String(stringField(decoded, "profile").prefix(40)).trimmingCharacters(
                 in: .whitespacesAndNewlines)
             link.profile = label.isEmpty || label.contains(":") ? "Profile \(id.prefix(8))" : ElementText.clean(label)
+            link.verifiedUploads = dict["verifiedUploads"] == .bool(true)
             if case .bool(let allowed) = dict["fileAccessAllowed"] { link.fileAccessAllowed = allowed }
             updateTabs(for: profileKey, from: decoded)
             Log.ui.info(

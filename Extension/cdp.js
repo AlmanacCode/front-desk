@@ -10,6 +10,7 @@
 const ATTACHED = new Map(); // tabId -> { screencastActive, liveStream, lastDialog, overlayInjected, networkLog }
 const SCREECAST_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
 const FILE_CHOOSER_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
+const UPLOADING = new Set();
 let onLiveFrameCallback = null;
 let onDetachCallback = null;
 
@@ -754,54 +755,111 @@ export async function drag(tabId, {
   }
 }
 
-export async function uploadFiles(tabId, { backendNodeId, x, y, files, nameTag }) {
-  await ensureAttached(tabId);
+// Take one snapshot. A page can swap the selection while Chrome resolves a
+// large batch, so recheck File identity after inspecting its backing paths.
+async function verifySelection(tabId, objectId, files, control) {
+  const objectGroup = crypto.randomUUID();
+  try {
+    const { result } = await cdp(tabId, "Runtime.callFunctionOn", {
+      objectId, objectGroup,
+      functionDeclaration: `function(count) {
+        if (this.isConnected && this.files?.length === count) return Array.from(this.files);
+      }`,
+      arguments: [{ value: files.length }],
+    });
+    if (!result?.objectId) return false;
+    const props = await cdp(tabId, "Runtime.getProperties", {
+      objectId: result.objectId, ownProperties: true,
+    });
+    const handles = new Map(props.result.map(p => [p.name, p.value?.objectId]));
+    for (const [index, path] of files.entries()) {
+      checkControl(tabId, control);
+      const file = handles.get(String(index));
+      if (!file) return false;
+      const info = await cdp(tabId, "DOM.getFileInfo", { objectId: file });
+      if (info.path !== path) return false;
+    }
+    const check = await cdp(tabId, "Runtime.callFunctionOn", {
+      objectId, objectGroup,
+      functionDeclaration: `function(selected) {
+        return this.isConnected && this.files?.length === selected.length &&
+          selected.every((file, i) => this.files[i] === file);
+      }`,
+      arguments: [{ objectId: result.objectId }], returnByValue: true,
+    });
+    return check.result?.value === true;
+  } finally {
+    // The snapshot and its property handles belong to the same object group.
+    await cdp(tabId, "Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+  }
+}
+
+// Chrome acknowledges assignment even when a change handler replaces the
+// selection. Compare the backing paths, including order, before a later step
+// can submit the form. File names, sizes and timestamps alone can all match.
+async function assignFiles(tabId, backendNodeId, files, mode, control, settle) {
+  checkControl(tabId, control);
+  try {
+    await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId, files }, 5000);
+    await settle();
+    const verified = await withNode(tabId, backendNodeId,
+      objectId => verifySelection(tabId, objectId, files, control));
+    if (!verified) throw new Error("Selection changed");
+    checkControl(tabId, control);
+    return { uploaded: files.length, mode, verified: true };
+  } catch {
+    throw new DOMException(
+      "Chrome could not confirm the selected files. Check the form before continuing. Do not repeat the upload.",
+      "UploadUnconfirmedError"
+    );
+  }
+}
+
+export async function uploadFiles(tabId, params, settle) {
+  if (!Array.isArray(params.files) || !params.files.length) throw new Error("Choose at least one file.");
+  // Chrome delivers chooser events by tab, without the ID of the click.
+  if (UPLOADING.has(tabId)) throw new Error("Another upload is in progress in this tab. Check the form.");
+  UPLOADING.add(tabId);
+  try {
+    return await selectFiles(tabId, params, settle);
+  } finally {
+    UPLOADING.delete(tabId);
+  }
+}
+
+async function selectFiles(tabId, { backendNodeId, x, y, files, nameTag }, settle) {
+  const { control } = await ensureAttached(tabId);
   // Check if target is already an <input type="file"> for direct assignment.
   if (backendNodeId != null) {
     const desc = await cdp(tabId, "DOM.describeNode", { backendNodeId }, 2500);
     const attrs = desc?.node?.attributes || [];
     const isFileInput =
       desc?.node?.nodeName?.toLowerCase() === "input" &&
-      attrs.some((a, i) => i % 2 === 0 && a === "type" && attrs[i + 1] === "file");
+      attrs.some((a, i) => i % 2 === 0 && a === "type" && attrs[i + 1]?.toLowerCase() === "file");
     if (isFileInput) {
-      await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId, files }, 5000);
-      return { uploaded: files.length, mode: "direct" };
+      return assignFiles(tabId, backendNodeId, files, "direct", control, settle);
     }
   }
 
-  await cdp(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }, 3000);
+  checkControl(tabId, control);
+  let timer;
   try {
+    await cdp(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }, 3000);
+    checkControl(tabId, control);
     const chooserPromise = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        const list = FILE_CHOOSER_WAITERS.get(tabId) || [];
-        FILE_CHOOSER_WAITERS.set(
-          tabId,
-          list.filter((w) => w.timer !== timer)
-        );
+      timer = setTimeout(() => {
         reject(new Error("Clicking the target did not open a file chooser within 5 seconds."));
       }, 5000);
-      const list = FILE_CHOOSER_WAITERS.get(tabId) || [];
-      list.push({ resolve, reject, timer });
-      FILE_CHOOSER_WAITERS.set(tabId, list);
+      FILE_CHOOSER_WAITERS.set(tabId, [{ resolve, reject, timer }]);
     });
-
     const [, chooser] = await Promise.all([click(tabId, { backendNodeId, x, y, nameTag }), chooserPromise]);
     if (!chooser?.backendNodeId) {
       throw new Error("Chrome file chooser did not expose a target file input.");
     }
-    try {
-      await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId: chooser.backendNodeId, files }, 5000);
-    } catch (err) {
-      const allowed = await chrome.extension.isAllowedFileSchemeAccess().catch(() => false);
-      if (!allowed) {
-        throw new Error(
-          'File upload needs one Chrome switch: open chrome://extensions, click Details on Front Desk, and turn on "Allow access to file URLs".'
-        );
-      }
-      throw err;
-    }
-    return { uploaded: files.length, mode: "chooser" };
+    return await assignFiles(tabId, chooser.backendNodeId, files, "chooser", control, settle);
   } finally {
+    clearTimeout(timer);
+    FILE_CHOOSER_WAITERS.delete(tabId);
     await cdp(tabId, "Page.setInterceptFileChooserDialog", { enabled: false }, 2000).catch(() => {});
   }
 }

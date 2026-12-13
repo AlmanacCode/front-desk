@@ -351,6 +351,36 @@ def exercise(ctx, folder, url, args):
     )
     page.get_by_text(INVOICE.decode(), exact=True).wait_for()
     check_active("upload")
+
+    # A controlled form can restore an old selection after Chrome accepts the
+    # new one. Even identical metadata must not allow the next edit through.
+    other = folder / "revised" / receipt.name
+    other.parent.mkdir()
+    other.write_bytes(INVOICE.replace(b"42", b"57"))
+    os.utime(other, ns=(receipt.stat().st_atime_ns, receipt.stat().st_mtime_ns))
+    page.evaluate("""() => {
+        const input = document.querySelector("input[type=file]");
+        const old = input.files;
+        window.assignments = 0;
+        input.onchange = () => {
+            window.assignments++;
+            queueMicrotask(() => { input.files = old; });
+        };
+    }""")
+    memo = field.input_value()
+    cli(
+        *prefix,
+        "run",
+        json.dumps([
+            dict(op="upload", target="Receipt", files=[str(other)]),
+            dict(op="fill", target="Memo", value="Should not run"),
+        ]),
+        failure="Do not repeat the upload",
+    )
+    assert page.evaluate("window.assignments") == 1
+    assert field.input_value() == memo
+    assert page.evaluate("document.querySelector('input[type=file]').files[0].text()") == INVOICE.decode()
+    check_active("unconfirmed upload")
     cli(
         "parallel",
         json.dumps(

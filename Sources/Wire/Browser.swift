@@ -22,6 +22,7 @@ public struct BrowserProfileInfo: Sendable, Equatable, Codable {
     public let browser: String
     public let profile: String
     public let fileAccessAllowed: Bool
+    public let verifiedUploads: Bool
     public let tabCount: Int
     public let attachedCount: Int
 
@@ -30,6 +31,7 @@ public struct BrowserProfileInfo: Sendable, Equatable, Codable {
         browser: String,
         profile: String,
         fileAccessAllowed: Bool,
+        verifiedUploads: Bool,
         tabCount: Int,
         attachedCount: Int
     ) {
@@ -37,6 +39,7 @@ public struct BrowserProfileInfo: Sendable, Equatable, Codable {
         self.browser = browser
         self.profile = profile
         self.fileAccessAllowed = fileAccessAllowed
+        self.verifiedUploads = verifiedUploads
         self.tabCount = tabCount
         self.attachedCount = attachedCount
     }

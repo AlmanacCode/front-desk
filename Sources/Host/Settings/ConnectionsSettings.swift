@@ -33,9 +33,7 @@ struct ConnectionsSettings: View {
                 SettingsRow {
                     RowLabel(
                         title: "\(profile.browser) · \(profile.profile)",
-                        detail: profile.fileAccessAllowed
-                            ? "\(profile.tabCount) tabs · uploads ready"
-                            : "\(profile.tabCount) tabs · allow file URLs in Details for uploads")
+                        detail: "\(profile.tabCount) tabs · \(profile.uploads.description)")
                     Spacer()
                     StatusDot(text: "Connected")
                 }

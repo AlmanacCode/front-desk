@@ -560,6 +560,72 @@ These checks verify local file selection, not acceptance by a remote service.
 They do not cover a physical user, network drives, cloud placeholders, native
 Save As panels or Preview thumbnail dragging.
 
+## Chrome file selection and partial batches, December 13
+
+A local form restored the previous selection during its change handler.
+The two files had identical basenames, lengths and modification times.
+The old build reported both steps complete and clicked Save once while the
+field still held the first file. Reading the File bytes independently exposed
+the mismatch. The first fix stopped the sequence with outcome_unknown,
+two total changes (including the initial selection) and zero saves.
+
+With this first build Claude Code used nine Front Desk MCP calls in 22.75 s
+to read two seven-page manifests, exclude rejected loads, sort and rotate
+pages, save two Batch.pdf copies, reopen them and attach each to the right
+background form. Both totals (1,255 and 1,068), individual page contents,
+rotations, uploaded bytes, protected siblings, original files, review states
+and the single intended save matched. The active tab kept 137/137 simulated
+characters with no tab activation, shared panel or keyboard exception.
+
+During 21 minutes on that build, three concurrent MCP clients ran 3,987
+transactions. Every transaction read a PDF, selected a file, edited a memo,
+changed a checkbox and read the title. Independent checks compared each
+selection's SHA-256 and exact change count. All 399 exports retained the
+expected text, rotation and hashes across a Dev restart. Median latency
+was 132.89 ms and p95 was 142.57 ms. The active tab received 1,329/1,329
+simulated characters with no blur, tab activation, focus request, shared
+panel, app activation or keyboard exception in 2,345 keyboard samples.
+
+Across 246 complete footprint readings, median memory for the first and last
+12 readings was 114.3 and 123.2 MiB (123.9 peak) for ten Dev processes.
+Three script workers within that total went from 32.4 to 38.1 MiB and
+all three exited on disconnect before restarting the host. Chromium went
+from 675.3 to 810.8 MiB (824.2 peak), measured separately. A standalone
+worker evaluated 100,000 changing script snippets with simulated form data
+in 32.56 seconds, ending at 13.14 MiB. Long-term retention remains open.
+
+The final build snapshots the whole selection and rechecks its identity
+after resolving the paths. It verified 80 ordered files with identical names,
+sizes and timestamps in 44.8 ms in one trial. A custom button with a hidden
+input also worked. Reversed order, a cleared field, a disconnected input
+and same-name substitution stopped subsequent writes. A two-tab partial
+failure identified the affected tab and left the independent save intact.
+
+In a fresh Claude trial the pending form replaced Batch.pdf with a zeroed
+file of identical name, size and timestamp. The other form accepted its
+packet. Claude identified the pending tab correctly and did not repeat
+the batch (23.93 s, 11 MCP calls). Only the valid tab was reviewed and
+saved. Both forms received exactly one change. All 144 simulated owner
+keystrokes stayed in the original tab.
+
+In another trial a loopback-only form consumed the file, cleared its picker
+and displayed a receipt. Front Desk reported outcome_unknown. Claude
+inspected the page and returned the exact receipt without retrying (8.62 s,
+three MCP calls, 53/53 simulated owner keystrokes). The local server saw
+one POST with the expected SHA-256. Neither run recorded an activation,
+shared panel or keyboard exception. These are headless Chromium trials,
+not a physical user or a remote site. A verified selection says nothing
+about subsequent server acceptance. Immediate consumption still requires
+a separate observation of the site's confirmation.
+
+A 110-second repeat with the installed final build completed 348 verified
+transactions and 36 exports. Median latency was 133.51 ms and p95 was
+141.54 ms. Peak footprint across 21 complete samples was 116.5 MiB for
+Dev and 697.9 MiB for Chromium. The owner field retained 116/116 characters,
+with zero blur events, focus requests, tab switches, app activations, shared
+panels or keyboard exceptions in 207 samples. The full local browser suite
+also passed, including the regression that restores the old selection.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.

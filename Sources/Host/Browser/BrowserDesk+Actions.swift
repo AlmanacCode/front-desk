@@ -141,8 +141,9 @@ extension BrowserDesk {
             ($0.browser, $0.profile) < ($1.browser, $1.profile)
         }
         let lines = orderedLinks.map { link in
-            let uploads = link.fileAccessAllowed ? "uploads:ready" : "uploads:enable-file-urls"
-            return "\(link.slug)  \(link.browser) — \(link.profile)  (\(link.tabs.count) tabs, \(uploads))"
+            let uploads = BrowserUpload.Availability(verified: link.verifiedUploads, fileAccess: link.fileAccessAllowed)
+            return
+                "\(link.slug)  \(link.browser) — \(link.profile)  (\(link.tabs.count) tabs, uploads:\(uploads.rawValue))"
         }
         let data = JSONValue.array(
             orderedLinks.map { link in
@@ -152,6 +153,7 @@ extension BrowserDesk {
                     "browser": .string(link.browser),
                     "profile": .string(link.profile),
                     "fileAccessAllowed": .bool(link.fileAccessAllowed),
+                    "verifiedUploads": .bool(link.verifiedUploads),
                     "tabCount": .number(Double(link.tabs.count)),
                 ])
             })

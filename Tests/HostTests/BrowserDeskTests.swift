@@ -155,6 +155,9 @@ struct BrowserDeskTests {
         #expect(browsers.problem == nil)
         #expect(browsers.output.contains("Chrome — Personal"))
 
+        #expect(browsers.output.contains("uploads:update-extension"))
+        #expect(await desk.connectedProfiles().first?.uploads == .update)
+
         // 2. Protected domain refused
         let blocked = await desk.run(
             .openTab(url: "https://my.1password.com/vaults", profile: nil, foreground: false),
@@ -189,6 +192,44 @@ struct BrowserDeskTests {
             session: session, agent: agent)
         #expect(clicked.problem == nil)
         #expect(clicked.output.contains("~ 100000 menuitem \"File (open)\""))
+
+        // Older profiles still support ordinary edits, but cannot attest to the
+        // selection. Reject the whole batch before a preceding edit can run.
+        let file = try String(decoding: JSONEncoder().encode(#filePath), as: UTF8.self)
+        let steps = #"[{"op":"fill","target":"Name","value":"Draft"},{"action":"upload","file":\#(file)}]"#
+        let uploads: [BrowserAction] = [
+            .upload(tabID: nil, target: .element(id: ElementID(100_000)), files: [#filePath]),
+            .transaction(tabID: nil, profile: nil, url: nil, foreground: false, closeAfter: false, stepsJSON: steps),
+            .parallel(profile: nil, tasksJSON: #"[{"tabId":10,"steps":\#(steps)}]"#),
+        ]
+        for upload in uploads {
+            let reply = await desk.run(upload, session: session, agent: agent)
+            #expect(reply.problem?.type == .versionMismatch)
+            #expect(reply.problem?.effect == Problem.Effect.none)
+        }
+
+        for tasks in [
+            #"[{"tabId":10},{"tabId":10}]"#,
+            #"[{"tabId":10},{"tabId":"10"}]"#,
+            #"[{"tabId":10},{"steps":{"op":"upload"}}]"#,
+            #"[{"tabId":10},{"steps":[{"op":["upload"]}]}]"#,
+        ] {
+            let reply = await desk.run(.parallel(profile: nil, tasksJSON: tasks), session: session, agent: agent)
+            #expect(reply.problem?.type == .invalidCommand)
+            #expect(reply.problem?.effect == Problem.Effect.none)
+        }
+
+        let mixed = await desk.parallelReply(
+            .object([
+                "ok": .bool(false),
+                "results": .array([
+                    .object(["tabId": .number(10), "ok": .bool(true)]),
+                    .object(["tabId": .number(11), "ok": .bool(false), "errorName": .string("UploadUnconfirmedError")]),
+                ]),
+            ]))
+        #expect(mixed.problem?.effect == .partial)
+        #expect(mixed.problem?.detail.contains("Completed 1 of 2") == true)
+        #expect(mixed.problem?.detail.contains("Tab 11 has an unconfirmed file selection") == true)
 
         let close = await desk.run(.close(tabID: nil), session: session, agent: agent)
         #expect(close.problem?.type == .appChanged)

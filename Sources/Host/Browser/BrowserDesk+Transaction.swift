@@ -72,6 +72,9 @@ extension BrowserDesk {
         session: SessionKey,
         nameTag: String
     ) async -> BrowserReply {
+        if unsupportedUpload(in: steps, profileID: profileID) {
+            return BrowserUpload.unsupported
+        }
         var workingSteps = steps
         var cursor = 0
         var activeTabID = initialTabID
@@ -222,70 +225,6 @@ extension BrowserDesk {
             outputs: collectedOutputs,
             changes: changes)
         return BrowserReply(output: text, data: .object(summary))
-    }
-
-    func handleParallel(
-        profile: String?,
-        tasksJSON: String,
-        session: SessionKey,
-        nameTag: String
-    ) async -> BrowserReply {
-        var tasks: [JSONValue]
-        do {
-            tasks = try WireCoding.decode([JSONValue].self, from: Data(tasksJSON.utf8))
-        } catch {
-            return BrowserReply(
-                output: "", problem: Problem(.invalidCommand, detail: "Parallel tasks must be a valid JSON array."))
-        }
-        guard !tasks.isEmpty else {
-            return BrowserReply(
-                output: "", problem: Problem(.invalidCommand, detail: "Parallel tasks cannot be empty."))
-        }
-        for index in tasks.indices {
-            if case .object(var dict) = tasks[index] {
-                if let url = dict["url"]?.stringValue, let blocked = protection.match(urlString: url) {
-                    return BrowserReply(output: "", problem: Problem(.appProtected, detail: blocked.reason))
-                }
-                if case .array(var nested) = dict["steps"] {
-                    if let violation = prepareTransactionSteps(&nested) {
-                        return BrowserReply(output: "", problem: violation)
-                    }
-                    dict["steps"] = .array(nested)
-                    tasks[index] = .object(dict)
-                }
-            }
-        }
-        guard let profileID = resolveProfileKey(filter: profile) else {
-            return profileSelectionFailure()
-        }
-        var rpcParams: [String: JSONValue] = ["tasks": .array(tasks), "nameTag": .string(nameTag)]
-        if let budgetMs = BrowserCallContext.remainingBudgetMs {
-            rpcParams["budgetMs"] = .number(Double(budgetMs))
-        }
-        switch await sendRPC(to: profileID, method: "tabs.parallel", params: .object(rpcParams)) {
-        case .failure(let problem):
-            return BrowserReply(output: "", problem: problem)
-        case .success(let value):
-            if case .array(let results) = value["results"],
-                let blocked = results.first(where: { $0["errorName"]?.stringValue == "UnsavedChangesError" }),
-                let tab = intField(blocked, "tabId")
-            {
-                return BrowserReply(
-                    output: renderJSON(value),
-                    problem: Problem(
-                        .appChanged,
-                        detail:
-                            "Tab \(tab) may have unsaved changes. Leave it open and check the other tabs before continuing.",
-                        effect: .partial), data: value)
-            }
-            let problem =
-                boolField(value, "ok")
-                ? nil
-                : Problem(
-                    .outcomeUnknown, detail: "Some tabs did not finish. Check each result before continuing.",
-                    effect: .partial)
-            return BrowserReply(output: renderJSON(value), problem: problem, data: value)
-        }
     }
 
     func handleRead(
@@ -541,10 +480,18 @@ extension BrowserDesk {
         return String()
     }
 
-    private func prepareTransactionSteps(_ steps: inout [JSONValue]) -> Problem? {
+    func unsupportedUpload(in steps: [JSONValue], profileID: String) -> Bool {
+        links[profileID]?.verifiedUploads != true && steps.contains { stepOp($0) == "upload" }
+    }
+
+    func prepareTransactionSteps(_ steps: inout [JSONValue]) -> Problem? {
         for index in steps.indices {
-            guard case .object(var obj) = steps[index] else { continue }
             let op = stepOp(steps[index])
+            guard case .object(var obj) = steps[index], !op.isEmpty,
+                obj["op"] == nil || obj["op"]?.stringValue != nil
+            else {
+                return Problem(.invalidCommand, detail: "Give every browser step an operation name.")
+            }
             if op == "goto" || op == "navigate" || op == "fetch",
                 let stepURL = obj["url"]?.stringValue,
                 let blocked = protection.match(urlString: stepURL)

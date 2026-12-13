@@ -188,6 +188,7 @@ extension BrowserDesk {
             return noTabSelected()
         }
         if let yielded = checkYielded(active) { return yielded }
+        guard links[active.profileID]?.verifiedUploads == true else { return BrowserUpload.unsupported }
         do { try BrowserUpload.validate(files) } catch { return BrowserReply(output: "", problem: error) }
         var params: [String: JSONValue] = [
             "tabId": .number(Double(active.tabID)),
@@ -205,8 +206,15 @@ extension BrowserDesk {
         switch await sendRPC(to: active.profileID, method: "tab.upload", params: .object(params)) {
         case .failure(let problem):
             return BrowserReply(output: "", problem: problem)
-        case .success:
-            return BrowserReply(output: "Uploaded \(files.count) file(s) silently in background.")
+        case .success(let value):
+            guard boolField(value, "verified"), intField(value, "uploaded") == files.count else {
+                return BrowserReply(
+                    output: "",
+                    problem: Problem(
+                        .outcomeUnknown, detail: "Check the form before continuing. Do not repeat the upload.",
+                        effect: .unknown))
+            }
+            return BrowserReply(output: "Verified \(files.count) selected file(s) in Chrome.")
         }
     }
 

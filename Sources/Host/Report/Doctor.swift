@@ -206,8 +206,8 @@ struct Doctor: Sendable {
             ]
         }
         return profiles.map { profile in
-            let uploads = profile.fileAccessAllowed ? "uploads ready" : "allow file URLs for uploads"
-            return "✓ Browser: \(profile.browser) — \(profile.profile) (\(profile.tabCount) tabs, \(uploads))"
+            return
+                "✓ Browser: \(profile.browser) — \(profile.profile) (\(profile.tabCount) tabs, \(profile.uploads.description))"
         }
     }
 

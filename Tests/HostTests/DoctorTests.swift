@@ -186,6 +186,7 @@ struct DoctorTests {
             browserProfiles: [
                 BrowserProfileInfo(
                     id: "chrome:Profile 1", browser: "Chrome", profile: "Personal", fileAccessAllowed: true,
+                    verifiedUploads: true,
                     tabCount: 6, attachedCount: 0)
             ])
         #expect(connected.contains("✓ Browser: Chrome — Personal (6 tabs, uploads ready)"))

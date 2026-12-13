@@ -37,8 +37,10 @@ enum MCPTools {
               sees no native Open or Save picker so sites with a download fallback can use it.
             - Tab handle: computer.newTab(url, {profile}), computer.tab(tabId). Methods: run(steps),
               fill(label, val, {enter}), check(label), uncheck(label), click(id|label|[x,y]),
-              upload(id|label, path), waitFor(text), read(what|css), ocr(query?), clickText(text),
+              upload(id|label, path|paths), waitFor(text), read(what|css), ocr(query?), clickText(text),
               network(), fetch(url, opts), state/getAXState, find(words), eval(expr), back(), forward(), reload(), close().
+              Upload verifies Chrome's file selection. Check the site separately for acceptance.
+              If selection is unconfirmed, inspect the form without repeating the upload or the batch.
               For downloads compare tab.network() before and after. Look for a new DOWNLOAD guid, state and
               receivedBytes. A click alone does not confirm a download. Never retry an uncertain export.
               Use tab.screenshot() for a canvas or tab.screenshot({region:[x,y,width,height]}) for a viewport crop.
