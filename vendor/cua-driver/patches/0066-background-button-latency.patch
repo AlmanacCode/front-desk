@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 18:26:37 -0800
+Subject: [PATCH] Avoid redundant key priming for direct buttons and overlap
+ the focus guard tail
+
+---
+ .../crates/platform-macos/src/focus_guard.rs  | 17 ++++++++--
+ .../crates/platform-macos/src/tools/click.rs  | 34 ++++++++++++++++++-
+ 2 files changed, 48 insertions(+), 3 deletions(-)
+
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs b/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs
+index d1eae89..c68994f 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs
+@@ -130,8 +130,21 @@ where
+     // Post-action settle — give the reactive observer time to fire on
+     // any side-effect activation before we drop the lease. Matches
+     // Swift's 50ms sleep in `FocusGuard.withFocusSuppressed`.
+-    if _lease.is_some() {
+-        tokio::time::sleep(Duration::from_millis(50)).await;
++    if let Some(lease) = _lease {
++        let tail = tokio::time::sleep(Duration::from_millis(50));
++        if cua_driver_core::post_action_wait::current()
++            == cua_driver_core::post_action_wait::PostActionWait::Verify
++        {
++            // The host observes the outcome. Keep the entire suppression tail
++            // alive during its read instead of serialising the two waits.
++            tokio::spawn(async move {
++                tail.await;
++                drop(lease);
++            });
++        } else {
++            tail.await;
++            drop(lease);
++        }
+     }
+ 
+     // _lease drops here (RAII end_suppression).
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+index 883069c..af34f48 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs
+@@ -2243,6 +2243,26 @@ impl AxClickOutcome {
+ /// the action we dispatched: AXUIElementPerformAction returns success
+ /// regardless. A background press on web content also carries a read of its
+ /// browser window, so the caller can tell whether the page reacted.
++fn direct_button_parentage(parents: &[String]) -> bool {
++    parents.split_last().is_some_and(|(last, path)| {
++        last == "AXWindow" && path.iter().all(|role| role == "AXGroup")
++    })
++}
++
++#[test]
++fn only_direct_document_buttons_can_skip_key_priming() {
++    let direct = |roles: &[&str]| {
++        direct_button_parentage(&roles.iter().map(|r| r.to_string()).collect::<Vec<_>>())
++    };
++    assert!(direct(&["AXWindow"]));
++    assert!(direct(&["AXGroup", "AXWindow"]));
++    assert!(!direct(&[]));
++    assert!(!direct(&["AXGroup"]));
++    for role in ["AXToolbar", "AXWebArea", "AXSheet", "AXRow", ""] {
++        assert!(!direct(&["AXGroup", role, "AXWindow"]));
++    }
++}
++
+ /// Whether a background AXPress needs its window to be the app's key window.
+ ///
+ /// A toolbar or format-bar control in a native app sends its action to the
+@@ -2744,7 +2764,19 @@ fn perform_ax_click(
+         .then(|| unsafe { window_before_open(element) })
+         .flatten();
+     if !foreground {
+-        prime_key_window_for_background_press(pid, window_id, ax_action);
++        // A direct button in the application's focused document already has its
++        // destination. Reposting focus records costs a full settle on every
++        // press. Keep priming for responder-chain controls (notably toolbars),
++        // sheets, sibling windows, or any unrecognised hierarchy.
++        let already_targeted = role == "AXButton"
++            && ax_action == "AXPress"
++            && advertised.iter().any(|a| a == "AXPress")
++            && direct_button_parentage(&unsafe { ancestor_roles(element) })
++            && crate::ax::bindings::focused_window_id_of_pid(pid)
++                .is_some_and(|window| window.own == window_id && window.root == window_id);
++        if !already_targeted {
++            prime_key_window_for_background_press(pid, window_id, ax_action);
++        }
+     }
+     let page = (watch_page && !foreground && ax_action == "AXPress")
+         .then(|| unsafe { crate::ax::web_effect::PageProbe::before_press(pid, element) })
+-- 
+2.39.5 (Apple Git-154)
+
