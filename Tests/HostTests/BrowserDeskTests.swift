@@ -36,7 +36,7 @@ struct BrowserDeskTests {
             ["file": first, "receipt": .object(["css": .string("output")])],
             ["file": first, "receipt": .object(["prefix": .string("OK"), "css": .string("")])],
             ["file": first, "receipt": receipt, "timeoutMs": .number(-1)],
-            ["file": first, "receipt": receipt, "timeoutMs": .number(10001)],
+            ["file": first, "receipt": receipt, "timeoutMs": .number(50001)],
         ]
         for var step in invalidReceipts {
             do {

@@ -74,8 +74,8 @@ enum BrowserUpload {
             }
             guard validText(prefix, limit: 256) else { throw invalidReceipt }
             if let timeout = step["timeoutMs"] {
-                guard let ms = timeout.numberValue, let value = Int(exactly: ms), (1...10000).contains(value) else {
-                    throw Problem(.invalidCommand, detail: "Choose a receipt timeout from 1 to 10000 milliseconds.")
+                guard let ms = timeout.numberValue, let value = Int(exactly: ms), (1...50000).contains(value) else {
+                    throw Problem(.invalidCommand, detail: "Choose a receipt timeout from 1 to 50000 milliseconds.")
                 }
             }
         }

@@ -28,6 +28,23 @@ INVOICE = b"FD-271 total 42"
 
 
 class Site(BaseHTTPRequestHandler):
+    def do_PUT(self):
+        path = self.path.split("/private-key?", 1)[0]
+        if path not in ("/parts", "/gap", "/resume") or "bench=allowed" not in self.headers.get("Cookie", ""):
+            self.send_error(403)
+            return
+        if self.headers.get("Content-Length") != "1":
+            self.send_error(400)
+            return
+        self.server.parts.append((path, self.headers.get("Content-Range"), self.rfile.read(1)))
+        stored = sum(part[0] == path for part in self.server.parts)
+        if path == "/resume" and stored < len(INVOICE):
+            self.send_response(308)
+            self.send_header("Range", f"bytes=0-{stored - 1}")
+        else:
+            self.send_response(204)
+        self.end_headers()
+
     def do_POST(self):
         if self.path != "/receipt" or "bench=allowed" not in self.headers.get("Cookie", ""):
             self.send_error(403)
@@ -426,6 +443,33 @@ def exercise(ctx, folder, url, args):
     cli(*prefix, "run", json.dumps([upload, forbidden]), failure="Do not repeat the upload")
     assert field.input_value() == memo and page.evaluate("window.assignments") == 4
     check_active("auto-upload receipt")
+
+    # A site may announce completion even when it skipped a chunk.
+    page.evaluate("""() => {
+        const input = document.querySelector("input[type=file]");
+        input.value = "";
+        const paths = ["/parts", "/gap", "/resume"];
+        input.onchange = async () => {
+            window.assignments++;
+            const file = input.files[0];
+            input.value = "";
+            const path = paths.shift();
+            for (let j = 0; j < file.size; ++j) {
+                const i = path === "/resume" ? j : file.size - 1 - j;
+                if (path === "/gap" && i === 2) continue;
+                await fetch(path + "/private-key?token=test-secret", {method:"PUT", body:file.slice(i, i+1),
+                    headers:{"Content-Range":`bytes ${i}-${i}/${file.size}`}});
+            }
+            document.querySelector("output").textContent = "Stored " + path;
+        };
+    }""")
+    assert "Stored /parts" in cli(*prefix, "run", json.dumps([dict(upload, timeoutMs=2000)]))
+    cli(*prefix, "run", json.dumps([upload, forbidden]), failure="Do not repeat the upload")
+    assert field.input_value() == memo and page.evaluate("window.assignments") == 6
+    assert "Stored /resume" in cli(*prefix, "run", json.dumps([dict(upload, timeoutMs=2000)]))
+    network = cli(*prefix, "network")
+    assert f"PUT [204] {url}" in network and "private-key" not in network and "test-secret" not in network
+    check_active("chunked upload")
     cli(
         "parallel",
         json.dumps(
@@ -661,6 +705,7 @@ def main():
         sync_playwright() as pw,
     ):
         server.receipts = []
+        server.parts = []
         folder = Path(tmp)
 
         def launch(profile):
@@ -702,6 +747,13 @@ def main():
                 exercise(ctx, folder, url, args)
                 digest = hashlib.sha256(INVOICE.replace(b"42", b"57")).hexdigest()
                 assert server.receipts == [digest, digest]
+                data = INVOICE.replace(b"42", b"57")
+                assert server.parts == [
+                    (path, f"bytes {i}-{i}/{len(data)}", data[i:i+1])
+                    for path in ("/parts", "/gap", "/resume")
+                    for i in (range(len(data)) if path == "/resume" else reversed(range(len(data))))
+                    if path != "/gap" or i != 2
+                ]
             exercise_profiles(launch, extension_id, url)
         finally:
             server.shutdown()

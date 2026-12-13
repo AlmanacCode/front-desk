@@ -41,7 +41,8 @@ enum MCPTools {
               network(), fetch(url, opts), state/getAXState, find(words), eval(expr), back(), forward(), reload(), close().
               Upload verifies selection. For auto-uploads use tab.upload(target, path, "Receipt stored")
               or receipt:"Receipt stored" on an upload step. Use a specific success phrase. A fresh visible
-              form status and a matching completed write are required. Returns the site's message as page data.
+              form status and a completed write or full Content-Range transfer are required. Returns page text.
+              Verified chunks extend the default wait within the call deadline. An upload step can set timeoutMs (1–50000).
               For a specific status element use {css:"#receipt",prefix:"Receipt stored"} instead of the phrase.
               If selection is unconfirmed, inspect the form without repeating the upload or the batch.
               For downloads compare tab.network() before and after. Look for a new DOWNLOAD guid, state and

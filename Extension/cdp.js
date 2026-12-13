@@ -7,7 +7,7 @@
 //   fallback) guarantees occluded background tabs never hang.
 // - File-chooser interception uploads local files silently with no OS Open panel.
 
-import { observeUpload, UploadWrites } from "./upload.js";
+import { header, observeUpload, UploadWrites } from "./upload.js";
 
 const ATTACHED = new Map(); // tabId -> { screencastActive, liveStream, lastDialog, overlayInjected, networkLog }
 const SCREECAST_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
@@ -108,11 +108,14 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     const rtype = params.type || "";
     if (rtype === "Fetch" || rtype === "XHR") {
       const req = params.request || {};
+      // Signed upload URLs can carry credentials in the path as well as the
+      // query. A site's remaining chunks can arrive after our wait ended.
+      const upload = UPLOADING.has(tabId) || header(req.headers, "content-range") != null;
       const entry = {
         requestId: params.requestId,
         method: req.method || "GET",
-        url: String(req.url || "").slice(0, 500),
-        postDataPreview: !UPLOADING.has(tabId) && req.postData ? String(req.postData).slice(0, 400) : null,
+        url: upload ? new URL(req.url).origin : String(req.url || "").slice(0, 500),
+        postDataPreview: !upload && req.postData ? String(req.postData).slice(0, 400) : null,
         status: null,
         mimeType: null,
         at: Date.now(),
@@ -764,8 +767,11 @@ export async function drag(tabId, {
 
 // Chrome can report success even when the form replaces a selection. Verify
 // every backing path in order, then recheck identity before the next action.
-async function verifySelection(tabId, watch, files, control, timeout, writes) {
-  const until = Date.now() + timeout;
+async function verifySelection(tabId, watch, params, control, writes) {
+  const { files, timeoutMs, deadlineAt } = params;
+  const now = Date.now();
+  const limit = Math.min(deadlineAt ?? Infinity, now + (timeoutMs ?? 50000));
+  const until = Math.min(limit, now + (timeoutMs ?? 4000));
   const { result } = await cdp(tabId, "Runtime.callFunctionOn", {
     ...watch, functionDeclaration: "function(count) { return this.files(count); }",
     arguments: [{ value: files.length }],
@@ -785,9 +791,9 @@ async function verifySelection(tabId, watch, files, control, timeout, writes) {
   // Wait for the write first. An HTTP failure should stop immediately even
   // when the form never renders an error, and optimistic text may disappear.
   const bytes = props.result.find(p => p.name === "bytes")?.value?.value;
-  if (writes && (!Number.isSafeInteger(bytes) || !await writes.confirmed(bytes, until))) return false;
+  if (writes && (!Number.isSafeInteger(bytes) || !(await writes.confirmed(bytes, until, limit)))) return false;
   checkControl(tabId, control);
-  const ms = Math.max(0, until - Date.now());
+  const ms = writes ? Math.max(0, writes.deadline(until, limit) - Date.now()) : 0;
   const check = await cdp(tabId, "Runtime.callFunctionOn", {
     ...watch, functionDeclaration: "function(files, ms) { return this.confirm(files, ms); }",
     arguments: [{ objectId: result.objectId }, { value: ms }],
@@ -795,7 +801,7 @@ async function verifySelection(tabId, watch, files, control, timeout, writes) {
   }, ms + 1000);
   const value = check.result?.value;
   if (!writes) return value === true;
-  return typeof value === "string" && writes.result(bytes) === true && value;
+  return Date.now() <= writes.deadline(until, limit) && typeof value === "string" && writes.result(bytes) === true && value;
 }
 
 async function assignFiles(tabId, backendNodeId, params, mode, control, settle) {
@@ -815,10 +821,17 @@ async function assignFiles(tabId, backendNodeId, params, mode, control, settle) 
     }
     const watch = { objectId: result.objectId, objectGroup };
     if (receipt) {
-      info.writes = new UploadWrites();
       dispose = () => cdp(tabId, "Runtime.callFunctionOn", {
         ...watch, functionDeclaration: "function() { this.dispose(); }",
       }).catch(() => {});
+      // A sibling iframe can make a same-size write during the assignment.
+      // Chrome reports the owning frame on the document element, not the input.
+      const root = await cdp(tabId, "Runtime.callFunctionOn", {
+        ...watch, functionDeclaration: "function() { return this.root; }",
+      });
+      const { node } = await cdp(tabId, "DOM.describeNode", { objectId: root.result.objectId });
+      if (!node.frameId) throw new Error("Could not identify the form's frame. No file was assigned.");
+      info.writes = new UploadWrites(files.length === 1, node.frameId);
       info.cancelUpload = () => {
         info.writes.cancel();
         dispose();
@@ -829,9 +842,7 @@ async function assignFiles(tabId, backendNodeId, params, mode, control, settle) 
     try {
       await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId, files }, 5000);
       await settle();
-      const remaining = deadlineAt == null ? 4000 : Math.max(0, deadlineAt - Date.now());
-      const timeout = receipt ? Math.min(remaining, params.timeoutMs ?? 4000, 10000) : 0;
-      const verified = await verifySelection(tabId, watch, files, control, timeout, info.writes);
+      const verified = await verifySelection(tabId, watch, params, control, info.writes);
       checkControl(tabId, control);
       if (!verified) throw new Error("Unconfirmed");
       return { uploaded: files.length, mode, verified: true, receipt: receipt ? verified : undefined };

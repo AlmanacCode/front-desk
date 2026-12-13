@@ -702,6 +702,79 @@ were observed in 180 keyboard samples. The full local browser suite passed.
 These tests used headless Chromium and disposable local sites. Physical
 input, external services and long-term browser memory are unqualified.
 
+## Chunked Chrome uploads, December 13
+
+On the previous Dev build a loopback form received all 17 pieces of a
+16 MiB + 37 byte file but Front Desk could not confirm it. The new observer
+checks contiguous coverage in a single document and endpoint, then requires
+a fresh visible receipt. It never retries. The default wait grows with
+completed parts, bounded by the call deadline. The first candidate confirmed
+a 5.4-second transfer. A failed or ambiguous response still stops the batch.
+
+An isolated Chrome trace showed that a matching upload from another frame
+could confirm the wrong form. Binding the observer to the input's frame
+rejected that trace for its sibling and accepted it for the correct input.
+A separate probe ran 500 assignments twice. After forced garbage collection
+the page heap stayed at 776,020 bytes from assignment 100 through 500.
+Deliberately holding the remote references raised it to 1,204,436 bytes,
+then releasing them brought it to 776,056. This isolates the observer and
+does not explain long-running browser footprint growth.
+
+Before the frame and 308 changes, three concurrent MCP clients completed
+3,654 transactions in 20 minutes with raw, multipart and chunked uploads.
+The server checked every reconstructed digest and counted 20,706 PUTs.
+All 366 exported PDFs matched the requested text and rotations and kept
+their hashes across a Dev restart. Median latency was 137.11 ms and p95
+was 247.89 ms. All 1,218 simulated inputs stayed in the active draft.
+No blur, switch, focus request, shared panel, activation or keyboard
+exception was recorded in 2,237 keyboard samples.
+
+Across 234 complete samples the first and last twelve-sample medians for
+ten Dev processes were 114.8 and 120.0 MiB (122.1 peak). The three workers
+went from 33.6 to 39.3 MiB and exited on disconnect while the host stayed
+alive. Chrome for Testing went from 690.5 to 945.2 MiB (954.6 peak).
+Separate process sampling starting around minute five found 88.6 to 90.0
+MiB for the extension and 231.7 to 345.3 MiB for the other renderers.
+These are physical footprints. The cause of renderer growth remains open.
+
+On the final signed Dev build, Claude Code used only MCP js to upload two
+same-named files in parallel to forms with identical stale receipts. The
+server reassembled each file exactly once from 17 pieces. Claude identified
+the new code and the rejected tab, reviewed and saved only the accepted
+form, and made no memo changes (19.151 seconds, four calls). All 115
+simulated keystrokes stayed in the owner's tab. There were no activations,
+shared panels or keyboard exceptions in 37 samples.
+
+All 24 range cases passed, including an out-of-order transfer, a 5.19-second
+transfer, sequential HTTP 308 acknowledgments with a final 201, and stops
+for a sibling frame, missing final success, a wrong acknowledgment, an
+overlap hiding a gap, mixed endpoints and an expired explicit wait. Two
+simulated interruptions during a chunk response and during receipt rendering
+ended the calls within 22 ms of typing. Both retained the typed text and
+recorded no save. The 25 earlier receipt cases and local browser suite
+passed. The suite clears an earlier selection between independent fixtures.
+It also checks that upload paths and query tokens stay out of network output.
+
+The final 105-second run with a shorter interval between rounds completed
+1,107 transactions at 121.54 ms median and 220.71 ms p95. Independent
+checks matched 111 exported PDFs and 6,273 chunk requests. All 369 simulated
+keystrokes stayed in the owner tab. No blur, switch, focus request, activation,
+shared panel or keyboard exception was observed in 201 keyboard samples.
+Across 21 complete samples Dev peaked at 114.7 MiB and Chrome at 984.9 MiB.
+
+A separate 128 MiB + 37 byte file passed both out-of-order and sequential
+acknowledged transfers (129 chunks each, 194 and 251 ms over loopback).
+Wrong acknowledgment and missing-piece controls both stopped. On separate
+fresh forms a delayed transfer completed in 11.37 s with a 15 s receipt
+budget. A 1.2 s budget stopped the next edit even though the server later
+completed the transfer. No action was replayed.
+
+All network destinations for file transfers were disposable loopback sites.
+The product checks browser metadata and visible feedback. Only the trial
+server verifies the bytes independently. Signed-in external sites and physical
+typing are unqualified. The download-to-upload trial still uses the harness
+to save the download at a known path.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.
