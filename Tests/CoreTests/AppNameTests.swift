@@ -23,6 +23,26 @@ struct AppNameTests {
         ).app
     }
 
+    @Test func pdfPathOnlySelectsTheExactAlreadyOpenWindow() async throws {
+        let engine = ScriptedEngine()
+        var mac = MacAccess.calm()
+        let app = App(
+            pid: 33, name: "Preview", bundleID: "com.apple.Preview", path: "/System/Applications/Preview.app/")
+        let window = Window(pid: 33, number: 45, title: "Identical.pdf")
+        mac.runningApps = { [app] }
+        mac.documentWindow = { pid, path in
+            pid == 33 && path == "/A/Identical.pdf" ? window : nil
+        }
+        let finder = AppFinder(engine: engine, mac: mac)
+        let deadline = Deadline(fromNow: .seconds(3))
+        let found = try await finder.app(named: "/A/Identical.pdf", deadline: deadline) { _ in }
+        #expect(found.window == window && found.byTitle && !found.launched)
+        await #expect(throws: DocumentTarget.unconfirmed) {
+            try await finder.app(named: "/B/Identical.pdf", deadline: deadline) { _ in }
+        }
+        #expect(await engine.launched.isEmpty)
+    }
+
     @Test func exactRunningAppCanBeResolvedWithoutInstalledDiscovery() async throws {
         let engine = ScriptedEngine()
         let app = App(pid: 99, name: "Fixture", bundleID: "test.fixture")

@@ -10,12 +10,14 @@ public struct EvaluateRequest: Sendable, Equatable, Codable {
     public let shell: AgentShell
     public let deadline: Deadline
     public let code: String
+    public let pdf: String?
 
-    public init(session: SessionKey?, shell: AgentShell, deadline: Deadline, code: String) {
+    public init(session: SessionKey?, shell: AgentShell, deadline: Deadline, code: String, pdf: String? = nil) {
         self.session = session
         self.shell = shell
         self.deadline = deadline
         self.code = code
+        self.pdf = pdf
     }
 
     /// About 25,000 tokens. Longer code is a program to write to a file and run some other way,

@@ -9,7 +9,7 @@ import Darwin
 enum HostMac {
     @MainActor
     static func access(tap: UserActivityTap, keeper: KeyboardKeeper, opening: AppOpening) -> MacAccess {
-        MacAccess(
+        var access = MacAccess(
             focus: { await AppReader.focus($0) },
             focusedWindow: { await AppReader.focusedWindow($0) },
             watchSettle: { pid throws(EngineError) in
@@ -84,5 +84,7 @@ enum HostMac {
             },
             lastUserInputInWindow: { tap.lastInput(inWindow: $0) },
             frontmostApp: { NSWorkspace.shared.frontmostApplication?.processIdentifier })
+        access.documentWindow = { try await AppReader.documentWindow($0, path: $1) }
+        return access
     }
 }

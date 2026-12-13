@@ -7,12 +7,12 @@ import Wire
 
 /// Stdio only. The host owns the runner and safety checks, as it does for the shell command.
 struct MCPServer {
-    let evaluate: (String, Deadline) async -> Result<RunReply, Problem>
+    let evaluate: (String, Deadline, String?) async -> Result<RunReply, Problem>
     let forget: (Deadline) async -> Result<ForgetReply, Problem>
     private var initialized = false
 
     init(
-        evaluate: @escaping (String, Deadline) async -> Result<RunReply, Problem>,
+        evaluate: @escaping (String, Deadline, String?) async -> Result<RunReply, Problem>,
         forget: @escaping (Deadline) async -> Result<ForgetReply, Problem>
     ) {
         self.evaluate = evaluate
@@ -112,7 +112,8 @@ struct MCPServer {
             guard let code = args["code"]?.stringValue,
                 !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 code.count <= EvaluateRequest.maximumCodeCharacters,
-                args.keys.allSatisfy({ ["code", "title", "timeout_ms"].contains($0) }),
+                args.keys.allSatisfy({ ["code", "title", "timeout_ms", "pdf"].contains($0) }),
+                args["pdf"] == nil || args["pdf"]?.stringValue?.hasPrefix("/") == true,
                 args["title"] == nil || args["title"]?.stringValue != nil
             else { return .invalidParams(id) }
             let milliseconds = args["timeout_ms"]?.numberValue ?? Double(Timing.mcpDefaultMilliseconds)
@@ -121,7 +122,7 @@ struct MCPServer {
                 milliseconds <= Double(Timing.mcpMaximumMilliseconds)
             else { return .invalidParams(id) }
             let deadline = Deadline(fromNow: .milliseconds(Int(milliseconds)))
-            switch await evaluate(code, deadline) {
+            switch await evaluate(code, deadline, args["pdf"]?.stringValue) {
             case .success(let reply):
                 return .tool(id, text: reply.output, images: reply.images?.map(\.jpeg) ?? [], problem: reply.problem)
             case .failure(let problem):

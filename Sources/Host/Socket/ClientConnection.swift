@@ -147,12 +147,17 @@ struct ClientConnection: Sendable {
             }
             agent = caller
             if let problem = await setup.admit(
-                caller.name, caller.session(claimed: request.session), nil, request.shell, request.deadline)
+                caller.name, caller.session(claimed: request.session), request.pdf == nil ? nil : "PDF", request.shell,
+                request.deadline)
             {
                 send(ReplyEnvelope(id: envelope.id, outcome: .success(RunReply(output: "", ran: [], problem: problem))))
                 return true
             }
-            let call = scriptCall(caller, session: request.session, shell: request.shell, deadline: request.deadline)
+            var call = scriptCall(caller, session: request.session, shell: request.shell, deadline: request.deadline)
+            if let path = request.pdf {
+                let attachment = PDFAttachment(path: path, files: call.files)
+                call.pdf = { try await attachment.process($0) }
+            }
             let reply = await scripts.evaluate(request.code, call: call)
             let delivered = !client.peerClosed() && send(ReplyEnvelope(id: envelope.id, outcome: .success(reply)))
             if !delivered, !reply.ran.isEmpty || reply.problem?.effect == .unknown {
@@ -201,7 +206,7 @@ struct ClientConnection: Sendable {
     /// The app the first command names, for the first-contact card: "Claude Code wants to use Notes."
     static func appNamed(_ lines: [BatchLine]) -> String? {
         guard case .app(let name) = lines.first?.command else { return nil }
-        return name
+        return DocumentTarget(name) == nil ? name : DocumentTarget.viewer.name
     }
 
     /// How the next output names a call whose answer the agent never read, when it may have changed

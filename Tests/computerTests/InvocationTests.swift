@@ -8,6 +8,16 @@ import Wire
 @testable import computer
 
 struct InvocationTests {
+    @Test func pdfPathIsAnAttachmentAndNeverJavaScript() throws {
+        let path = "/tmp/a #1 'quoted'.pdf"
+        let code = "computer.pdf()"
+        let inline = try Invocation.parse(["js", "--pdf", path, code]).get()
+        let stdin = try Invocation.parse(["js", "--pdf", path], batch: code).get()
+        #expect(inline.command == .evaluate(code, pdf: path))
+        #expect(inline == stdin)
+        #expect(throws: Problem.self) { try Invocation.parse(["js", "--pdf", "relative.pdf", code]).get() }
+    }
+
     @Test(arguments: [[], ["--help"], ["doctor", "--help"], ["-h"]])
     func printsHelp(_ arguments: [String]) throws {
         #expect(try Invocation.parse(arguments).get().command == .help)

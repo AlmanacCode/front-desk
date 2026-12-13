@@ -32,7 +32,7 @@ What does hold:
 | Stop and Stop All | Stop refuses calls from the session and its identified process. ⌃⌘⎋ pauses all callers, including new ones, until 15 seconds pass without a call. Quit makes the installed CLI return a stopped error. A program running as you can still edit local files or start apps itself |
 | Some apps are never used | Agents are always kept out of Front Desk itself, macOS security/authentication prompts, and the login window, so an agent can't approve its own OS prompts. Password managers, Keychain Access, System Settings, and iPhone Mirroring are kept out by default; you can add any app (including terminals or editors) in Settings |
 | Agents can't loosen those rules from a shell | Your "Keep agents out of" choices are kept in the keychain, not in preferences a shell can rewrite |
-| Code mode can't reach your files | `computer js` runs in an App Sandboxed process with no files, network, processes or timers; it reaches apps only through the host's checks |
+| Code mode has no direct filesystem access | The sandboxed runner has no files, network, processes or timers. A caller can attach a local PDF to one evaluation. The host reads it under Front Desk’s permissions and checks the Preview block setting. JavaScript cannot choose a different input path through the PDF API. Returned content can persist in variables. |
 | App text stays private | It is redacted in the system log and never put in "Copy a report" |
 
 ## What it can't protect you from

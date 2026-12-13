@@ -39,6 +39,7 @@ public enum ScriptOperation: Sendable, Equatable, Codable {
     case command(command: Command, emit: Bool)
     /// `computer.apps()`.
     case apps
+    case pdf(PDFOptions)
     /// A JPEG returned as bytes to code and, when emitted, to the tool client.
     case capture(emit: Bool)
     /// Type or press a key on the particular element, without clicking it first.

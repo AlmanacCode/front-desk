@@ -18,7 +18,9 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 // alone) is named and it is not a terminal.
 let names = arguments.filter { !$0.hasPrefix("-") }
 let asksForHelp = arguments.contains("--help") || arguments.contains("-h")
-let readsStdin = !asksForHelp && (names.isEmpty || (names == ["js"] && !arguments.contains("--reset")))
+let jsArguments = arguments.drop(while: { $0 == "--json" })
+let readsPDFCode = jsArguments.count == 3 && jsArguments.prefix(2).elementsEqual(["js", "--pdf"])
+let readsStdin = !asksForHelp && (names.isEmpty || readsPDFCode || (names == ["js"] && !arguments.contains("--reset")))
 let batch: String? =
     readsStdin && isatty(STDIN_FILENO) == 0
     ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) : nil
@@ -46,8 +48,8 @@ case .success(let invocation):
     case .run(let lines):
         let budget = Timing.waitBudget(lines).map { Deadline(fromNow: $0) } ?? deadline
         exit(await Run(output: output, shell: shell, deadline: budget, session: session, lines: lines).run())
-    case .evaluate(let code):
-        exit(await Script(output: output, shell: shell, session: session).evaluate(code, deadline: deadline))
+    case .evaluate(let code, let pdf):
+        exit(await Script(output: output, shell: shell, session: session).evaluate(code, deadline: deadline, pdf: pdf))
     case .mcp:
         exit(await MCPServer.run(shell: shell, session: session))
     case .forget:

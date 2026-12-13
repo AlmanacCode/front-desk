@@ -19,6 +19,16 @@ enum ScriptArguments {
                 return browserOperation(method, arguments)
             }
             switch method {
+            case "pdf":
+                return parsed.options(0, ["pages", "rotations", "export", "scan"]).flatMap { options in
+                    guard let request = PDFOptions(options) else {
+                        return .failure(
+                            invalid(
+                                "Use computer.pdf({pages:[3,1], export:true, rotations:[90,0]}). For OCR use {pages:[1],scan:true} alone. Specify 1–100 page numbers and one optional rotation per page in 90° steps for export."
+                            ))
+                    }
+                    return .success(.pdf(request))
+                }
             case "app":
                 return parsed.text(0, "a name such as \"TextEdit\"").flatMap { name in
                     parsed.options(1, ["emit"]).flatMap { _ in parsed.emit(1) }.map {
@@ -319,7 +329,7 @@ enum ScriptArguments {
         }
 
         private var name: String {
-            ["app", "apps", "end"].contains(method) ? "computer.\(method)" : "app.\(method)"
+            ["app", "apps", "end", "pdf"].contains(method) ? "computer.\(method)" : "app.\(method)"
         }
 
         private func elementID(_ value: JSONValue?) -> ElementID? {

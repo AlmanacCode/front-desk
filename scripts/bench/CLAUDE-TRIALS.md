@@ -425,6 +425,62 @@ Two separate Claude dispatch-board runs verified the ink on a signature
 pad, a hover menu receipt, an HTML drag and drop, unchanged owner input
 and no tab switch. Both runs used a local test site in a temporary profile.
 
+## Saved PDFs without a Preview launch, December 13
+
+Opening a disposable PDF from a cold start with activation disabled still
+activated Preview once. The prototype reached the correct window in 2.29 s.
+The branch removes that launch. Absolute PDF paths now select only an
+already-open Preview window by its document URL. A hidden test window with
+spaces, accents and a # in its path matched. Another file with the same
+basename was refused, and the first path stopped matching on close. No
+activation, keyboard exception or shared panel event occurred in those checks.
+
+The new PDF attachment API works on the saved bytes with PDFKit. It produces
+a temporary session copy. It does not save unsaved edits or prove thumbnail
+drag-and-drop works. Independent checks with pypdf verified the sequence
+6, 3, 6, 1 with rotations 90, 270, 0, 180 and the unchanged source hash.
+
+With Preview quit, Claude Code used only the Dev MCP js tool in a temporary
+headless Chromium profile. Two identically titled local forms needed distinct
+identically named seven-page manifests. The first run took 21.44 s. The
+received file bytes showed exactly the accepted pages in descending load order
+with only the heaviest load turned clockwise. Both totals (1,255 and 1,068)
+matched. Only the archive was checked and saved. Both source hashes and all
+129 synthetic owner keystrokes were intact. No owner tab switch, activation,
+keyboard exception or shared panel event was observed.
+
+The host's on-device OCR read all 18 synthetic raster pages correctly for
+received count, returned count and hold status (96 ms median, 423 ms maximum).
+These were clean printed forms with no selectable text. Handwriting and
+photographed receipts have not been qualified.
+
+A 900-second run on the earlier signed candidate, before scan support and
+the per-command file budget, completed 2,955 transactions in 985 rounds.
+Three independent MCP clients read alternating manifests, filled distinct
+background forms and toggled checkboxes. Every tenth round each exported
+two pages. Independent checks verified 297 copies. Median request time
+was 101.9 ms, p95 108.7 ms. The active field received 985/985 simulated
+keystrokes with zero blur, activation requests or tab switches. No app
+activation, shared panel event or keyboard exception (1,675 samples) was seen.
+
+For 175 complete samples with ten Dev processes, the first and last twelve
+samples had median footprints of 118.1 and 124.6 MiB (peak 125.2). Three
+workers went from 33.7 to 37.6 MiB combined. Chromium, measured separately,
+went from 645.8 to 773.5 MiB. This short run does not establish a plateau.
+
+On the final signed Dev build Claude repeated the two-invoice workflow
+in 28.02 s with 169/169 owner characters intact, no focus loss observed
+and both uploaded copies verified. Claude also reconciled two six-page
+image-only manifests in 14.95 and 12.24 s. It omitted held loads, subtracted
+returns and sorted net counts, totalling 2,701 and 1,319. We verified decoded
+image hashes, order, last-page counterclockwise rotation and source hashes.
+The first verifier initially failed on the thousands separator. Rescoring
+the existing file passed, without another export. Its activation report
+was incomplete. The second had zero activation or panel events and zero
+keyboard exceptions. CLI arguments and stdin both read the requested
+pages. A separate warm MCP client made 90 verified three-page copies with
+a 3.48 ms median and 4.91 ms p95, excluding independent verification.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.

@@ -18,7 +18,7 @@ struct Invocation: Equatable {
         /// One command from the arguments, or a batch from stdin.
         case run([BatchLine])
         /// `js <code>`, or `js` with the code on stdin.
-        case evaluate(String)
+        case evaluate(String, pdf: String? = nil)
         /// `js --reset`.
         case forget
         /// `browsers`, `tabs`, or `tab ...`.
@@ -102,6 +102,15 @@ struct Invocation: Equatable {
     /// is the usual form.
     private static func script(_ words: [String], stdin: String?) -> Result<Kind, Problem> {
         if words == ["--reset"] { return .success(.forget) }
+        var words = words
+        var pdf: String?
+        if words.first == "--pdf" {
+            guard words.count >= 2, words[1].hasPrefix("/") else {
+                return .failure(CommandParser.invalid("Use computer js --pdf /absolute/file.pdf 'computer.pdf()'."))
+            }
+            pdf = words[1]
+            words.removeFirst(2)
+        }
         let code = words.isEmpty ? stdin : words.joined(separator: " ")
         guard let code, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .failure(
@@ -116,6 +125,6 @@ struct Invocation: Equatable {
                         + "`computer js` takes, so nothing ran. Split it into several calls; your variables carry over."
                 ))
         }
-        return .success(.evaluate(code))
+        return .success(.evaluate(code, pdf: pdf))
     }
 }

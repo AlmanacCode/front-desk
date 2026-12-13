@@ -108,6 +108,9 @@ enum HelpText {
           mcp                      serve the same code mode to an MCP client over stdio
           js <code>                run code: computer js 'computer.app("Notes").click(12)'
           js <<'JS' … JS           read the code from stdin
+          js --pdf /path/file.pdf 'computer.pdf()'    read saved pages without opening Preview
+          js --pdf /path/file.pdf 'computer.pdf({pages:[3,1],rotations:[90,0],export:true})'
+                                   export a temporary session copy in that order, turning page 3 clockwise
           js --reset               forget your variables (apps and windows stay as they are)
           computer.app(name)       print the window like `app`; return an app
           computer.apps()          return [{name, bundleId, running, windows, protected}]

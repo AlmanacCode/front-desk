@@ -206,6 +206,7 @@ enum Prelude {
           }
 
           const computer = {
+            pdf: (options) => call(null, 'pdf', [options]).data,
             app: (name, options) => makeApp(call(null, 'app', [name, options]).app),
             apps: () => call(null, 'apps', []).apps,
             browsers: () => call(null, 'browser.browsers', []).data || [],
@@ -261,6 +262,7 @@ enum Prelude {
           computer.getTab = computer.tab;
 
           const cua = {
+            pdf: computer.pdf,
             getState: () => ({ apps: computer.apps(), browsers: computer.browsers() }),
             getApp: (name, options) => {
               const app = makeApp(call(null, 'app', [name, options]).app, true);

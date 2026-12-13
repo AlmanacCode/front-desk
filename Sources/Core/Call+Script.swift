@@ -307,6 +307,7 @@ extension Call {
             run.script.acted.removeAll()
             run.script.printed.append(Sessions.releaseText(released))
             return .done(value: .none, printed: true)
+        case .pdf(let options): return try await processPDF(options, &run)
         case .browser:
             return .failed(
                 problem: Problem(.appNotFound, detail: "Browser control is unavailable in this host instance."))

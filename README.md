@@ -123,7 +123,7 @@ Run `computer --help` for all commands and options (`window`, `drag`, `action`, 
 
 **Keep-out list:** Front Desk always keeps agents out of Front Desk itself, macOS security/authentication dialogs, and the login window so an agent can never approve its own OS prompts. By default, it also keeps agents out of password managers (Apple Passwords, 1Password, Bitwarden, Dashlane, LastPass, NordPass, Proton Pass), Keychain Access, System Settings, and iPhone Mirroring. You can add any app in Settings (including terminals or editors). Front Desk stores your keep-out list in the macOS Keychain so shell commands cannot edit it.
 
-**Code mode sandbox:** `computer js` runs in an App Sandboxed process with no file, network, process, or timer access. It reaches apps only through the host.
+**Code mode sandbox:** `computer js` runs in an App Sandboxed process with no file, network, process, or timer access. It reaches apps only through the host. The caller can [attach one saved PDF](docs/public-api.md#saved-pdfs) for background reading, scanning and page export.
 
 **Remove Front Desk:** Click **Remove Front Desk…** in Settings to remove the app. This deletes every file setup wrote and clears both switches.
 

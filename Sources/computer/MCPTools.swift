@@ -53,6 +53,12 @@ enum MCPTools {
                 "code": .object([
                     "type": .string("string"), "maxLength": .number(Double(EvaluateRequest.maximumCodeCharacters)),
                 ]),
+                "pdf": .object([
+                    "type": .string("string"),
+                    "description": .string(
+                        "Absolute local PDF path attached for this call. computer.pdf() reads the first 12 saved pages without opening Preview. Use {pages:[2],scan:true} for an image and on-device OCR of one page. computer.pdf({pages:[3,1], rotations:[90,0], export:true}) creates a temporary session copy and returns its path."
+                    ),
+                ]),
                 "title": .object(["type": .string("string"), "description": .string("Short description of the step.")]),
                 "timeout_ms": .object([
                     "type": .string("integer"), "minimum": .number(1),

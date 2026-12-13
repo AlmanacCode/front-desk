@@ -59,6 +59,8 @@ public struct MacAccess: Sendable {
     /// Ordinary apps already running, without searching installed bundles.
     public var runningApps: @Sendable () async -> [App]
 
+    public var documentWindow: @Sendable (Int32, String) async throws -> Window? = { _, _ in nil }
+
     /// Opens an installed app behind the person's app and returns it running. Only the host opens
     /// apps, and only this way: activation off, not hidden (an app opened hidden shows itself and
     /// takes the front when it activates), so an app that does not bring itself forward never does.

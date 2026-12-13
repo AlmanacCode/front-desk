@@ -46,7 +46,7 @@ can follow a real action, so inspect the app before repeating the action.
 
 Variables and app bindings persist in the conversation (or in the stdio
 connection when the client exports no conversation ID). `js_reset` clears the
-variables. `js` accepts `code`, an optional `title`, and an optional `timeout_ms`
+variables. `js` accepts `code`, an optional `title`, an optional `pdf` path and an optional `timeout_ms`
 (30 seconds by default, at most 55 seconds).
 
 Code mode exposes compatibility aliases such as `getAXState` and `getScreenshot`.
@@ -73,6 +73,32 @@ The compatibility surface covers macOS app operations. `click` and `scroll`
 accept element IDs or screenshot pixel pairs. `typeText` and `pressKey` can use
 the current focus or an explicit element ID. Positive press durations and browser
 tabs are outside this surface.
+
+### Saved PDFs
+
+Attach one absolute path via the MCP `js` argument `pdf` or the CLI. The host reads a snapshot
+on first use in that call. It never opens Preview. The Preview block setting also applies here.
+Use a regular local, unencrypted PDF of at most 32 MiB. The path is not a JavaScript argument.
+
+```sh
+computer js --pdf "/tmp/Invoice.pdf" 'computer.pdf()'
+computer js --pdf "/tmp/Invoice.pdf" 'computer.pdf({pages:[3,1],rotations:[90,0],export:true}).path'
+```
+
+- `computer.pdf()` and `cua.pdf()` return the source `pageCount`, the first 12 `pages` and a
+  `nextPage` number when more remain. A page has `page` (one-based source number), `rotation`,
+  `text` and `truncated`. Text is limited to 12,000 UTF-8 bytes per page and 100,000 per request.
+- Select 1–100 source numbers with `pages`. Order and repetitions matter. `export:true` requires
+  explicit pages and adds `path` and `temporary:true`. Optional `rotations` are relative clockwise
+  turns in multiples of 90 degrees, one per exported page. Returned rotations include those turns.
+  Page copying does not guarantee preservation of document-level forms, outlines or signatures.
+- For a scanned page use `{pages:[2],scan:true}` alone. It emits one JPEG and returns `imagePath`
+  and `ocr:true`. Verify recognized text against the image before relying on it.
+- Generated files share a 32 MiB allowance per evaluation. Temporary paths expire on host restart
+  or after 30 minutes of session inactivity. An agent may retain returned data in variables.
+  Attach the exported path on a new call to inspect it. The source is never overwritten.
+- `cua.getApp("/absolute/file.pdf")` selects an existing Preview window by document URL. Use this
+  to see unsaved edits. A missing or ambiguous match returns `window_not_found` without a launch.
 
 ## Keyboard diagnostics
 

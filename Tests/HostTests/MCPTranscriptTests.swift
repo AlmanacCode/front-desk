@@ -28,8 +28,8 @@ struct MCPTranscriptTests {
             }
         }
         var server = MCPServer(
-            evaluate: { code, deadline in
-                let request = EvaluateRequest(session: nil, shell: .other, deadline: deadline, code: code)
+            evaluate: { code, deadline, pdf in
+                let request = EvaluateRequest(session: nil, shell: .other, deadline: deadline, code: code, pdf: pdf)
                 let call = ScriptHarness.call(request, engine: engine, sessions: sessions, files: files)
                 return .success(await runners.evaluate(code, call: call))
             },

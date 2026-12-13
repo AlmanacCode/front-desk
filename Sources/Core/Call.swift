@@ -10,6 +10,7 @@ public import Wire
 /// changed in the window used last. Code mode serves each call from code through the same
 /// commands (`Call+Script.swift`).
 public struct Call: Sendable {
+    public var pdf: (@Sendable (PDFOptions) async throws -> (data: JSONValue, image: ScriptImage?))?
     public let session: SessionKey
     public let agent: Agent
     public let shell: AgentShell

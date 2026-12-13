@@ -31,6 +31,21 @@ public struct AppFinder: Sendable {
             try await vet(app)
             return (app, false, nil, false)
         }
+        if let target = DocumentTarget(name) {
+            let viewer = DocumentTarget.viewer
+            try await vet(viewer)
+            let candidates = running.filter { $0.bundleID == viewer.bundleID }
+            guard candidates.count == 1, let app = candidates.first, let path = app.path,
+                URL(filePath: path, directoryHint: .isDirectory).path == viewer.path
+            else {
+                throw DocumentTarget.unconfirmed
+            }
+            try await vet(app)
+            guard let window = try await mac.documentWindow(app.pid, target.path), window.pid == app.pid else {
+                throw DocumentTarget.unconfirmed
+            }
+            return (app, false, window, true)
+        }
         if name.hasPrefix("/") {
             let path = URL(filePath: name).resolvingSymlinksInPath().standardizedFileURL
             guard let bundleName = DisplayName.bundleName(ofPath: path.path),
