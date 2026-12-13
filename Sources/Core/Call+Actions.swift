@@ -13,11 +13,7 @@ extension Call {
         switch command {
         case .click(.element(let id), let click):
             let (focus, node) = try await target(id, line: line, &run, for: .element(id, writes: false))
-            if ["AXPopUpButton", "AXMenuButton"].contains(node.element.role), let window = focus.window,
-                await mac.keyboard.reachesRemotePanel(focus.app.pid, window.number)
-            {
-                throw CallError.needsFront(app: focus.app.name, line: line)
-            }
+            try await checkMenuOpener(node, focus, line: line)
             try await observing(
                 focus, &run, target: (id, line), effect: .click, step: Self.clicking(node.element, id: id)
             ) { refreshed in

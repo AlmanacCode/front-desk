@@ -59,9 +59,52 @@ def prepare(out):
     return pdf, count
 
 
-def dispatch_trial(page, tab, out, owner_state):
+def prepare_manifest(out, name):
+    # Keep the same filename in a sibling directory. Only open the target.
+    target = out / "Résumé 8" / "Review 42" / name
+    other = out / "Résumé 8" / "Review 41" / name
+    for path in (target, other):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"Order 271" if path == target else b"Order 270")
+    subprocess.run(["open", "-gj", "-a", "TextEdit", str(target)], check=True)
+    for _ in range(50):
+        if name in command("apps"):
+            break
+        time.sleep(0.1)
+    state = command("app", name)
+    if f'Window "{name}" in TextEdit.' not in state or "Value: Order 271" not in state:
+        raise RuntimeError("TextEdit did not open the intended manifest")
+    return target, other
+
+
+def dispatch_trial(page, tab, out, owner_state, *, manifest=False):
     """Measure the PDF-to-web handoff from one agent session, with independent results."""
     out = out.resolve()
+    if (
+        manifest
+        and subprocess.run(["pgrep", "-x", "TextEdit"], capture_output=True).returncode
+        != 1
+    ):
+        raise RuntimeError("Quit TextEdit before running the manifest trial.")
+    observe = runpy.run_path(str(Path(__file__).with_name("native_focus.py")))[
+        "observe"
+    ]
+    with observe(CLI) as focus:
+        result = dispatch(page, tab, out, owner_state, manifest, focus)
+    result["nativeFocus"] = focus
+    (out / "result.json").write_text(json.dumps(result, indent=2))
+    print("Dispatch", result["seconds"], result["observed"], focus)
+    assert result["code"] == 0 and not result["timeout"]
+    assert result["arm_tool_calls"] == result["tool_calls"] > 0
+    assert all(result["observed"].values())
+    for phase in ("setup", "agent"):
+        assert not focus[phase]["activations"], phase
+        assert (
+            focus[phase]["keyboardSamples"] and not focus[phase]["keyboardExceptions"]
+        ), phase
+
+
+def dispatch(page, tab, out, owner_state, manifest, focus):
     pdf, count = prepare(out)
     digest = hashlib.sha256(pdf.read_bytes()).hexdigest()
     try:
@@ -72,8 +115,29 @@ the exact text '<count> cartons' using that number, choose Express for Carrier, 
 the same PDF ({pdf}) to Packing slip. Wait for 'Attachment ready', then Save draft once.
 Verify the draft. Leave both windows open. Do not submit, archive or dispatch an order.
 Use only real UI operations on these two targets, no eval, scripts, shell or other apps."""
+        expected_digest = digest
+        if manifest:
+            target, other = prepare_manifest(out, pdf.stem + ".txt")
+            command("end")
+            expected = f"Order 271\n{count} cartons\nMontréal → Zürich".encode()
+            expected_digest = hashlib.sha256(expected).hexdigest()
+            prompt = f"""Use only front_desk MCP js, no shell, eval or direct file operations.
+Read the count on page four of {pdf.name} in Preview and leave that page selected.
+In TextEdit verify {target.name} contains Order 271. Replace the whole text with exactly
+three lines, no trailing newline, substituting the count:
+Order 271
+<count> cartons
+Montréal → Zürich
+Verify the contents, then close only that disposable document by its close button
+to commit the edit. If there is a save question, stop. Never discard or replace.
+In computer.tab({tab}) attach the updated manifest {target} to Packing slip,
+wait for Attachment ready, choose Express and fill Instructions with '<count> cartons'.
+Save the draft exactly once and verify it. No dispatch, submit, archive or other apps."""
         bench = runpy.run_path(str(Path(__file__).with_name("code-mode.py")))
-        result = bench["mcp_trial"](CLI, prompt, out / "dispatch.jsonl")
+        focus["agentStart"] = time.time()
+        result = bench["mcp_trial"](
+            CLI, prompt, out / "dispatch.jsonl", 210 if manifest else 150
+        )
         state = command("app", pdf.name)
         draft = page.evaluate("JSON.parse(localStorage.getItem('draft'))") or {}
         result["observed"] = {
@@ -81,17 +145,19 @@ Use only real UI operations on these two targets, no eval, scripts, shell or oth
             "page": "Page 4 of 4" in state and "image (selected) 4," in state,
             "carrier": draft.get("carrier") == "exp",
             "count": draft.get("notes") == f"{count} cartons",
-            "attachment": draft.get("sha256") == digest,
+            "attachment": draft.get("sha256") == expected_digest,
             "singleSave": page.evaluate("localStorage.getItem('saves')") == "1",
             "noUnwantedActions": page.locator("body").get_attribute("data-unwanted")
             is None,
             "pdfUnchanged": hashlib.sha256(pdf.read_bytes()).hexdigest() == digest,
         }
-        (out / "result.json").write_text(json.dumps(result, indent=2))
-        print("Dispatch", result["seconds"], result["observed"])
-        assert result["code"] == 0 and not result["timeout"]
-        assert result["arm_tool_calls"] == result["tool_calls"] > 0
-        assert all(result["observed"].values())
+        if manifest:
+            result["observed"].update(
+                saved=target.read_bytes() == expected,
+                sibling=other.read_bytes() == b"Order 270",
+                closed=target.name not in command("apps"),
+            )
+        return result
     finally:
         command("end")
 

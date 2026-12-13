@@ -365,11 +365,11 @@ def exercise(ctx, folder, url, args):
     )
     assert field.input_value() == "continued" and owner.url == url + "/login"
     assert draft.input_value() == "Keep my draft"
-    if args.dispatch_out:
+    if destination := args.dispatch_out or args.manifest_out:
         cli(*prefix, "goto", url + "/orders")
         cli("end")
         preview = runpy.run_path(str(Path(__file__).with_name("preview.py")))
-        preview["dispatch_trial"](page, tab, args.dispatch_out, owner_state)
+        preview["dispatch_trial"](page, tab, destination, owner_state, manifest=bool(args.manifest_out))
         check_active("PDF to order form")
         assert draft.input_value() == "Keep my draft"
         page.evaluate("localStorage.clear()")
@@ -516,11 +516,9 @@ def main():
         help="Run a real Codex MCP trial, keeping private traces in a new directory.",
     )
     parser.add_argument("--public", action="store_true", help="Visit Python docs, Wikipedia and TodoMVC.")
-    parser.add_argument(
-        "--dispatch-out",
-        type=Path,
-        help="Run a live Preview-to-Chrome agent trial in a new directory. Requires Preview quit.",
-    )
+    dispatch = parser.add_mutually_exclusive_group()
+    dispatch.add_argument("--dispatch-out", type=Path, help="Preview PDF to Chrome. Quit Preview first.")
+    dispatch.add_argument("--manifest-out", type=Path, help="Preview to TextEdit to Chrome. Use a free Mac.")
     parser.add_argument(
         "--concurrent-out",
         type=Path,

@@ -243,9 +243,11 @@ folder by ID. Use its Open or Pick action if offered. In an already-open Go to F
 set the path field and use its Go button or advertised Confirm action.
 
 Read the panel again to verify the requested destination before pressing Save or Open by ID.
-After `[outcome_unknown]`, read again before retrying. Where and the Go to Folder shortcut can
-need the panel in front; then Front Desk asks the person (`[waiting_for_person]`). Ask the user to
-select the folder if the panel gives you no way to reach or verify it.
+After `[outcome_unknown]`, read again before retrying. A remote panel’s Where menu
+can take the keyboard even while the owner’s app stays visible. If a click or menu
+command needs the panel in front, switching between those commands won’t help.
+Use a visible folder by ID. Ask the person to select the folder if you cannot
+reach or verify it. Never send a global shortcut into another app.
 
 ## The user is here too
 

@@ -48,6 +48,22 @@ need their own measurements.
 
 See the [full test catalog](TRIALS.md) and [run instructions](README.md).
 
+## Save panels and a three-app trial
+
+On macOS 14.6 a real TextEdit Save panel opened its Where popup through a
+menu path and took keyboard focus while Chrome stayed visible. Dismissing the
+sheet restored keyboard ownership. Build 148 refused that menu path before it
+opened. Keyboard ownership was also observed away from the front app with an
+expanded sheet and no open popup. The menu fix alone cannot guarantee isolation.
+
+One Codex MCP run read a random carton count in Preview, saved a three-line
+UTF-8 manifest in TextEdit, attached it in a local browser form and saved one
+draft. All 13 outcome checks passed in 76.36 seconds of agent time and nine
+calls. The other same-named file and the source PDF were unchanged. During
+fixture setup TextEdit came forward for 8.6 seconds before Chrome was restored.
+That is a background failure. The manifest was an existing file. Choosing a new
+folder in a Save sheet remains open.
+
 ## Next adversarial trials
 
 Use disposable accounts and original fixtures. Repeat each task through the CLI, a fresh agent over MCP, and native computer use on equivalent starting data. Save a failure trace even when a later attempt succeeds. Report cold launch, warm action time, wall time including the model, tool calls, interventions and foreground changes separately.

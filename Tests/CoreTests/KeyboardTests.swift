@@ -213,6 +213,31 @@ struct KeyboardTests {
         #expect(keyboard.givenBack.isEmpty)
     }
 
+    @Test(arguments: ["AXPopUpButton", "AXMenuButton"], [false, true])
+    func remoteMenuOpenersCannotTakeTheKeyboard(_ role: String, choose: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        let keyboard = FakeKeyboard()
+        _ = await run(openNotes, engine: engine, sessions: sessions, keyboard: keyboard)
+        keyboard.remotePanel(in: notesPID)
+        let popup = Element(
+            role: role, identity: ElementIdentity("where"), locator: ElementLocator("where"), title: "Where",
+            actions: ["AXShowMenu"])
+        await engine.showingSheet(
+            onInput: 0,
+            Element(role: "AXGroup", identity: ElementIdentity("panel"), title: "Controls", children: [popup]))
+        _ = await run(
+            [line("set 1 Milk", .set(id: ElementID(1), text: "Milk"))],
+            engine: engine, sessions: sessions, keyboard: keyboard)
+        let route =
+            choose
+            ? line("menu 5 > tmp", .menu(path: ["5", "tmp"]))
+            : line("click 5", .click(target: .element(id: ElementID(5)), options: Click()))
+        let reply = await run([route], engine: engine, sessions: sessions, keyboard: keyboard)
+        #expect(reply.problem?.type == .waitingForPerson)
+        #expect(await engine.inputs.count == 1)
+    }
+
     // Rule 3: the person's typing reaching the app during an input is reported.
 
     @Test func aReturnMeanwhileByThePersonsInputIsReported() async {

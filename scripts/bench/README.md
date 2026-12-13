@@ -249,3 +249,26 @@ python3 scripts/bench/script-memory.py .build/release/Script
 This sends 100,000 unique arithmetic snippets through one real worker socket.
 Each reply must contain the value set by the first snippet. The test samples
 physical memory every 10,000 calls. It excludes Chrome, the app and model time.
+
+## PDF to manifest to browser
+
+On a free test Mac with Preview and TextEdit quit and PDF thumbnails enabled:
+
+```sh
+uv run scripts/bench/browser.py --manifest-out /tmp/fd-manifest
+```
+
+The harness creates a four-page PDF and two existing same-named text files in
+sibling folders under a Unicode path. It opens the PDF and the intended file.
+A real Codex MCP session reads the random count, edits and closes the manifest in
+TextEdit, then uploads it to the local shipping form and saves a draft. The
+verifier checks exact UTF-8 bytes, the other file, PDF hash, browser-computed
+attachment hash, count, shipping choice and action counters. This exercises
+editing in place. It does not exercise choosing a new Save As destination.
+
+Both dispatch trials record native trial-app activation events separately for
+setup and agent work, and sample the keyboard through `computer --json doctor`.
+A restored activation still fails. A person selecting a trial app can trigger
+the same failure. Keyboard sampling can miss short interruptions. Check the
+artifact and the two focus phases separately in result.json. The PDF stays open
+for inspection. Keep private model traces outside the repository.

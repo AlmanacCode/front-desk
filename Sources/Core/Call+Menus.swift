@@ -16,6 +16,16 @@ extension Call {
         return ElementID(raw)
     }
 
+    /// Opening a remote picker menu can take the keyboard even while the person's
+    /// front app stays visible. Check every route before the first press.
+    func checkMenuOpener(_ node: Revision.Rendered, _ focus: SessionState.Focus, line: Int?) async throws {
+        if ["AXPopUpButton", "AXMenuButton"].contains(node.element.role), let window = focus.window,
+            await mac.keyboard.reachesRemotePanel(focus.app.pid, window.number)
+        {
+            throw CallError.needsFront(app: focus.app.name, line: line)
+        }
+    }
+
     /// Clicks the opener, then each item of the path in the menu the previous click opened.
     func choose(from opener: ElementID, path: [String], line: Int?, _ run: inout Progress) async throws {
         let (focus, node) = try await target(opener, line: line, &run, for: .element(opener, writes: false))
@@ -35,6 +45,7 @@ extension Call {
             }
             return
         }
+        try await checkMenuOpener(node, focus, line: line)
         let before = revision?.ids ?? []
         try await observing(
             focus, &run, target: (opener, line), effect: .click, step: Self.clicking(node.element, id: opener),
