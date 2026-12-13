@@ -28,13 +28,17 @@ enum MCPTools {
               ]})
             - More steps: {op:"hover", target:"Actions"}, {op:"drag", from:[x,y], to:[x,y]},
               {op:"scroll", target:[x,y], direction:"right"}, {op:"select", target:"Carrier", value:"Express"}.
+            - For a custom stroke, tab.run([{op:"drag", path:[[10,20],[40,60],[90,20]], modifiers:["Shift"], holdMs:0}]).
+              Use 2–128 viewport points. Optional modifiers and initial hold (0–2000 ms) require path.
             - computer.parallel([{ url, steps: [{ op: "read", what: "headings" }] }, ...]) opens and runs
               multiple background tabs concurrently in one call.
             - Local JIT skills: computer.skill.save(name, spec), computer.skill.run(name, params), list().
             - Tab handle: computer.newTab(url, {profile}), computer.tab(tabId). Methods: run(steps),
               fill(label, val, {enter}), check(label), uncheck(label), click(id|label|[x,y]),
               upload(id|label, path), waitFor(text), read(what|css), ocr(query?), clickText(text),
-              network(), fetch(url, opts), state/getAXState, find(words), eval(expr), screenshot(), close().
+              network(), fetch(url, opts), state/getAXState, find(words), eval(expr), back(), forward(), reload(), close().
+              Use tab.screenshot() for a canvas or tab.screenshot({region:[x,y,width,height]}) for a viewport crop.
+              After actions only changed controls may print. Use tab.state({full:true}) for a fresh tree.
             - Optional System-1 (when Use Jev is enabled): computer.jev.status/choose/verify/locate.
 
             Prefer computer.run / computer.parallel for known browser steps to finish in 1 call (include

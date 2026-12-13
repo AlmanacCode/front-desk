@@ -39,12 +39,14 @@ final class BrowserLiveDeck {
         let size = LiveTile.cardSize(for: CGSize(width: frame.image.width, height: frame.image.height))
         let origin = cornerOrigin(for: size, index: cards.count)
         let session = frame.session
-        let profileID = frame.profileID
-        let tabID = frame.tabID
         let pointer = TileView.Pointer(
             down: { _ in },
             dragged: { _ in },
-            up: { [weak self] _ in self?.focus(profileID, tabID) })
+            up: { [weak self] _ in
+                // A session can move to a different tab while reusing its panel.
+                guard let self, let card = self.cards[session] else { return }
+                self.focus(card.profileID, card.tabID)
+            })
         let view = TileView(
             nameTag: frame.nameTag,
             mark: AgentIcons.presenceMark(for: frame.nameTag),
@@ -59,7 +61,7 @@ final class BrowserLiveDeck {
         view.show(frame.image)
         panel.orderFrontRegardless()
         view.animateIn(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-        cards[session] = Card(panel: panel, view: view, profileID: profileID, tabID: tabID)
+        cards[session] = Card(panel: panel, view: view, profileID: frame.profileID, tabID: frame.tabID)
     }
 
     func dismiss(_ session: SessionKey) {

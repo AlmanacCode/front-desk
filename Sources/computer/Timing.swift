@@ -121,6 +121,7 @@ enum Timing {
         return total
     }
 
+    static let mcpCleanup: Duration = .seconds(2)
     static let mcpDefaultMilliseconds = 30_000
     static let mcpMaximumMilliseconds = 55_000
 

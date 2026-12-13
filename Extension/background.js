@@ -373,7 +373,7 @@ async function dispatch(method, params) {
     }
 
     case "tab.screenshot":
-      return await cdp.captureScreenshot(params.tabId, { quality: params.quality || 80 });
+      return await cdp.captureScreenshot(params.tabId, { quality: params.quality || 80, region: params.region });
 
     case "tab.screencast.start":
       await cdp.startLiveStream(params.tabId, params);

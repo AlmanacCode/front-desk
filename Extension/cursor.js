@@ -232,9 +232,13 @@
   // Trusted user interaction in this tab immediately notifies the extension so the agent yields.
   function notifyUserActed(kind, event) {
     if (!armed || !event.isTrusted) return;
-    const at = performance.timeOrigin + event.timeStamp;
+    // CDP timestamps use wall time. The page's fixed timeOrigin drifts from
+    // that clock during long sessions. Translate the event's age instead,
+    // centering the millisecond bucket returned by Date.now().
+    const at = Date.now() + 0.5 - (performance.now() - event.timeStamp);
     chrome.runtime.sendMessage({ type: "user_acted", kind, at }).catch(() => {});
   }
+  window.addEventListener("wheel", e => notifyUserActed("wheel", e), { capture: true, passive: true });
   window.addEventListener("pointerdown", e => notifyUserActed("click", e), true);
   window.addEventListener("keydown", e => notifyUserActed("key", e), true);
 

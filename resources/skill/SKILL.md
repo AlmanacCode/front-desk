@@ -162,7 +162,15 @@ is a reason to inspect the tab again. Never repeat a submission based on an unce
 - In `computer js`, use `computer.run(spec)`, `computer.parallel(tasks)`, `computer.browsers()`,
   `computer.tabs()`, `computer.newTab(url, {profile})` and `computer.tab(id)` (`run`, `fill`, `check`,
   `uncheck`, `waitFor`, `read`, `ocr`, `clickText`, `network`, `fetch`, `state`, `find`, `click`,
-  `set`, `type`, `key`, `scroll`, `goto`, `upload`, `screenshot`, `eval`, `webmcp`, `close`).
+  `set`, `type`, `key`, `scroll`, `goto`, `reload`, `upload`, `screenshot`, `eval`, `webmcp`, `close`).
+- Use `tab.run([{op:"drag",path:[[10,20],[70,90],[120,20]],modifiers:["Shift"],holdMs:120}])`
+  for a custom stroke. Give 2–128 viewport points. The initial hold (0–2000 ms) and
+  modifiers are optional. Use two identical points to hold in place.
+- MCP returns the image from `tab.screenshot()`. For a canvas detail, request
+  `tab.screenshot({region:[x,y,width,height]})` inside the visible viewport in CSS pixels.
+  Add the crop origin when targeting a point in the tab. Use `{emit:false}` for file-only output.
+- A click, key or wheel event from the person in your tab can interrupt a batch.
+  Wait for them to finish, read the tab again and verify what changed before continuing.
 
 ## Code mode: `computer js`
 

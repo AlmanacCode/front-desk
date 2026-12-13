@@ -192,3 +192,60 @@ In the Codex 0.177.3 CLI, interactive approval was unavailable during
 With automatic review for the run, the agent read Calculator, performed the
 five clicks and verified 42 in 20.919 seconds across two MCP calls including
 model and review time. Independent display verification passed.
+
+## Concurrent browser and native document trials
+
+Use the installed Dev build and the matching checkout. Install Playwright's Chromium
+with `uv run --with playwright playwright install chromium`. The browser harness starts
+Chrome for Testing headlessly in temporary profiles, registers the Dev bridge there
+and loads the unpacked extension. No existing browser profile is needed.
+
+```sh
+uv run scripts/bench/browser.py --public --samples 1000
+uv run scripts/bench/browser.py --endurance 1800
+uv run scripts/bench/browser.py --concurrent-out /tmp/fd-team --download-only
+uv run scripts/bench/preview.py --agent-out /tmp/fd-rotate --rotate
+uv run scripts/bench/preview.py --agent-out /tmp/fd-reorder --reorder
+```
+
+Use a new output directory for each model run. Keep traces private. The concurrent
+and Preview runs use signed-in Codex and can consume model quota. Start Preview
+trials with Preview quit on a free test Mac. Stage Manager can restrict drags.
+
+- `--endurance` uses three persistent scripted MCP clients in independent tabs.
+  Each writes a distinct memo, toggles a checkbox and reads the title. Playwright
+  types, scrolls and moves the pointer in the owner tab. Every round checks all
+  fields and the activation event log. RSS includes Dev and its helpers, excludes
+  Chrome, and can double count shared memory. CPU samples come from ps.
+- `--concurrent-out` runs three actual models together on Excalidraw, TodoMVC
+  and a local dispatch board. The diagram prompt includes gesture hints. Check
+  scene bindings, group membership, downloaded image and persisted tasks separately
+  from model claims. `--download-only` disables the native file picker API only
+  in that test profile. Omit it to expose the native save boundary.
+- `--samples` times warm title reads over one MCP connection. The crop test checks
+  the actual ink pixels returned to the model. The main run also interrupts live
+  batches with independent trusted click, key and wheel input.
+- Preview checks PDF text and rotations from the saved file. A thumbnail selection
+  alone cannot establish success.
+
+See [observed results](CAPABILITIES.md) and the [100-task catalog](TRIALS.md).
+
+For physical memory, run `swift scripts/bench/footprint.swift` alongside the browser
+test. Stop with Control-C or use `--once` for a snapshot. It samples macOS
+`ri_phys_footprint` every five seconds, grouping Dev and its helpers separately
+from the Chrome for Testing processes with a live Dev bridge. Close unrelated
+Dev trials first. CPU is the change in user and system time for surviving PIDs
+as a percent of one core. Compare measured and found counts for missing samples.
+No process names or arguments are logged. Browser GPU allocations are included
+in Chrome. These figures measure the whole running setup, including idle workers.
+
+To isolate the JS worker, run the following from the repository root.
+
+```sh
+swift build -c release --product Script
+python3 scripts/bench/script-memory.py .build/release/Script
+```
+
+This sends 100,000 unique arithmetic snippets through one real worker socket.
+Each reply must contain the value set by the first snippet. The test samples
+physical memory every 10,000 calls. It excludes Chrome, the app and model time.

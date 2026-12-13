@@ -1,5 +1,5 @@
 # /// script
-# dependencies = ["playwright", "reportlab"]
+# dependencies = ["playwright", "reportlab", "pillow"]
 # ///
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Front Desk contributors
@@ -7,10 +7,10 @@
 
 import argparse
 import base64
-import runpy
 import hashlib
 import json
 import os
+import runpy
 import subprocess
 import tempfile
 import threading
@@ -155,6 +155,39 @@ def exercise_public(prefix, page, check_active):
     page.locator("li.completed").filter(has_text=value).wait_for()
     check_active("TodoMVC")
     print("Verified TodoMVC")
+
+
+def exercise_takeover(page, prefix, field, wrong, kind):
+    before = f"before-{kind}"
+    steps = [
+        dict(op="fill", target="Memo", value=before),
+        dict(op="wait", text="continue-now"),
+        wrong,
+    ]
+    with subprocess.Popen(
+        [CLI, *prefix, "run", json.dumps(steps)], stderr=subprocess.PIPE, text=True
+    ) as proc:
+        page.wait_for_function(
+            'value => document.querySelector("input[type=text]").value === value', arg=before
+        )
+        if kind == "wheel":
+            page.evaluate("""document.addEventListener("wheel", () => {
+              document.body.insertAdjacentHTML("beforeend","<p>continue-now</p>")
+            }, {once:true})""")
+            page.mouse.wheel(0, 120)
+        else:
+            if kind == "key":
+                field.focus()
+                page.keyboard.type("PERSON")
+            else:
+                field.click()
+            page.evaluate(
+                'document.body.insertAdjacentHTML("beforeend","<p>continue-now</p>")'
+            )
+        _, error = proc.communicate(timeout=10)
+        assert proc.returncode and "user_acting" in error, error
+        assert field.input_value() == before + ("PERSON" if kind == "key" else "")
+    page.evaluate("document.querySelector('p').remove()")
 
 
 def exercise(ctx, folder, url, args):
@@ -317,26 +350,9 @@ def exercise(ctx, folder, url, args):
     page.wait_for_url("**/slow")
     assert field.input_value() == ""
     cli(*prefix, "state")
-    pause = [
-        dict(op="fill", target="Memo", value="before"),
-        dict(op="wait", text="continue-now"),
-        wrong,
-    ]
-    with subprocess.Popen(
-        [CLI, *prefix, "run", json.dumps(pause)], stderr=subprocess.PIPE, text=True
-    ) as proc:
-        page.wait_for_function(
-            'document.querySelector("input[type=text]").value==="before"'
-        )
-        field.click()
-        page.keyboard.type("PERSON")
-        page.evaluate(
-            'document.body.insertAdjacentHTML("beforeend","<p>continue-now</p>")'
-        )
-        _, error = proc.communicate(timeout=10)
-        assert proc.returncode and "user_acting" in error, error
-        assert field.input_value() == "beforePERSON"
-    cli(*prefix, "state")
+    for kind in ("wheel", "key", "click"):
+        exercise_takeover(page, prefix, field, wrong, kind)
+        cli(*prefix, "state")
     cli(
         *prefix,
         "run",
@@ -401,6 +417,10 @@ def exercise(ctx, folder, url, args):
     cli(*prefix, "drag", "10,120", "180,175")
     assert "Signed" in page.locator("output").text_content()
     assert page.evaluate("pen.getImageData(90,32,10,10).data.some(a=>a)")
+    observations = runpy.run_path(str(Path(__file__).with_name("observations.py")))
+    observations["exercise"](CLI, tab, image, args.samples)
+    check_active("region screenshot")
+    observations["stroke"](page, cli, prefix)
     cli(*prefix, "scroll", "250,145", "right", "1")
     page.wait_for_function("document.querySelector('aside').scrollLeft > 0")
     gestures = [
@@ -495,17 +515,27 @@ def main():
         type=Path,
         help="Run a real Codex MCP trial, keeping private traces in a new directory.",
     )
-    parser.add_argument(
-        "--public",
-        action="store_true",
-        help="Also visit public Python docs, Wikipedia and TodoMVC in a fresh profile.",
-    )
+    parser.add_argument("--public", action="store_true", help="Visit Python docs, Wikipedia and TodoMVC.")
     parser.add_argument(
         "--dispatch-out",
         type=Path,
         help="Run a live Preview-to-Chrome agent trial in a new directory. Requires Preview quit.",
     )
+    parser.add_argument(
+        "--concurrent-out",
+        type=Path,
+        help="Run three live model sessions with simulated owner input in a fresh profile.",
+    )
+    parser.add_argument(
+        "--download-only",
+        action="store_true",
+        help="Exercise Excalidraw's download path without Chrome's native save picker.",
+    )
+    parser.add_argument("--samples", type=int, default=0, help="Additional timed MCP board reads.")
+    parser.add_argument("--endurance", type=int, help="Seconds with three concurrent MCP clients.")
     args = parser.parse_args()
+    if args.download_only and not args.concurrent_out:
+        parser.error("--download-only requires --concurrent-out")
     os.environ["T3CODE_THREAD_ID"] = f"front-desk-browser-{uuid.uuid4()}"
     key = base64.b64decode(json.loads((EXT / "manifest.json").read_text())["key"])
     extension_id = "".join(
@@ -534,11 +564,14 @@ def main():
                     )
                 )
             )
+            flags = [f"--disable-extensions-except={EXT}", f"--load-extension={EXT}"]
+            if args.download_only and profile == "concurrent":
+                flags.append("--disable-blink-features=FileSystemAccessLocal")
             ctx = pw.chromium.launch_persistent_context(
                 str(home),
                 channel="chromium",
                 headless=True,
-                args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}"],
+                args=flags,
             )
             ctx.set_default_timeout(5000)
             return ctx
@@ -546,6 +579,13 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}"
         try:
+            if args.endurance:
+                with launch("endurance") as ctx:
+                    runpy.run_path(str(Path(__file__).with_name("endurance.py")))["exercise"](ctx, url, CLI, cli, args.endurance)
+            if args.concurrent_out:
+                trial = runpy.run_path(str(Path(__file__).with_name("multitask.py")))
+                with launch("concurrent") as ctx:
+                    trial["exercise"](ctx, url, CLI, cli, args.concurrent_out)
             with launch("primary") as ctx:
                 exercise(ctx, folder, url, args)
             exercise_profiles(launch, extension_id, url)

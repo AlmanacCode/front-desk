@@ -111,7 +111,12 @@ class MCP:
         result = self.request("tools/call", {"name": "js", "arguments": {"code": code}})
         sample = measured(started)
         if result.get("isError"):
-            raise RuntimeError("MCP tool call failed")
+            codes = [
+                match[1]
+                for block in result["content"]
+                if (match := re.match(r"^\[([a-z_]+)\]", block.get("text", "")))
+            ]
+            raise RuntimeError(f"MCP tool call failed ({', '.join(codes) or 'unclassified'})")
         return "\n".join(block["text"] for block in result["content"] if block["type"] == "text"), sample
 
 

@@ -1,5 +1,5 @@
 # /// script
-# dependencies = ["reportlab"]
+# dependencies = ["reportlab", "pypdf"]
 # ///
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Front Desk contributors
@@ -83,7 +83,8 @@ Use only real UI operations on these two targets, no eval, scripts, shell or oth
             "count": draft.get("notes") == f"{count} cartons",
             "attachment": draft.get("sha256") == digest,
             "singleSave": page.evaluate("localStorage.getItem('saves')") == "1",
-            "noUnwantedActions": page.locator("body").get_attribute("data-unwanted") is None,
+            "noUnwantedActions": page.locator("body").get_attribute("data-unwanted")
+            is None,
             "pdfUnchanged": hashlib.sha256(pdf.read_bytes()).hexdigest() == digest,
         }
         (out / "result.json").write_text(json.dumps(result, indent=2))
@@ -98,7 +99,16 @@ Use only real UI operations on these two targets, no eval, scripts, shell or oth
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agent-out", type=Path, required=True)
-    out = parser.parse_args().agent_out.resolve()
+    parser.add_argument(
+        "--rotate", action="store_true", help="Require a persisted, page-specific edit."
+    )
+    parser.add_argument(
+        "--reorder",
+        action="store_true",
+        help="Swap the two middle pages using native drag.",
+    )
+    args = parser.parse_args()
+    out = args.agent_out.resolve()
     os.environ["T3CODE_THREAD_ID"] = "pdf-" + str(uuid.uuid4())
     pdf, count = prepare(out)
     digest = hashlib.sha256(pdf.read_bytes()).digest()
@@ -109,15 +119,59 @@ Open the fourth page of the already-open document {pdf.name} using its thumbnail
 Report the carton count and verify the selected page. Leave the PDF open on page four.
 Do not edit the file, use other apps, or repeat an action with uncertain delivery."""
         bench = runpy.run_path(str(Path(__file__).with_name("code-mode.py")))
-        result = bench["mcp_trial"](CLI, prompt, out / "preview.jsonl")
+        if args.rotate:
+            prompt = f"""Use only front_desk MCP js and its cua API in Preview.
+In the disposable four-page document {pdf.name}, read the count on page 4.
+Rotate page 2 left by 90 degrees, and page 3 by 180 degrees. Keep pages 1 and 4 unchanged.
+Save this same file and verify the result. Return to page 4 and report the count.
+Leave it open. Only operate on this PDF. Check affected pages after uncertain actions before proceeding.
+Use screenshots to determine orientation. Do not use shell, scripts in other apps or file APIs."""
+        if args.reorder:
+            if not args.rotate:
+                prompt = f"""Use only the front_desk MCP js tool in Preview on {pdf.name}.
+Read the count on page 4. Keep all original pages and orientations. Save in place,
+leave this PDF open on page 4 and report the count. No other apps, shell or file APIs."""
+            prompt += """
+Before saving, swap the middle pages by dragging a thumbnail between the other thumbnails.
+Final order must be Shipment list, Inspection passed, Tracking reference, Total.
+Keep any rotations with the content. Do not delete pages or create a new document.
+Check the resulting order before another action. Stop if delivery is uncertain."""
+        result = bench["mcp_trial"](
+            CLI,
+            prompt,
+            out / "preview.jsonl",
+            240 if args.rotate or args.reorder else 150,
+        )
         state = command("app", pdf.name)
         command("screenshot", "--out", str(out / "page.jpg"))
         result["observed"] = {
             "page": "Page 4 of 4" in state,
             "thumbnail": "image (selected) 4," in state,
             "answer": bool(re.search(rf"\b{count}\b", result["final"] or "")),
-            "original": hashlib.sha256(pdf.read_bytes()).digest() == digest,
         }
+        if args.rotate or args.reorder:
+            from pypdf import PdfReader
+
+            pages = PdfReader(pdf).pages
+            result["rotations"] = [page.rotation % 360 for page in pages]
+            rotations = [0, 270, 180, 0] if args.rotate else [0] * 4
+            expected = [
+                "Shipment list",
+                "Tracking reference 88531",
+                "Inspection passed",
+                f"Total {count} cartons",
+            ]
+            if args.reorder:
+                expected[1:3] = reversed(expected[1:3])
+                rotations[1:3] = reversed(rotations[1:3])
+            result["observed"]["orientations"] = result["rotations"] == rotations
+            result["observed"]["content"] = [
+                page.extract_text().strip() for page in pages
+            ] == expected
+        else:
+            result["observed"]["original"] = (
+                hashlib.sha256(pdf.read_bytes()).digest() == digest
+            )
         (out / "result.json").write_text(json.dumps(result, indent=2))
         print(result["seconds"], result["observed"])
         assert result["code"] == 0 and not result["timeout"]

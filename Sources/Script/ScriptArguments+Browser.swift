@@ -105,7 +105,17 @@ extension ScriptArguments {
             let file = args.first?.stringValue
             let opts = dict(args.first)
             let emit = opts?["emit"]?.boolValue ?? true
-            return .success(.browser(action: .screenshot(tabID: tabID, file: file), emit: emit))
+            var region: [Int]?
+            if let value = opts?["region"] {
+                guard case .array(let parts) = value, parts.count == 4,
+                    parts.allSatisfy({ part in
+                        guard let n = part.numberValue else { return false }
+                        return (0...65535).contains(n) && n.rounded() == n
+                    })
+                else { return .failure(browserInvalid("Use region: [x, y, width, height] in viewport pixels.")) }
+                region = parts.compactMap { $0.numberValue.map(Int.init) }
+            }
+            return .success(.browser(action: .screenshot(tabID: tabID, file: file, region: region), emit: emit))
         case "click":
             if let target = parseBrowserTarget(args.first) {
                 let opts = dict(args.dropFirst().first)

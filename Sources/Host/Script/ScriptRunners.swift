@@ -125,8 +125,10 @@ actor ScriptRunners {
                     let answer: ScriptAnswer
                     if case .browser(let action, let emit) = request.operation, let browser {
                         let reply = await browser.run(
-                            action, session: call.session, agent: call.agent, deadline: call.deadline)
+                            action, session: call.session, agent: call.agent, deadline: call.deadline, emit: emit)
                         if let problem = reply.problem {
+                            answer = .failed(problem: problem)
+                        } else if emit, let image = reply.image, let problem = call.appendImage(image, &run) {
                             answer = .failed(problem: problem)
                         } else {
                             if emit && !reply.output.isEmpty { call.console(reply.output, &run) }

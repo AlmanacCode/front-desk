@@ -88,7 +88,7 @@ public enum BrowserAction: Sendable, Equatable, Codable {
     case selectTab(tabID: Int, profile: String?)
     case state(tabID: Int?, full: Bool, screenshot: Bool)
     case find(tabID: Int?, words: String)
-    case screenshot(tabID: Int?, file: String?)
+    case screenshot(tabID: Int?, file: String?, region: [Int]? = nil)
     case click(tabID: Int?, target: Target, options: Click)
     case set(tabID: Int?, id: ElementID, text: String)
     case type(tabID: Int?, text: String)
@@ -155,6 +155,9 @@ public struct BrowserReply: Sendable, Equatable, Codable {
     public let output: String
     public let problem: Problem?
     public let data: JSONValue?
+    /// Host-only. The CLI receives the file path. Code mode adds the image to RunReply.
+    public var image: ScriptImage?
+    private enum CodingKeys: String, CodingKey { case output, problem, data }
 
     public init(output: String, problem: Problem? = nil, data: JSONValue? = nil) {
         self.output = output

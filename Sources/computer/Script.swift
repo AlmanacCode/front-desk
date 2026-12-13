@@ -45,6 +45,15 @@ final class Script {
         await call(.forget(ForgetRequest(session: session)), expecting: ForgetReply.self, deadline: deadline)
     }
 
+    func releaseIfConnected() async {
+        guard let connection, connection.isOpen else { return }
+        let deadline = Deadline(fromNow: Timing.mcpCleanup)
+        _ = connection.call(.forget(ForgetRequest(session: session)), expecting: ForgetReply.self, deadline: deadline)
+        if connection.isOpen {
+            _ = connection.call(.end(EndRequest(session: session)), expecting: EndReply.self, deadline: deadline)
+        }
+    }
+
     private func call<Value: Sendable & Equatable & Codable>(
         _ request: Request, expecting: Value.Type, deadline: Deadline
     ) async -> Result<Value, Problem> {

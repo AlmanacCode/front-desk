@@ -22,9 +22,18 @@ struct MCPServer {
     static func run(shell: AgentShell, session: SessionKey?) async -> Int32 {
         // Some clients export no thread ID to their MCP subprocesses. The stdio connection is
         // their session boundary. Stop still binds to the host-verified calling process.
+        let privateSession = session == nil
         let session = session ?? SessionKey("mcp:\(UUID().uuidString.lowercased())")
         let script = Script(output: Output(json: false), shell: shell, session: session)
         var server = Self(evaluate: script.evaluateReply, forget: script.forgetReply)
+        let status = await server.serve()
+        // Only an anonymous stdio session loses its identity on disconnect. Named
+        // sessions must preserve their variables across client restarts.
+        if privateSession { await script.releaseIfConnected() }
+        return status
+    }
+
+    private mutating func serve() async -> Int32 {
         var lines = LineBuffer()
         var bytes = [UInt8](repeating: 0, count: 16 * 1024)
         do {
@@ -34,11 +43,11 @@ struct MCPServer {
                 if size == 0 { return 0 }
                 if size < 0 { return 74 }
                 for line in try lines.append(Data(bytes.prefix(size))) {
-                    if let reply = await server.receive(line), !send(reply) { return 74 }
+                    if let reply = await receive(line), !Self.send(reply) { return 74 }
                 }
             }
         } catch {
-            _ = send(.error(id: nil, code: -32700, message: "MCP message exceeded the line limit."))
+            _ = Self.send(.error(id: nil, code: -32700, message: "MCP message exceeded the line limit."))
             return 65
         }
     }

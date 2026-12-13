@@ -11,11 +11,14 @@ extension BrowserDesk {
         _ action: BrowserAction,
         session: SessionKey,
         agent: Agent,
-        deadline: Deadline? = nil
+        deadline: Deadline? = nil,
+        emit: Bool = true
     ) async -> BrowserReply {
-        await BrowserCallContext.$deadline.withValue(deadline) {
+        let reply = await BrowserCallContext.$deadline.withValue(deadline) {
             await executeAction(action, session: session, agent: agent)
         }
+        if !emit || reply.problem != nil { sessionTabs[session]?.shown = false }
+        return reply
     }
 
     private func executeAction(
@@ -61,8 +64,8 @@ extension BrowserDesk {
                 tabID: tabID, full: full, withScreenshot: withShot, session: session, nameTag: nameTag)
         case .find(let tabID, let words):
             return await handleFind(tabID: tabID, words: words, session: session, nameTag: nameTag)
-        case .screenshot(let tabID, let outFile):
-            return await handleScreenshot(tabID: tabID, file: outFile, session: session)
+        case .screenshot(let tabID, let outFile, let region):
+            return await handleScreenshot(tabID: tabID, file: outFile, session: session, region: region)
         case .click(let tabID, let target, let options):
             return await handleClick(tabID: tabID, target: target, options: options, session: session, nameTag: nameTag)
         case .set(let tabID, let id, let text):
@@ -220,6 +223,7 @@ extension BrowserDesk {
             if case .object(let obj) = value, let rawState = obj["state"] {
                 let elements = decodeElements(from: rawState, state: &state)
                 state.lastElements = elements
+                state.shown = true
                 sessionTabs[session] = state
                 var out: [String] = ["Tab \(tabID): \(title) (\(finalURL))"]
                 out.append(contentsOf: elements.map(\.line))
@@ -289,7 +293,8 @@ extension BrowserDesk {
             state.title = title
             state.url = url
             let elements = decodeElements(from: value, state: &state)
-            let previous = state.lastElements
+            let previous = state.shown && state.url == target.url ? state.lastElements : []
+            state.shown = true
             state.lastElements = elements
             let yieldedNote = state.userActed ? "\n[note] User interacted with this tab." : ""
             state.userActed = false
@@ -321,11 +326,14 @@ extension BrowserDesk {
                 }
             }
 
+            var result = BrowserReply(output: out.joined(separator: "\n") + yieldedNote)
             if withScreenshot {
                 let shotReply = await handleScreenshot(tabID: state.tabID, file: nil, session: session)
-                if shotReply.problem == nil { out.append(shotReply.output) }
+                if shotReply.problem != nil { return shotReply }
+                result = BrowserReply(output: result.output + "\n" + shotReply.output)
+                result.image = shotReply.image
             }
-            return BrowserReply(output: out.joined(separator: "\n") + yieldedNote)
+            return result
         }
     }
 
@@ -352,25 +360,18 @@ extension BrowserDesk {
             data: .array(matches.map(\.jsonValue)))
     }
 
-    func handleScreenshot(tabID: Int?, file: String?, session: SessionKey) async -> BrowserReply {
+    func handleScreenshot(
+        tabID: Int?, file: String?, session: SessionKey, region: [Int]? = nil
+    ) async -> BrowserReply {
         guard let target = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
             return noTabSelected()
         }
-        switch await sendRPC(
-            to: target.profileID,
-            method: "tab.screenshot",
-            params: .object(["tabId": .number(Double(target.tabID)), "quality": .number(80)]))
-        {
+        switch await captureTabScreenshot(profileID: target.profileID, tabID: target.tabID, region: region) {
         case .failure(let problem):
             return BrowserReply(output: "", problem: problem)
-        case .success(let value):
-            let b64 = stringField(value, "jpegBase64")
-            guard let bytes = Data(base64Encoded: b64) else {
-                return BrowserReply(
-                    output: "", problem: Problem(.internalError, detail: "Browser returned an invalid screenshot."))
-            }
-            let width = intField(value, "width") ?? 1280
-            let height = intField(value, "height") ?? 800
+        case .success(let shot):
+            let width = Int(shot.width)
+            let height = Int(shot.height)
             let destination: URL
             if let file {
                 destination = URL(filePath: file)
@@ -382,22 +383,26 @@ extension BrowserDesk {
                     return BrowserReply(
                         output: "", problem: Problem(.internalError, detail: "Could not save screenshot."))
                 }
-                destination = dir.appending(path: "tab-\(target.tabID)-\(Int(Date().timeIntervalSince1970)).jpg")
+                destination = dir.appending(path: "tab-\(target.tabID)-\(UUID().uuidString).jpg")
             }
             do {
-                try bytes.write(to: destination, options: .atomic)
+                try shot.data.write(to: destination, options: .atomic)
             } catch {
                 return BrowserReply(
                     output: "", problem: Problem(.internalError, detail: "Could not write screenshot file."))
             }
             let path = destination.path(percentEncoded: false)
-            return BrowserReply(
-                output: "Screenshot: \(path) (\(width)x\(height))",
+            let origin = region.map { " at viewport (\($0[0]), \($0[1]))" } ?? String()
+            var reply = BrowserReply(
+                output: "Screenshot: \(path) (\(width)x\(height))\(origin)",
                 data: .object([
                     "path": .string(path),
                     "width": .number(Double(width)),
                     "height": .number(Double(height)),
                 ]))
+            reply.image = ScriptImage(
+                file: ScreenshotFile(path: path, width: width, height: height), jpeg: shot.base64)
+            return reply
         }
     }
 }

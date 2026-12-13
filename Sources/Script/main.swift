@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Front Desk contributors
 
 import Darwin
+import Foundation
 import Wire
 
 // Code mode's runner: one per session, started by the host with its socket as fd 3. It reaches the
@@ -23,5 +24,9 @@ let channel = RunnerChannel(Descriptor(3))
 let script = ScriptContext(channel: channel)
 while let line = channel.receive() {
     guard case .evaluate(let code) = line else { exit(70) }
-    channel.send(.finished(ending: script.evaluate(code)))
+    // This blocking loop has no AppKit run loop to drain temporary bridged
+    // objects. Keep the JS context alive, but give each request its own pool.
+    autoreleasepool {
+        channel.send(.finished(ending: script.evaluate(code)))
+    }
 }

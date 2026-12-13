@@ -173,6 +173,7 @@ extension BrowserDesk {
         let finalTitle = stringField(lastResult, "title")
         let finalURL = stringField(lastResult, "url")
 
+        var changes: [String] = []
         if closed {
             if sessionTabs[session]?.profileID == profileID && sessionTabs[session]?.tabID == activeTabID {
                 sessionTabs.removeValue(forKey: session)
@@ -183,11 +184,18 @@ extension BrowserDesk {
                 sessionTabs[session].flatMap { $0.profileID == profileID && $0.tabID == tab ? $0 : nil }
                 ?? SessionTabState(
                     profileID: profileID, tabID: tab, title: finalTitle, url: finalURL, nameTag: nameTag)
+            let previous = state.shown && state.url == finalURL ? state.lastElements : []
             state.title = finalTitle
             state.url = finalURL
             state.nameTag = nameTag
-            if case .object(let obj) = lastResult, let rawState = obj["state"] {
-                state.lastElements = decodeElements(from: rawState, state: &state)
+            if case .object(let obj) = lastResult, case .object = obj["state"], let rawState = obj["state"] {
+                let elements = decodeElements(from: rawState, state: &state)
+                state.lastElements = elements
+                state.shown = collectedOutputs.isEmpty
+                changes = previous.isEmpty ? elements.map(\.line) : diff(previous: previous, current: elements)
+                if changes.isEmpty { changes = ["(no accessibility changes)"] }
+            } else {
+                state.shown = false
             }
             sessionTabs[session] = state
         }
@@ -212,7 +220,7 @@ extension BrowserDesk {
             durationMs: totalDurationMs,
             closed: closed,
             outputs: collectedOutputs,
-            elements: closed ? [] : (sessionTabs[session]?.lastElements ?? []))
+            changes: changes)
         return BrowserReply(output: text, data: .object(summary))
     }
 
@@ -366,15 +374,24 @@ extension BrowserDesk {
         let note: JSONValue
     }
 
-    func captureTabScreenshot(profileID: String, tabID: Int) async -> Result<TabScreenshotData, Problem> {
-        switch await sendRPC(
-            to: profileID,
-            method: "tab.screenshot",
-            params: .object(["tabId": .number(Double(tabID)), "quality": .number(80)]))
-        {
+    func captureTabScreenshot(
+        profileID: String, tabID: Int, region: [Int]? = nil
+    ) async -> Result<TabScreenshotData, Problem> {
+        var params: [String: JSONValue] = ["tabId": .number(Double(tabID)), "quality": .number(80)]
+        if let region {
+            guard region.count == 4, region[0] >= 0, region[1] >= 0, region[2] > 0, region[3] > 0 else {
+                return .failure(Problem(.invalidCommand, detail: "Use a nonempty rectangle inside the viewport."))
+            }
+            params["region"] = .array(region.map { .number(Double($0)) })
+        }
+        switch await sendRPC(to: profileID, method: "tab.screenshot", params: .object(params)) {
         case .failure(let problem):
             return .failure(problem)
         case .success(let value):
+            if region != nil, value["region"] != params["region"] {
+                return .failure(
+                    Problem(.invalidCommand, detail: "Reload the extension before taking a partial screenshot."))
+            }
             let b64 = stringField(value, "jpegBase64")
             guard let bytes = Data(base64Encoded: b64) else {
                 return .failure(Problem(.internalError, detail: "Browser returned an invalid screenshot."))
@@ -537,7 +554,7 @@ extension BrowserDesk {
         durationMs: Int,
         closed: Bool,
         outputs: [JSONValue],
-        elements: [BrowserElement]
+        changes: [String]
     ) -> String {
         let tabLabel = tabID.map { "Tab \($0)" } ?? "Tab"
         let closedTag = closed ? " [closed]" : String()
@@ -546,8 +563,8 @@ extension BrowserDesk {
         ]
         if !outputs.isEmpty {
             lines.append(renderJSON(.array(outputs)))
-        } else if !elements.isEmpty {
-            lines.append(contentsOf: elements.map(\.line))
+        } else {
+            lines.append(contentsOf: changes)
         }
         return lines.joined(separator: "\n")
     }

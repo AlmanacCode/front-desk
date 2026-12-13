@@ -104,6 +104,7 @@ actor BrowserDesk {
         var url: String
         var nameTag: String
         var lastElements: [BrowserElement] = []
+        var shown = false
         var backendByElement: [ElementID: Int] = [:]
         var elementByBackend: [Int: ElementID] = [:]
         var userActed = false
@@ -168,6 +169,11 @@ actor BrowserDesk {
                 break
             }
         }
+        // A reconnected profile gets a new key. Its old trees and players cannot be reused.
+        for (session, state) in sessionTabs where state.profileID == key {
+            sessionTabs.removeValue(forKey: session)
+            onLiveEnded(session)
+        }
         links.removeValue(forKey: key)
         failPendingRPCs(forProfile: key)
         client.close()
@@ -200,6 +206,8 @@ actor BrowserDesk {
     func release(session: SessionKey) async {
         guard let held = sessionTabs.removeValue(forKey: session) else { return }
         onLiveEnded(session)
+        guard !sessionTabs.values.contains(where: { $0.profileID == held.profileID && $0.tabID == held.tabID })
+        else { return }
         _ = await sendRPC(
             to: held.profileID,
             method: "tab.detach",
@@ -474,18 +482,25 @@ actor BrowserDesk {
 
     func decodeElements(from value: JSONValue, state: inout SessionTabState) -> [BrowserElement] {
         guard case .object(let dict) = value, case .array(let raw) = dict["elements"] else { return [] }
+        // Retain IDs only while their nodes survive consecutive snapshots. A
+        // disappeared control must never be addressable from a stale handle.
+        let old = state.elementByBackend
+        state.elementByBackend = [:]
+        state.backendByElement.removeAll(keepingCapacity: true)
         var out: [BrowserElement] = []
         for item in raw {
-            guard let backendID = intField(item, "backendNodeId") else { continue }
+            guard let backendID = intField(item, "backendNodeId"), state.elementByBackend[backendID] == nil else {
+                continue
+            }
             let id: ElementID
-            if let existing = state.elementByBackend[backendID] {
+            if let existing = old[backendID] {
                 id = existing
             } else {
                 id = ElementID(nextElementID)
                 nextElementID += 1
-                state.elementByBackend[backendID] = id
-                state.backendByElement[id] = backendID
             }
+            state.elementByBackend[backendID] = id
+            state.backendByElement[id] = backendID
             var states: [String] = []
             if case .object(let obj) = item, case .array(let arr) = obj["states"] {
                 for s in arr {
@@ -537,7 +552,7 @@ actor BrowserDesk {
             problem: Problem(
                 .userActing,
                 detail:
-                    "The person clicked or typed in tab \(state.tabID). Wait for them, then read `computer tab state` before acting again."
+                    "The person interacted with tab \(state.tabID). Wait for them, then read `computer tab state` before acting again."
             ))
     }
 

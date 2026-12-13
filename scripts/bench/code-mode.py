@@ -71,11 +71,11 @@ def agent_command(args, arm, cwd):
     return command
 
 
-def mcp_trial(executable, text, trace):
+def mcp_trial(executable, text, trace, timeout_seconds=150):
     args = argparse.Namespace(computer=executable, codex="codex", codex_model=None)
     with tempfile.TemporaryDirectory() as cwd:
         code, timeout, seconds = run_agent(
-            agent_command(args, "codex-mcp", cwd), text, cwd, trace, 150, ENV,
+            agent_command(args, "codex-mcp", cwd), text, cwd, trace, timeout_seconds, ENV,
         )
     return dict(seconds=seconds, code=code, timeout=timeout,
                 **measure(events(trace), "codex-mcp", executable))

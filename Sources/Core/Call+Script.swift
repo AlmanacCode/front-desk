@@ -389,17 +389,24 @@ extension Call {
         }
         let bytes = try file.read(upToCount: remaining / 4 * 3 + 1) ?? Data()
         let jpeg = bytes.base64EncodedString()
-        guard !jpeg.isEmpty, jpeg.utf8.count <= remaining else {
-            return .failed(
-                problem: Problem(.invalidCommand, detail: "Screenshot output is full. Take fewer screenshots per call.")
-            )
+        if emit, let problem = appendImage(ScriptImage(file: shot, jpeg: jpeg), &run) {
+            return .failed(problem: problem)
         }
-        if emit {
-            if let notice = shot.notice { run.script.printed.append(notice) }
-            run.script.imageBytes += jpeg.utf8.count
-            run.script.images.append(ScriptImage(file: shot, jpeg: jpeg))
-        }
+        guard !jpeg.isEmpty, jpeg.utf8.count <= remaining else { return .failed(problem: Self.imageLimit) }
         return .done(value: .image(jpeg: jpeg), printed: emit)
+    }
+
+    private static let imageLimit = Problem(
+        .invalidCommand, detail: "Screenshot output is full. Take fewer screenshots per call.")
+
+    /// Native and browser observations share one socket budget.
+    public func appendImage(_ image: ScriptImage, _ run: inout Progress) -> Problem? {
+        let size = image.jpeg.utf8.count
+        guard size > 0, size <= WireCoding.maximumLineBytes / 2 - run.script.imageBytes else { return Self.imageLimit }
+        if let notice = image.file.notice { run.script.printed.append(notice) }
+        run.script.imageBytes += size
+        run.script.images.append(image)
+        return nil
     }
 
     /// The current app's state as `state` prints it. After an action in that app the app's front

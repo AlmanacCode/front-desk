@@ -7,7 +7,7 @@
 //   fallback) guarantees occluded background tabs never hang.
 // - File-chooser interception uploads local files silently with no OS Open panel.
 
-const ATTACHED = new Map(); // tabId -> { screencastActive, liveStream, lastDialog, overlayInjected, networkLog, pendingNet }
+const ATTACHED = new Map(); // tabId -> { screencastActive, liveStream, lastDialog, overlayInjected, networkLog }
 const SCREECAST_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
 const FILE_CHOOSER_WAITERS = new Map(); // tabId -> Array<{ resolve, reject, timer }>
 let onLiveFrameCallback = null;
@@ -87,16 +87,14 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
         mimeType: null,
         at: Date.now(),
       };
-      info.pendingNet.set(params.requestId, entry);
       info.networkLog.push(entry);
       if (info.networkLog.length > 50) info.networkLog.shift();
     }
   } else if (method === "Network.responseReceived" && params && info) {
-    const entry = info.pendingNet.get(params.requestId);
+    const entry = info.networkLog.findLast(item => item.requestId === params.requestId);
     if (entry && params.response) {
       entry.status = params.response.status;
       entry.mimeType = params.response.mimeType || null;
-      info.pendingNet.delete(params.requestId);
     }
   }
 });
@@ -161,11 +159,16 @@ export async function cdp(tabId, method, params = {}, timeoutMs = 10_000) {
   if ((method === "Input.dispatchMouseEvent" && params.type !== "mouseReleased") || key || ["Input.insertText", "DOM.focus", "DOM.setFileInputFiles", "Page.navigate"].includes(method)) {
     checkControl(tabId);
   }
-  if (click || key) {
-    const at = Date.now();
-    info.presses.push({ kind: click ? "click" : "key", at });
+  const wheel = method === "Input.dispatchMouseEvent" && params.type === "mouseWheel";
+  // Separate same-millisecond physical input from our own. Timestamp the
+  // whole gesture consistently so drag and key durations stay unchanged.
+  if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchKeyEvent") {
+    params = { ...params, timestamp: (Date.now() - 32) / 1000 };
+  }
+  if (click || key || wheel) {
+    const at = params.timestamp * 1000;
+    info.presses.push({ kind: click ? "click" : wheel ? "wheel" : "key", at });
     if (info.presses.length > 32) info.presses.shift();
-    params = { ...params, timestamp: at / 1000 };
   }
   let timer;
   try {
@@ -190,7 +193,7 @@ export async function ensureAttached(tabId) {
       throw err;
     }
   }
-  const info = { presses: [], control: Symbol(), yielded: null, liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [], pendingNet: new Map() };
+  const info = { presses: [], control: Symbol(), yielded: null, liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [] };
   ATTACHED.set(tabId, info);
 
   await Promise.allSettled([
@@ -224,17 +227,18 @@ export async function detachAll() {
   await Promise.allSettled(ids.map((id) => detach(id)));
 }
 
-export async function startLiveStream(tabId, { maxWidth = 640, maxHeight = 420, quality = 55 } = {}) {
+// The mini player is 220 points wide. Keep Retina detail without decoding
+// oversized video frames on the main thread. Agent screenshots are separate.
+export async function startLiveStream(tabId, { maxWidth = 440, maxHeight = 640, quality = 55 } = {}) {
   const info = await ensureAttached(tabId);
   if (info.liveStream) return;
   info.liveStream = true;
-  await cdp(tabId, "Page.startScreencast", {
-    format: "jpeg",
-    quality,
-    maxWidth,
-    maxHeight,
-    everyNthFrame: 2,
-  });
+  try {
+    await cdp(tabId, "Page.startScreencast", { format: "jpeg", quality, maxWidth, maxHeight, everyNthFrame: 2 });
+  } catch (error) {
+    info.liveStream = false;
+    throw error;
+  }
 }
 
 export async function stopLiveStream(tabId) {
@@ -244,8 +248,22 @@ export async function stopLiveStream(tabId) {
   await cdp(tabId, "Page.stopScreencast", {}, 2000).catch(() => {});
 }
 
-export async function captureScreenshot(tabId, { quality = 80 } = {}) {
+export async function captureScreenshot(tabId, { quality = 80, region } = {}) {
   const info = await ensureAttached(tabId);
+  if (region != null) {
+    const [x, y, width, height] = region;
+    const { cssVisualViewport: vp } = await cdp(tabId, "Page.getLayoutMetrics");
+    if (region.length !== 4 || !region.every(Number.isSafeInteger) || x < 0 || y < 0 ||
+        width <= 0 || height <= 0 || x + width > vp.clientWidth || y + height > vp.clientHeight) {
+      throw new Error("Choose a rectangle inside the visible viewport.");
+    }
+    // A cropped request must never silently return the entire page.
+    const { data } = await cdp(tabId, "Page.captureScreenshot", {
+      format: "jpeg", quality, fromSurface: true, optimizeForSpeed: true,
+      clip: { x: vp.pageX + x, y: vp.pageY + y, width, height, scale: 1 },
+    });
+    return { jpegBase64: data, width, height, region };
+  }
   await cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }, 2000).catch(() => {});
   try {
     const res = await cdp(
@@ -373,14 +391,29 @@ export function modifierBitmask(modifiers = []) {
   return mask;
 }
 
+// A remote handle pins the node and can retain a detached document. Only the
+// numeric backend ID survives the operation, including when page code throws.
+export async function withNode(tabId, backendNodeId, action) {
+  const { object } = await cdp(tabId, "DOM.resolveNode", { backendNodeId });
+  if (!object?.objectId) throw new Error("The control moved. Read the tab.");
+  try {
+    return await action(object.objectId);
+  } finally {
+    await releaseObject(tabId, object.objectId);
+  }
+}
+
+export async function releaseObject(tabId, objectId) {
+  // A navigation may already have destroyed the execution context.
+  await cdp(tabId, "Runtime.releaseObject", { objectId }).catch(() => {});
+}
+
 // Resolve the original node again after hover. A menu or modal may now own the
 // click point, even if the requested element is still in the accessibility tree.
 async function verifyHit(tabId, backendNodeId, point) {
-  const { object } = await cdp(tabId, "DOM.resolveNode", { backendNodeId });
-  if (!object?.objectId) throw new Error("The target moved. Read the tab.");
-  try {
+  return withNode(tabId, backendNodeId, async objectId => {
     const { result } = await cdp(tabId, "Runtime.callFunctionOn", {
-      objectId: object.objectId,
+      objectId,
       functionDeclaration: `function(x, y) {
         const el = this.nodeType === 1 ? this : this.parentElement;
         if (!el?.isConnected || el.matches(':disabled, [aria-disabled=true]')) return false;
@@ -393,19 +426,15 @@ async function verifyHit(tabId, backendNodeId, point) {
       arguments: [{value: point.x}, {value: point.y}], returnByValue: true,
     });
     if (result?.value !== true) throw new Error("The control moved, is disabled or is covered. Read the tab.");
-  } finally {
-    await cdp(tabId, "Runtime.releaseObject", { objectId: object.objectId }).catch(() => {});
-  }
+  });
 }
 
 export async function selectOption(tabId, backendNodeId, value, control) {
   if (typeof value !== "string") throw new Error("Specify an exact option label or value.");
-  const { object } = await cdp(tabId, "DOM.resolveNode", { backendNodeId });
-  if (!object?.objectId) throw new Error("The dropdown moved. Read the tab.");
-  try {
+  return withNode(tabId, backendNodeId, async objectId => {
     checkControl(tabId, control);
     const { result } = await cdp(tabId, "Runtime.callFunctionOn", {
-      objectId: object.objectId,
+      objectId,
       functionDeclaration: `function(value) {
         if (!(this instanceof HTMLSelectElement) || !this.isConnected || this.multiple || this.matches(":disabled")) return false;
         const options = Array.from(this.options).filter(o => o.label === value || o.value === value);
@@ -420,9 +449,7 @@ export async function selectOption(tabId, backendNodeId, value, control) {
       arguments: [{ value }], returnByValue: true,
     });
     if (result?.value !== true) throw new Error("Could not confirm a unique enabled option. Check the dropdown.");
-  } finally {
-    await cdp(tabId, "Runtime.releaseObject", { objectId: object.objectId }).catch(() => {});
-  }
+  });
 }
 
 export async function click(tabId, { backendNodeId, x, y, button = "left", count = 1, modifiers = [], nameTag }) {
@@ -470,11 +497,10 @@ export async function setValue(tabId, { backendNodeId, text, nameTag }) {
   if (pt) await moveCursor(tabId, pt.x, pt.y, nameTag, false);
   await cdp(tabId, "DOM.focus", { backendNodeId }, 2500);
   // Select all & clear using JS on the resolved element so controlled inputs (React/Vue) stay in sync.
-  const resolved = await cdp(tabId, "DOM.resolveNode", { backendNodeId }, 2500);
-  if (resolved?.object?.objectId) {
+  return withNode(tabId, backendNodeId, async objectId => {
     checkControl(tabId);
     await cdp(tabId, "Runtime.callFunctionOn", {
-      objectId: resolved.object.objectId,
+      objectId,
       functionDeclaration: `function(val) {
         if (!this.isConnected || this.matches(":disabled, [readonly]")) throw Error();
         if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) {
@@ -509,9 +535,7 @@ export async function setValue(tabId, { backendNodeId, text, nameTag }) {
         await cdp(tabId, "Input.insertText", { text });
       }
     });
-    return;
-  }
-  throw new Error("The field is no longer available. Read the tab.");
+  });
 }
 
 export async function insertText(tabId, text) {
@@ -613,28 +637,49 @@ export async function scroll(tabId, { backendNodeId, x, y, direction = "down", p
   });
 }
 
-export async function drag(tabId, { fromX, fromY, toX, toY, nameTag }) {
+export async function drag(tabId, {
+  fromX, fromY, toX, toY, path, modifiers = [], holdMs = 0, nameTag, deadlineAt,
+}) {
+  const points = path === undefined ? Array.from({ length: 9 }, (_, i) => [
+    fromX + (toX - fromX) * i / 8, fromY + (toY - fromY) * i / 8,
+  ]) : path;
+  const validPoint = p => Array.isArray(p) && p.length === 2 && p.every(n => Number.isFinite(n) && n >= 0);
+  if (!Array.isArray(points) || points.length < 2 || points.length > 128 || !points.every(validPoint)) {
+    throw new Error("Use 2 to 128 nonnegative [x,y] points for a drag path.");
+  }
+  if (!Array.isArray(modifiers) || !modifiers.every(m => typeof m === "string" && modifierBitmask([m]))) {
+    throw new Error("Drag modifiers must be an array of Shift, Option, Control or Command.");
+  }
+  if (!Number.isSafeInteger(holdMs) || holdMs < 0 || holdMs > 2000) {
+    throw new Error("Use a whole number from 0 to 2000 milliseconds for holdMs.");
+  }
+  const mask = modifierBitmask(modifiers);
   const { control } = await ensureAttached(tabId);
-  let x = fromX, y = fromY;
-  const send = (type, params = {}) => cdp(tabId, "Input.dispatchMouseEvent", { type, x, y, ...params });
-  checkControl(tabId, control);
+  let [x, y] = points[0];
+  const send = (type, params = {}) => cdp(tabId, "Input.dispatchMouseEvent", { type, x, y, modifiers: mask, ...params });
+  const check = (reserve = 0) => {
+    checkControl(tabId, control);
+    if (deadlineAt != null && Date.now() + reserve >= deadlineAt) {
+      throw new DOMException("Drag reached its time limit. Check the tab before continuing.", "TimeoutError");
+    }
+  };
+  check(holdMs);
   await moveCursor(tabId, x, y, nameTag);
   await send("mouseMoved");
   // Chromium requires both the changed button and the held-button mask for
   // pointer capture and HTML dragstart. A sequence of ordinary moves only hovers.
-  checkControl(tabId, control);
+  check(holdMs);
   await send("mousePressed", { button: "left", buttons: 1, clickCount: 1 });
   try {
-    const steps = 8;
-    for (let i = 1; i <= steps; i++) {
-      checkControl(tabId, control);
-      x = fromX + (toX - fromX) * (i / steps);
-      y = fromY + (toY - fromY) * (i / steps);
+    if (holdMs) await new Promise(resolve => setTimeout(resolve, holdMs));
+    for (const point of points.slice(1)) {
+      check();
+      [x, y] = point;
       await send("mouseMoved", { button: "left", buttons: 1 });
     }
     await moveCursor(tabId, x, y, nameTag);
   } finally {
-    // Do not finish a failed drag at the requested destination or in a new attachment.
+    // Never release over the requested destination after an interrupted path.
     if (ATTACHED.get(tabId)?.control === control) {
       await send("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
     }

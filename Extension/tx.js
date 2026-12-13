@@ -396,6 +396,7 @@ async function resolveNonceToBackendNodeId(tabId, nonce) {
       2000
     )
     .catch(() => {});
+  await cdp.releaseObject(tabId, objectId);
   return desc?.node?.backendNodeId ?? null;
 }
 
@@ -559,18 +560,19 @@ export async function fetchInPage(tabId, { url, method = "GET", headers = {}, bo
  * Read the live control for both numeric and semantic targets. Never toggle blindly.
  */
 async function checked(tabId, backendNodeId) {
-  const { object } = await cdp.cdp(tabId, "DOM.resolveNode", { backendNodeId });
-  const { result } = await cdp.cdp(tabId, "Runtime.callFunctionOn", {
-    objectId: object.objectId,
-    functionDeclaration: `function() {
-      if (typeof this.checked === "boolean") return this.checked;
-      const value = this.getAttribute("aria-checked");
-      return value === "true" ? true : value === "false" ? false : null;
-    }`,
-    returnByValue: true,
+  return cdp.withNode(tabId, backendNodeId, async objectId => {
+    const { result } = await cdp.cdp(tabId, "Runtime.callFunctionOn", {
+      objectId,
+      functionDeclaration: `function() {
+        if (typeof this.checked === "boolean") return this.checked;
+        const value = this.getAttribute("aria-checked");
+        return value === "true" ? true : value === "false" ? false : null;
+      }`,
+      returnByValue: true,
+    });
+    if (typeof result?.value !== "boolean") throw new Error("Cannot verify this checkbox. Read the tab.");
+    return result.value;
   });
-  if (typeof result?.value !== "boolean") throw new Error("Cannot verify this checkbox. Read the tab.");
-  return result.value;
 }
 
 async function setChecked(tabId, backendNodeId, desired, nameTag, prevUrl, connection) {
@@ -701,11 +703,17 @@ export async function runTransaction(
     }
 
     if (op === "drag") {
-      const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
-      if (!point(step.from) || !point(step.to)) throw new Error("Drag requires from and to points [x,y].");
-      await cdp.drag(tabId, {
-        fromX: step.from[0], fromY: step.from[1], toX: step.to[0], toY: step.to[1], nameTag,
-      });
+      if (step.path !== undefined) {
+        if (step.from !== undefined || step.to !== undefined) throw new Error("Use path alone for a custom drag.");
+        await cdp.drag(tabId, { path: step.path, modifiers: step.modifiers, holdMs: step.holdMs, nameTag, deadlineAt });
+      } else {
+        if (step.modifiers !== undefined || step.holdMs !== undefined) throw new Error("Use a drag path for modifiers or a hold.");
+        const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+        if (!point(step.from) || !point(step.to)) throw new Error("Drag requires from and to points [x,y].");
+        await cdp.drag(tabId, {
+          fromX: step.from[0], fromY: step.from[1], toX: step.to[0], toY: step.to[1], nameTag, deadlineAt,
+        });
+      }
       await waitReactiveSettle(tabId, prevUrl);
       continue;
     }
