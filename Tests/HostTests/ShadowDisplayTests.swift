@@ -51,6 +51,12 @@ struct ShadowDisplayTests {
         if shadow.isAvailable {
             #expect(shadow.canHost)
             #expect(!opening.opensInFront(app))
+
+            // A virtual display can move a window but cannot prevent self-activation.
+            let store = folder.appending(path: "opens-in-front.json")
+            try Data(#"{"apps":["test.Chat"]}"#.utf8).write(to: store)
+            let learned = AppOpening(store: store, front: front, shadow: shadow)
+            #expect(learned.opensInFront(app))
         }
 
         shadow.setEnabled(false)

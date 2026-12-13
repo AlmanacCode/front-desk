@@ -29,6 +29,21 @@ final class FrontKeeper {
     private var person: NSRunningApplication?
     /// Apps Front Desk opened, until when, and what to do if one comes forward by itself.
     private var opened: [Int32: (until: ContinuousClock.Instant, cameForward: () -> Void)] = [:]
+    /// An app can activate before NSWorkspace returns its PID. Match only a
+    /// newly launched copy of the requested bundle, then confirm the PID.
+    struct Launch {
+        let url: URL
+        let start: Date
+        var tookFront: Int32?
+
+        func matches(_ bundle: URL?, launched: Date?, now: Date) -> Bool {
+            guard let launched, launched >= start, launched <= now,
+                now.timeIntervalSince(start) < Timing.launchWatch.timeInterval
+            else { return false }
+            return bundle?.standardizedFileURL == url.standardizedFileURL
+        }
+    }
+    private var launching: [UUID: Launch] = [:]
     /// Apps Front Desk itself is bringing forward because the person asked, until when.
     private var expected: [Int32: ContinuousClock.Instant] = [:]
     private var observers: [any NSObjectProtocol] = []
@@ -54,10 +69,22 @@ final class FrontKeeper {
             })
     }
 
-    /// Front Desk just opened `pid`: if it comes forward by itself within `Timing.launchWatch`, the
-    /// person's app gets the front back and `cameForward` runs.
-    func opened(_ pid: Int32, cameForward: @escaping () -> Void) {
-        opened[pid] = (.now + Timing.launchWatch, cameForward)
+    func beginOpening(_ url: URL) -> UUID {
+        let token = UUID()
+        launching[token] = Launch(url: url, start: Date())
+        return token
+    }
+
+    func cancelOpening(_ token: UUID) {
+        launching.removeValue(forKey: token)
+    }
+
+    func opened(_ pid: Int32, token: UUID, cameForward: @escaping () -> Void) {
+        if launching.removeValue(forKey: token)?.tookFront == pid {
+            cameForward()
+        } else {
+            opened[pid] = (.now + Timing.launchWatch, cameForward)
+        }
     }
 
     /// Front Desk is bringing `pid` forward because the person asked (an ask they said yes to, or
@@ -76,7 +103,8 @@ final class FrontKeeper {
         let startedMeanwhile =
             keyboard.lastAgentInput() != nil
             && app.launchDate.map { Date().timeIntervalSince($0) < Timing.launchWatch.timeInterval } == true
-        let agents = opened[pid] != nil || startedMeanwhile || keyboard.agentUsed(pid)
+        let early = launching.filter { $0.value.matches(app.bundleURL, launched: app.launchDate, now: Date()) }
+        let agents = opened[pid] != nil || !early.isEmpty || startedMeanwhile || keyboard.agentUsed(pid)
         let taker = expected.removeValue(forKey: pid) != nil ? .person : taker
         let ordinary = app.activationPolicy == .regular
         switch Self.response(agents: agents, taker: taker, ordinary: ordinary) {
@@ -92,6 +120,7 @@ final class FrontKeeper {
             break
         }
         guard let person, !person.isTerminated, person != app else { return }
+        for token in early.keys { launching[token]?.tookFront = pid }
         opened.removeValue(forKey: pid)?.cameForward()
         Log.ui.error(
             "An app an agent used came to the front by itself; giving the user's app the front back")

@@ -10,7 +10,7 @@ enum MCPTools {
             """
             Operate Mac apps and background Chrome tabs in a persistent JavaScript session.
             const app = cua.getApp(name) prints the current window. Use cua.listApps() to discover apps.
-            app.windows() lists titles. app.window(title) selects one and returns text. Keep using app.
+            app.windows() lists titles. app.window(title) selects one. For duplicate titles use app.windowHandles() and read each {id, title, app} through its own app.state().
             app.elements(), app.find(words) and app.waitFor(words) return arrays of elements with IDs.
             Batch known steps: app.click(id), app.action(id, "Open"), app.setValue(id, text), app.paste(text),
             app.pressKey("super+s"), app.menu("File > Save"), app.scroll(id, "down", 1), app.drag([x,y],[x,y]).

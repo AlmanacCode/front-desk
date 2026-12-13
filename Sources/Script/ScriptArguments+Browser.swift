@@ -11,6 +11,14 @@ extension ScriptArguments {
         switch name {
         case "browsers":
             return .success(.browser(action: .listBrowsers, emit: false))
+        case "resolveBrowser":
+            guard let filter = arguments.first, filter != .null else {
+                return .success(.browser(action: .resolveBrowser(profile: nil), emit: false))
+            }
+            guard let name = filter.stringValue else {
+                return .failure(browserInvalid("Choose a browser profile by its exact ID or name."))
+            }
+            return .success(.browser(action: .resolveBrowser(profile: name), emit: false))
         case "tabs":
             let profile = arguments.first?.stringValue
             return .success(.browser(action: .listTabs(profile: profile), emit: false))

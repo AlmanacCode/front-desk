@@ -87,6 +87,9 @@ enum Prelude {
                 return printedText(answer);
               },
               windows: () => on('windows').titles,
+              windowHandles: () => on('windowHandles').data.map(({id, title}) => ({
+                id, title, app: makeApp({...identity, windowNumber: id}, codex),
+              })),
               click: (target, options) => { on('click', target, options); },
               set: (target, text) => { on('set', target, text); },
               type: (text) => { on('type', text); },
@@ -290,12 +293,9 @@ enum Prelude {
             listBrowsers: computer.browsers,
             listTabs: (options) => computer.tabs(typeof options === 'string' ? options : options?.browser),
             getBrowser: (options) => {
-              const list = computer.browsers();
-              const wanted = (typeof options === 'string' ? options : (options?.id || options?.profile || '')).toLowerCase();
-              const found = wanted
-                ? list.find((b) => String(b.id || '').toLowerCase().includes(wanted) || String(b.profile || '').toLowerCase().includes(wanted) || String(b.browser || '').toLowerCase().includes(wanted))
-                : list[0];
-              return { browserId: found?.id || wanted || 'chrome', documentation: () => 'Front Desk Chrome tab bridge. Use cua.createBrowserTab(browserId, url, { visible: false }) for background tabs.' };
+              const filter = typeof options === 'string' ? options : options?.id ?? options?.profile;
+              const browserId = call(null, 'browser.resolveBrowser', [filter]).data;
+              return { browserId, documentation: () => 'Front Desk Chrome tab bridge. Use cua.createBrowserTab(browserId, url, { visible: false }) for background tabs.' };
             },
             createBrowserTab: (browserId, url, options) => openOrSelectTab(url || 'about:blank', {
               profile: browserId,

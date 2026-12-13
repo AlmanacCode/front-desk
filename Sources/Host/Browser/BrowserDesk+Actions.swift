@@ -59,6 +59,13 @@ extension BrowserDesk {
         switch action {
         case .listBrowsers:
             return await handleListBrowsers()
+        case .resolveBrowser(let filter):
+            // Use the same account selection as opening a tab. Looking up an
+            // identity needs no page reads, even if a renderer is busy.
+            guard let key = resolveProfileKey(filter: filter), let link = links[key] else {
+                return profileSelectionFailure()
+            }
+            return BrowserReply(output: link.slug, data: .string(link.slug))
         case .listTabs(let profileFilter):
             return await handleListTabs(profileFilter: profileFilter)
         case .openTab(let url, let profileFilter, let foreground, let preferDownloads):
@@ -139,18 +146,18 @@ extension BrowserDesk {
     }
 
     func handleListBrowsers() async -> BrowserReply {
+        var refreshed: Set<String> = []
         for key in matchingProfileKeys(filter: nil) {
-            if case .success(let value) = await sendRPC(to: key, method: "tabs.list", params: .object([:])) {
-                updateTabs(for: key, from: value)
-            }
+            if await refreshTabs(for: key) == nil { refreshed.insert(key) }
         }
         let orderedLinks = links.values.filter { $0.instanceID != nil }.sorted {
             ($0.browser, $0.profile) < ($1.browser, $1.profile)
         }
         let lines = orderedLinks.map { link in
+            let count = refreshed.contains(link.key) ? "\(link.tabs.count) tabs" : "tabs unavailable"
             let uploads = BrowserUpload.Availability(verified: link.verifiedUploads, fileAccess: link.fileAccessAllowed)
             return
-                "\(link.slug)  \(link.browser) — \(link.profile)  (\(link.tabs.count) tabs, uploads:\(uploads.rawValue))"
+                "\(link.slug)  \(link.browser) — \(link.profile)  (\(count), uploads:\(uploads.rawValue))"
         }
         let data = JSONValue.array(
             orderedLinks.map { link in
@@ -162,7 +169,7 @@ extension BrowserDesk {
                     "fileAccessAllowed": .bool(link.fileAccessAllowed),
                     "verifiedUploads": .bool(link.verifiedUploads),
                     "uploadReceipts": .bool(link.uploadReceipts),
-                    "tabCount": .number(Double(link.tabs.count)),
+                    "tabCount": refreshed.contains(link.key) ? .number(Double(link.tabs.count)) : .null,
                 ])
             })
         return BrowserReply(output: lines.joined(separator: "\n"), data: data)
@@ -170,9 +177,11 @@ extension BrowserDesk {
 
     func handleListTabs(profileFilter: String?) async -> BrowserReply {
         var all: [BrowserTabInfo] = []
-        for key in matchingProfileKeys(filter: profileFilter) {
-            if case .success(let value) = await sendRPC(to: key, method: "tabs.list", params: .object([:])) {
-                updateTabs(for: key, from: value)
+        let keys = matchingProfileKeys(filter: profileFilter)
+        if profileFilter != nil && keys.count != 1 { return profileSelectionFailure() }
+        for key in keys {
+            if let problem = await refreshTabs(for: key) {
+                return BrowserReply(output: "", problem: problem)
             }
             if let link = links[key] { all.append(contentsOf: link.tabs) }
         }

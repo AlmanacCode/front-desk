@@ -33,6 +33,21 @@ private func ids(_ revision: Revision) -> [String: Int] {
 }
 
 struct RevisionTests {
+    @Test func aLongPageStillShowsSelectedTabsInTheRemainingSpace() {
+        let tabs = (1...80).map { i in
+            Element(
+                role: "AXRadioButton", identity: ElementIdentity("item-\(i)"), roleDescription: "tab",
+                title: "Project document \(i)", selected: i == 80)
+        }
+        var counter = ElementIDs()
+        let revision = Revision(read([button("page")] + tabs), previous: nil, ids: &counter)
+        let summary = StateText.omittedTabs(in: revision, after: revision.lines.dropFirst(3))
+        #expect(summary.first?.contains("Project document 80") == true)
+        #expect(summary.allSatisfy { $0.contains("tab") })
+        #expect(!summary.contains(where: { $0.hasSuffix("document 1") || $0.hasSuffix("document 2") }))
+        #expect(summary.joined(separator: "\n").count <= Limits.outputCharacters / 10)
+    }
+
     @Test func aFirstReadNumbersInTreeOrder() {
         var counter = ElementIDs()
         let revision = Revision(

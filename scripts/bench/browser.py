@@ -630,6 +630,38 @@ def exercise(ctx, folder, url, args):
     cli("end")
 
 
+def exercise_first_window(ctx, url):
+    """An inactive tab alone doesn't prevent Chrome from focusing a new window."""
+    worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker")
+    owner = ctx.pages[0]
+    owner.goto(url + "/login")
+    worker.evaluate("""async () => {
+        const [tab] = await chrome.tabs.query({active: true});
+        const popup = await chrome.windows.create({tabId: tab.id, type: "popup", focused: true});
+        globalThis.focusChanges = [];
+        chrome.windows.onFocusChanged.addListener(id => {
+            if (id !== popup.id) focusChanges.push(id);
+        });
+    }""")
+    windows = "chrome.windows.getAll().then(ws => ws.map(w => [w.type, w.focused]))"
+    assert worker.evaluate(windows) == [["popup", True]]
+    owner.get_by_label("Draft").fill("owner draft")
+    for _ in range(50):
+        if owner.url in subprocess.run([CLI, "tabs"], capture_output=True, text=True, timeout=5).stdout:
+            break
+        time.sleep(0.05)
+    else:
+        raise RuntimeError("Popup profile did not connect")
+    urls = [url + "/invoice#" + lane for lane in ("first", "second")]
+    cli("parallel", json.dumps([dict(url=u, read="text", close=False) for u in urls]))
+    owner.wait_for_function("document.hasFocus()")
+    assert sorted(worker.evaluate(windows)) == [["normal", False], ["popup", True]]
+    assert not worker.evaluate("focusChanges")
+    assert owner.get_by_label("Draft").input_value() == "owner draft"
+    assert sorted(page.url for page in ctx.pages if page != owner) == urls
+    cli("end")
+
+
 def exercise_profiles(launch, extension_id, url):
     def identify(ctx, marker, rename):
         owner = ctx.pages[0]
@@ -663,6 +695,10 @@ def exercise_profiles(launch, extension_id, url):
         a = identify(first, "one", True)
         b = identify(second, "two", True)
         assert a != b
+        for selector in [None, "Work", "Chrome", a[:-1], "retired"]:
+            cli("js", f"cua.getBrowser({json.dumps(selector)})", failure="Choose one connected profile")
+        for key in (a, b):
+            assert key in cli("js", f"console.log(cua.getBrowser({json.dumps(key)}).browserId)")
         for flags in ([], ["--profile", "Work"], ["--profile", a[:-1]]):
             cli(
                 "tab",
@@ -797,6 +833,8 @@ def main():
                     for i in (range(len(data)) if path == "/resume" else reversed(range(len(data))))
                     if path != "/gap" or i != 2
                 ]
+            with launch("popup") as ctx:
+                exercise_first_window(ctx, url)
             exercise_profiles(launch, extension_id, url)
         finally:
             server.shutdown()

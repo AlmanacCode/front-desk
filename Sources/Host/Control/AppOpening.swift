@@ -35,42 +35,50 @@ final class AppOpening {
         learned = Self.load(store)
     }
 
-    /// Whether `app` brings itself to the front when it opens without a Shadow Display to host it:
-    /// it embeds Chromium, or Front Desk saw it come forward after opening it.
-    func opensInFront(_ app: App) -> Bool {
-        guard wouldOpenInFront(app) else { return false }
-        return shadow?.canHost != true
+    private enum Launch {
+        case background, shadow, blocked
     }
 
-    func wouldOpenInFront(_ app: App) -> Bool {
-        if learned.contains(Self.key(app)) { return true }
-        return Self.bundleURL(of: app).map(Self.embedsChromium) ?? false
+    // A virtual display can help with an untried Chromium app. Once the app
+    // has actually taken the front, moving its window is too late.
+    private func launch(for app: App) -> Launch {
+        if learned.contains(Self.key(app)) { return .blocked }
+        guard let url = Self.bundleURL(of: app), Self.embedsChromium(url) else { return .background }
+        return shadow?.canHost == true ? .shadow : .blocked
     }
 
-    /// Start without activation. When possible, launch foreground-seeking apps hidden
-    /// until their first window can be moved to the Shadow Display.
+    func opensInFront(_ app: App) -> Bool { launch(for: app) == .blocked }
+
     func open(_ app: App) async throws(EngineError) -> App {
         guard let url = Self.bundleURL(of: app) else { throw .refused(.appNotFound) }
-        let useShadow = (shadow?.canHost == true) && wouldOpenInFront(app)
-        if useShadow, await shadow?.ensureActive() == nil { throw .refused(.needsForeground) }
+        let mode = launch(for: app)
+        guard mode != .blocked else { throw .refused(.needsForeground) }
+        let useShadow = mode == .shadow
+        if useShadow {
+            guard await shadow?.ensureActive() != nil, launch(for: app) == .shadow else {
+                throw .refused(.needsForeground)
+            }
+        }
 
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.hides = useShadow
         configuration.addsToRecentItems = false
         configuration.promptsUserIfNeeded = false
-        if Self.embedsChromium(url) {
+        if useShadow {
             configuration.arguments = ["--force-renderer-accessibility"]
         }
         let running: NSRunningApplication
+        let token = front.beginOpening(url)
         do {
             running = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
         } catch {
+            front.cancelOpening(token)
             Log.engine.error("Could not open an app: \(String(describing: error), privacy: .public)")
             throw .refused(.appNotFound)
         }
 
-        front.opened(running.processIdentifier) { [weak self] in self?.learn(app) }
+        front.opened(running.processIdentifier, token: token) { [weak self] in self?.learn(app) }
         if useShadow, let shadow { await shadow.hostLaunchedApp(running) }
         return App(
             pid: running.processIdentifier, name: running.localizedName ?? app.name,

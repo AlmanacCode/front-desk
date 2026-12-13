@@ -17,6 +17,28 @@ struct RunnerTests {
         await host.end()
     }
 
+    @Test func duplicateTitlesKeepSeparateWindowHandles() async throws {
+        let host = try FakeHost { call in
+            if call.operation == .windowHandles {
+                let rows = [71, 72].map { JSONValue.object(["id": .number(Double($0)), "title": .string("Inbox")]) }
+                return .done(value: .json(value: .array(rows), text: ""), printed: false)
+            }
+            return FakeHost.notes(call)
+        }
+        let result = await host.evaluate(
+            """
+            const root = computer.app("Notes")
+            const windows = root.windowHandles()
+            windows[1].app.state()
+            windows[0].app.state()
+            root.state()
+            windows[1].app.state()
+            """)
+        #expect(result.failure == nil)
+        #expect(result.calls.dropFirst(2).map { $0.app?.windowNumber } == [72, 71, nil, 72])
+        await host.end()
+    }
+
     @Test func timersThrowAScriptError() async throws {
         let host = try FakeHost()
         for timer in ["setTimeout", "setInterval", "setImmediate"] {

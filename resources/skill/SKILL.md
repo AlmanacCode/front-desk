@@ -222,6 +222,7 @@ instead of single commands. It saves a round trip for each step the code decides
 | `app.waitFor(words)` | like `find`, checking the current window until a match or up to two seconds. Returns `[]` if absent. Check for a unique match before acting. | nothing |
 | `app.screenshot()` | `{path, width, height}` | the screenshot line |
 | `app.window(title)` | the text it printed | that window |
+| `app.windowHandles()` | one `{id, title, app}` per window, even with identical titles | nothing. Use each returned `app.state()` to read that window. |
 | `app.click(target, {mouseButton, clickCount, key})`, `set(target, text)`, `type(text)`, `paste(text)`, `key(keys)`, `scroll(target, direction, pages)`, `drag([x, y], [x, y])`, `select(target, text, {prefix, suffix, selectionType})`, `action(target, name)` | nothing | nothing (see below) |
 
 - A target is an ID or an element; `click` and `scroll` also take `[x, y]`. IDs, key names and

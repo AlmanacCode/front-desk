@@ -48,6 +48,7 @@ enum ScriptArguments {
         case "waitFor": return parsed.text(0, "words such as \"Save\"").map { .waitFor(words: $0) }
         case "elements": return .success(.elements)
         case "windows": return .success(.windows)
+        case "windowHandles": return .success(.windowHandles)
         case "capture":
             return parsed.options(0, ["emit"]).flatMap { _ in parsed.emit(0) }.map { .capture(emit: $0) }
         case "screenshot", "getScreenshot":

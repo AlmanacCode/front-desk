@@ -62,6 +62,18 @@ struct AppOpeningTests {
 
 /// What the host does when an app comes to the front.
 struct FrontKeeperTests {
+    @MainActor @Test func earlyActivationMustMatchTheNewlyLaunchedBundle() {
+        let start = Date()
+        let bundle = URL(filePath: "/Applications/Chat.app")
+        let launch = FrontKeeper.Launch(url: bundle, start: start)
+        let now = start.addingTimeInterval(1)
+        #expect(launch.matches(bundle, launched: start.addingTimeInterval(0.01), now: now))
+        #expect(!launch.matches(bundle, launched: start.addingTimeInterval(-1), now: now))
+        #expect(!launch.matches(URL(filePath: "/Applications/Other.app"), launched: start, now: now))
+        #expect(!launch.matches(bundle, launched: nil, now: now))
+        #expect(!launch.matches(bundle, launched: start, now: start.addingTimeInterval(60)))
+    }
+
     @Test func anAgentsAppThatCameForwardByItselfIsPutBehind() {
         #expect(FrontKeeper.response(agents: true, taker: .app, ordinary: true) == .giveBack)
     }

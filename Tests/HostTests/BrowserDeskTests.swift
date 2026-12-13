@@ -336,6 +336,21 @@ struct BrowserDeskTests {
         let session = SessionKey("timeout-session")
         let agent = Agent(name: "Antigravity", process: ProcessIdentity(pid: 5151, startMicroseconds: 1))
 
+        // A connected profile can be identified without reading its pages.
+        let resolved = await desk.run(.resolveBrowser(profile: "Silent"), session: session, agent: agent)
+        #expect(resolved.output.hasPrefix("chrome:"))
+        let stale = await desk.run(.listTabs(profile: "Sil"), session: session, agent: agent)
+        #expect(stale.problem?.type == .appNotFound)
+        let listing = await desk.run(
+            .listTabs(profile: "Silent"), session: session, agent: agent,
+            deadline: Deadline(fromNow: .milliseconds(120)))
+        #expect(listing.problem?.type == .deadlineReached)
+        #expect(listing.problem?.effect == Problem.Effect.none)
+        #expect(!listing.output.contains("No open tabs"))
+        let profiles = await desk.run(
+            .listBrowsers, session: session, agent: agent, deadline: Deadline(fromNow: .milliseconds(120)))
+        #expect(profiles.output.contains("Silent") && profiles.output.contains("tabs unavailable"))
+
         // 1. Silent extension -> returns deadline_reached (never hangs or claims computer_not_running)
         let timedOut = await desk.run(
             .parallel(profile: nil, tasksJSON: #"[{"url":"https://example.com"}]"#),

@@ -933,6 +933,55 @@ Chrome peaked at 985.6 MiB. This does not isolate the cause of renderer growth.
 All 611 owner inputs arrived without tab activation or blur. A 59 ms system
 keyboard mismatch remains unattributed.
 
+## Existing Chrome profiles and duplicate Mac windows, December 13
+
+A production Sonnet check through the installed 0.2.0 MCP server saw one
+Chrome bridge with zero tabs. The running browser had two windows in
+another profile. The profile Chrome listed as recently active lacked the
+extension. Native window reads and the extension therefore described
+different parts of the same running Chrome. No profile was copied, edited
+or created for this check. No messages or documents were sent.
+
+On the development build, local setup enumerated the existing profile
+directories. Doctor flagged the missing installation without returning
+the local account names. The install button was not exercised, because
+opening the extensions page would interrupt the owner. A separate protocol
+test reproduced a silent extension being reported as an empty list. Tab
+reads now report the failure and the browser list shows an unavailable count.
+
+Sonnet read both real Chrome windows through separate Mac handles. It
+also distinguished two identically named Superhuman windows. One was
+readable, the other returned `needs_front`. Granola exposed a search
+button. The earlier production title lookup on Superhuman had returned
+`waiting_for_person`. The development run stopped quietly at the blocked
+window. No keyboard access was requested. No Slack, Linear or Notion
+workspace tab was visible, and their desktop apps were closed. The
+Notion toolbar control was an extension, not a workspace.
+
+The first long page cut off the tab strip in the text returned to Sonnet.
+Structured element reads still found the missing tabs. After reserving
+space for omitted tabs, a fresh Sonnet trial through the signed development
+app found every tab ID and label in the text, with one selected per window.
+It rechecked the IDs, selection, address controls, extensions buttons,
+profile switchers and bookmarks bars. Other page elements were still cut.
+There were no app activation events during that agent run. The independent
+monitor could not read keyboard ownership continuously.
+
+Forty read-only checks on those two windows agreed with the structured
+tab lists. Median 597 ms and p95 642 ms included a separate address and
+tab lookup in each window. The sampled development processes peaked at
+74 MiB during those checks and 98 MiB during the agent recheck with two
+script workers. This excludes Chrome. With one structured read per window
+the median was 201 ms across 69 stable observations. Chrome came forward
+during that separate run and the selection or control inventory changed.
+The trial stopped at the first mismatch. Activation source was unproven.
+
+Earlier isolated Chrome trials reproduced the first-window focus switch
+and passed parallel tab creation after the change. A separate public-site
+navigation trial still recorded a focus request after navigation. Neither
+qualifies signed-in workspace operation. Cold starts of previously
+disruptive apps remain unqualified on the owner's desktop.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.

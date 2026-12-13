@@ -46,6 +46,12 @@ struct Doctor: Sendable {
         let safety = await safety()
         let browsers: [BrowserProfileInfo]? =
             if let browserProfiles { await browserProfiles() } else { nil }
+        // Keep Chrome's local names and account details out of agent reports.
+        let missing =
+            browsers != nil
+            && ChromeProfile.read().prefix(8).contains {
+                $0.lastActive && $0.missingExtension()
+            }
         let host = Software(name: "Front Desk", version: ProductVersion.current)
         let macOS = Self.macOSVersion
         return DoctorReport(
@@ -58,7 +64,8 @@ struct Doctor: Sendable {
             output: Self.text(
                 host: host, bundleID: bundleID, macOS: macOS, permissions: permissions, engine: engineStatus,
                 safety: safety, step: decision.step, path: copy?.path, command: commandOnPath, resolved: resolved,
-                limited: !decision.allowsScreen, wrongCommand: wrongCommand, browserProfiles: browsers),
+                limited: !decision.allowsScreen, wrongCommand: wrongCommand, browserProfiles: browsers,
+                chromeProfileMissing: missing),
             setupBlocked: wrongCommand || !decision.allowsApps)
     }
 
@@ -69,7 +76,7 @@ struct Doctor: Sendable {
         host: Software, bundleID: String, macOS: String, permissions: [PermissionStatus], engine: EngineStatus,
         safety: SafetyStatus, step: SetupDecision.Step? = nil, path: String? = nil,
         command: String? = nil, resolved: String? = nil, limited: Bool? = nil, wrongCommand: Bool = false,
-        browserProfiles: [BrowserProfileInfo]? = nil
+        browserProfiles: [BrowserProfileInfo]? = nil, chromeProfileMissing: Bool = false
     ) -> String {
         var lines = ["Front Desk \(host.version) is running."]
         if let path { lines.append("App: \(path)") }
@@ -104,6 +111,11 @@ struct Doctor: Sendable {
         }
         lines += safetyLines(safety)
         if let browserProfiles { lines += browserLines(browserProfiles) }
+        if chromeProfileMissing {
+            lines.append(
+                "! A recently active Chrome profile lacks Front Desk. Settings → Your browser lists profiles. Only connected profiles appear in computer tabs."
+            )
+        }
         lines.append("macOS \(macOS) · \(bundleID)")
         lines.append("")
         let actual =

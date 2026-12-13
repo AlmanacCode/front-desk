@@ -223,3 +223,32 @@ public enum StateText {
         return text
     }
 }
+
+extension StateText {
+    /// Chrome can put the entire tab strip after a long page. Keep a small
+    /// part of the same text budget for omitted tabs, selected ones first.
+    static func omittedTabs(in revision: Revision, after remaining: ArraySlice<Revision.Line>) -> [String] {
+        guard !remaining.isEmpty else { return [] }
+        var tabs: [ElementID: Bool] = [:]
+        func collect(_ nodes: [Revision.Rendered]) {
+            for node in nodes {
+                if node.element.role == "AXTab" || ElementText.roleWord(node.element) == "tab" {
+                    tabs[node.id] = node.element.selected == true
+                }
+                collect(node.children)
+            }
+        }
+        collect(revision.roots)
+        var result: [String] = []
+        var room = Limits.outputCharacters / 10
+        for selected in [true, false] {
+            for line in remaining where tabs[line.id] == selected {
+                let row = "\(line.id) \(line.text)"
+                guard row.count + 1 <= room else { continue }
+                result.append(row)
+                room -= row.count + 1
+            }
+        }
+        return result
+    }
+}

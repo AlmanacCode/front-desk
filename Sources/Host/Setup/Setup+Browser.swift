@@ -79,18 +79,28 @@ extension Setup {
     /// Brings the user's Chromium browser forward, copies its extensions URL so pasting into the
     /// address bar works immediately even if the browser was already running, and reveals the
     /// bundled `Extension` folder in Finder so they can drag-and-drop it straight in.
-    func openBrowserInstall() {
+    func openBrowserInstall(profile: ChromeProfile?) -> Bool {
         let target = browserTarget
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(target.extensionsURL, forType: .string)
-        if let appURL = target.appURL {
-            let config = NSWorkspace.OpenConfiguration()
+        guard let appURL = target.appURL else { return false }
+        let config = NSWorkspace.OpenConfiguration()
+        if let profile {
+            // A running Chrome ignores launch arguments on ordinary activation.
+            // Chrome forwards a second launch to the existing browser process.
+            guard target.bundleID == "com.google.Chrome",
+                ChromeProfile.read().contains(where: { $0.id == profile.id && $0.name == profile.name })
+            else { return false }
+            config.createsNewApplicationInstance = true
+            config.arguments = ["--profile-directory=\(profile.id)", target.extensionsURL]
+        } else {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(target.extensionsURL, forType: .string)
             config.arguments = [target.extensionsURL]
-            NSWorkspace.shared.openApplication(at: appURL, configuration: config)
         }
+        NSWorkspace.shared.openApplication(at: appURL, configuration: config)
         if let folder = extensionFolder {
             NSWorkspace.shared.activateFileViewerSelecting([folder])
         }
+        return true
     }
 
     func copyExtensionPath() {

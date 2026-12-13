@@ -145,6 +145,34 @@ async function listTabs() {
     }));
 }
 
+// tabs.create({active:false}) can still focus a new window when this
+// profile has only popups or no windows. Share just the first window
+// creation across simultaneous requests, never the requested tab.
+let openingWindow = null;
+
+async function openTab(url, active) {
+  if (active) return chrome.tabs.create({ url, active: true });
+  const windows = await chrome.windows.getAll({ windowTypes: ["normal"] });
+  const regular = windows.filter(w => !w.incognito);
+  let windowId = (regular.find(w => w.focused) ?? regular.at(-1))?.id;
+  if (windowId == null) {
+    if (!openingWindow) {
+      openingWindow = chrome.windows.create({ url, focused: false });
+      try {
+        const win = await openingWindow;
+        const tab = win?.tabs?.[0];
+        if (tab?.id == null) throw new Error("Check the new browser window before continuing.");
+        return tab;
+      } finally {
+        openingWindow = null;
+      }
+    }
+    windowId = (await openingWindow)?.id;
+    if (windowId == null) throw new Error("The background window is unavailable. Read the browser tabs.");
+  }
+  return chrome.tabs.create({ url, windowId, active: false });
+}
+
 async function addToAgentGroup(tab) {
   if (!chrome.tabGroups || tab.id == null || tab.windowId == null) return;
   try {
@@ -204,7 +232,7 @@ async function dispatch(method, params) {
       if (preferDownloads && (active || !params.attach || !/^https?:\/\//i.test(url))) {
         throw new Error("Download mode needs a new background web tab.");
       }
-      const tab = await chrome.tabs.create({ url: preferDownloads ? "about:blank" : url, active });
+      const tab = await openTab(preferDownloads ? "about:blank" : url, active);
       if (params.group !== false) addToAgentGroup(tab).catch(() => {});
       if (params.attach) await cdp.ensureAttached(tab.id);
       let loaded = tab;
@@ -241,7 +269,7 @@ async function dispatch(method, params) {
       if (tabId == null) {
         const url = params.url || "about:blank";
         const active = Boolean(params.foreground);
-        const tab = await chrome.tabs.create({ url, active });
+        const tab = await openTab(url, active);
         opened = true;
         tabId = tab.id;
         if (params.group !== false) addToAgentGroup(tab).catch(() => {});
@@ -274,7 +302,7 @@ async function dispatch(method, params) {
           try {
             if (tabId == null) {
               const url = item.url || "about:blank";
-              const tab = await chrome.tabs.create({ url, active: false });
+              const tab = await openTab(url, false);
               tabId = tab.id;
               opened = true;
               addToAgentGroup(tab).catch(() => {});

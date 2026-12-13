@@ -86,6 +86,7 @@ public struct BrowserTabInfo: Sendable, Equatable, Codable {
 /// One browser operation sent from the CLI (or code mode) to `Front Desk.app`.
 public enum BrowserAction: Sendable, Equatable, Codable {
     case listBrowsers
+    case resolveBrowser(profile: String?)
     case listTabs(profile: String?)
     case openTab(url: String, profile: String?, foreground: Bool, preferDownloads: Bool? = nil)
     case selectTab(tabID: Int, profile: String?)
@@ -125,7 +126,8 @@ public enum BrowserAction: Sendable, Equatable, Codable {
     /// Whether the action can change a browser tab, page, or saved state.
     public var acts: Bool {
         switch self {
-        case .listBrowsers, .listTabs, .state, .find, .screenshot, .readSelection, .webmcpList, .read, .ocr, .network:
+        case .listBrowsers, .resolveBrowser, .listTabs, .state, .find, .screenshot, .readSelection, .webmcpList, .read,
+            .ocr, .network:
             return false
         case .skill(let op, _, _):
             return op.lowercased() != "list"

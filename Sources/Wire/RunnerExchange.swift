@@ -52,6 +52,7 @@ public enum ScriptOperation: Sendable, Equatable, Codable {
     case elements
     /// `app.windows()`.
     case windows
+    case windowHandles
     /// `computer.end()`.
     case end
     /// `computer.browsers()`, `computer.tabs()`, `computer.tab(...)`, and `tab.*` calls.

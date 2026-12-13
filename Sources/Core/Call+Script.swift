@@ -294,14 +294,8 @@ extension Call {
             let revision = try await read(try focus.openWindow(), app: focus.app, &run)
             run.state.seen.formUnion(revision.ids)
             return .done(value: .elements(elements: Self.elements(revision.lines, in: revision)), printed: false)
-        case .windows:
-            // Every window, untitled ones as "": code counts and compares them. A sheet is part of
-            // its window, as in `apps`.
-            let focus = try currentFocus(run)
-            let titles = try await AppFinder(engine: engine, mac: mac).windows(
-                of: focus.app.pid, deadline: engineDeadline
-            ).map { PrivateText.redact($0.window.title) }
-            return .done(value: .titles(titles: titles), printed: false)
+        case .windows, .windowHandles:
+            return try await scriptWindows(&run, handles: operation == .windowHandles)
         case .end:
             let released = try await sessions.end(session, agent: agent, at: clock.now()).map(\.name)
             run.script.acted.removeAll()

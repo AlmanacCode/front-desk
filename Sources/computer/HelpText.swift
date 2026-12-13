@@ -138,6 +138,7 @@ enum HelpText {
                      selectionType: "text" | "cursor_before" | "cursor_after"})
           app.menu("File > Save As…")         app.windows(): the app's window titles
           app.window(title)        switch to that window and print it
+          app.windowHandles()      [{id, title, app}] with a separate app handle for each window
                                    target: an ID or an element; click and scroll also [x, y]
           Calls are synchronous (await works, not needed); no timers, files or network.
           console.log prints. After your last action, what changed is printed for you.

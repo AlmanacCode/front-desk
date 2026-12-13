@@ -10,6 +10,11 @@ import Wire
 struct BrowserSetupView: View {
     let setup: Setup
     @State private var opened = false
+    @State private var profiles: [ChromeProfile] = []
+    @State private var selectedID: String?
+    @State private var missing = false
+
+    private var selected: ChromeProfile? { profiles.first { $0.id == selectedID } }
     @State private var copiedPath = false
 
     private var target: Setup.BrowserTarget { setup.browserTarget }
@@ -45,6 +50,18 @@ struct BrowserSetupView: View {
             }
             .padding(.horizontal, 32)
         }
+        .task {
+            guard target.bundleID == "com.google.Chrome" else { return }
+            profiles = await ChromeProfile.choices()
+            selectedID = profiles.first?.id
+        }
+        .task(id: selectedID) {
+            let profile = selected
+            missing = false
+            opened = false
+            let absent = await profile?.needsSetup() ?? false
+            if !Task.isCancelled { missing = absent }
+        }
         .animation(.easeOut(duration: 0.18), value: subtitle)
         .onChange(of: setup.browserConnected) { _, nowConnected in
             if nowConnected { NSSound(named: "Pop")?.play() }
@@ -52,6 +69,10 @@ struct BrowserSetupView: View {
     }
 
     private var subtitle: String {
+        if opened, selected != nil {
+            return "Drop the Extension folder onto the extensions page in the selected profile."
+        }
+        if missing { return "Add Front Desk to this Chrome profile to work in its tabs." }
         if setup.browserConnected {
             return "Agents can work in background tabs. Click the extension in each profile to name it."
         }
@@ -107,16 +128,26 @@ struct BrowserSetupView: View {
 
     private var actions: some View {
         VStack(spacing: 10) {
+            if !profiles.isEmpty {
+                Picker("Chrome profile", selection: $selectedID) {
+                    ForEach(profiles) { profile in
+                        Text(profile.name == profile.id ? profile.name : "\(profile.name) · \(profile.id)")
+                            .tag(Optional(profile.id))
+                    }
+                }
+                .frame(maxWidth: 340)
+            }
             if setup.browserConnected {
                 Button("Continue") { setup.finishBrowserStep(skipped: false) }
                     .buttonStyle(InkButtonStyle())
                     .keyboardShortcut(.defaultAction)
-                Button("Add another profile…") { setup.openBrowserInstall() }
-                    .buttonStyle(QuietButtonStyle())
+                Button(selected == nil ? "Add another profile…" : "Open selected profile & Extension folder") {
+                    opened = setup.openBrowserInstall(profile: selected)
+                }
+                .buttonStyle(QuietButtonStyle())
             } else {
                 Button("Open \(target.name) & Extension Folder") {
-                    setup.openBrowserInstall()
-                    opened = true
+                    opened = setup.openBrowserInstall(profile: selected)
                 }
                 .buttonStyle(InkButtonStyle())
                 .keyboardShortcut(.defaultAction)
