@@ -22,7 +22,10 @@ extension ScriptArguments {
             let profile = opts?["profile"]?.stringValue
             let foreground = opts?["foreground"]?.boolValue ?? false
             let emit = opts?["emit"]?.boolValue ?? true
-            return .success(.browser(action: .openTab(url: url, profile: profile, foreground: foreground), emit: emit))
+            let action = BrowserAction.openTab(
+                url: url, profile: profile, foreground: foreground, preferDownloads: opts?["preferDownloads"]?.boolValue
+            )
+            return .success(.browser(action: action, emit: emit))
         case "selectTab":
             guard let raw = arguments.first?.numberValue else {
                 return .failure(browserInvalid("computer.tab(tabId) needs a numeric tab ID."))

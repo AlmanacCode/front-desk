@@ -113,7 +113,7 @@ def exported_diagram(path):
         return image.format == "PNG" and right - x > 400 and bottom - y > 150
 
 
-def exercise(ctx, url, executable, cli, out, *, hard=False):
+def exercise(ctx, url, executable, cli, out, *, hard=False, prefer_downloads=False):
     out = out.resolve()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     bench = runpy.run_path(str(Path(__file__).with_name("code-mode.py")))
@@ -163,7 +163,8 @@ An identically named decoy in folder A is wrong. Leave the draft saved.""",
         )
     for name, address, task in tasks:
         with ctx.expect_page() as opened:
-            text = cli("tab", "new", address)
+            options = ["--prefer-downloads"] if name == "diagram" and prefer_downloads else []
+            text = cli("tab", "new", address, *options)
         tab = int(re.search(r"Tab (\d+):", text)[1])
         page = opened.value
         page.wait_for_load_state("domcontentloaded")

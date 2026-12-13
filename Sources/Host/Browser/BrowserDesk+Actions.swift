@@ -54,9 +54,10 @@ extension BrowserDesk {
             return await handleListBrowsers()
         case .listTabs(let profileFilter):
             return await handleListTabs(profileFilter: profileFilter)
-        case .openTab(let url, let profileFilter, let foreground):
+        case .openTab(let url, let profileFilter, let foreground, let preferDownloads):
             return await handleOpenTab(
-                url: url, profileFilter: profileFilter, foreground: foreground, session: session, nameTag: nameTag)
+                url: url, profileFilter: profileFilter, foreground: foreground,
+                preferDownloads: preferDownloads == true, session: session, nameTag: nameTag)
         case .selectTab(let tabID, let profileFilter):
             return await handleSelectTab(tabID: tabID, profileFilter: profileFilter, session: session, nameTag: nameTag)
         case .state(let tabID, let full, let withShot):
@@ -191,6 +192,7 @@ extension BrowserDesk {
         url: String,
         profileFilter: String?,
         foreground: Bool,
+        preferDownloads: Bool,
         session: SessionKey,
         nameTag: String
     ) async -> BrowserReply {
@@ -208,7 +210,12 @@ extension BrowserDesk {
             "liveStream": .bool(!foreground),
             "returnState": .bool(true),
         ])
-        switch await sendRPC(to: profileID, method: "tabs.open", params: params) {
+        if preferDownloads && foreground {
+            return BrowserReply(
+                output: "", problem: Problem(.invalidCommand, detail: "Use a background tab for downloads."))
+        }
+        let method = preferDownloads ? "tabs.openForDownload" : "tabs.open"
+        switch await sendRPC(to: profileID, method: method, params: params) {
         case .failure(let problem):
             return BrowserReply(output: "", problem: problem)
         case .success(let value):

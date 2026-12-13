@@ -8,6 +8,29 @@
 
 import * as cdp from "./cdp.js";
 
+// Some editors test for the Open picker to decide whether to use the Save
+// picker. Let the editor choose its own browser download path on first load.
+// Never intercept file contents, choose a destination or accept a dialog.
+export async function openForDownload(tabId, url) {
+  const origin = new URL(url).origin;
+  const { identifier } = await cdp.cdp(tabId, "Page.addScriptToEvaluateOnNewDocument", {
+    source: `if (window === top && location.origin === ${JSON.stringify(origin)}) {
+      delete window.showOpenFilePicker;
+      delete window.showSaveFilePicker;
+    }`,
+  });
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.active || tab.url !== "about:blank" || tab.pendingUrl) {
+      throw new Error("The new tab changed before opening the export page.");
+    }
+    cdp.checkControl(tabId);
+    return await navigate(tabId, url, 10_000);
+  } finally {
+    await cdp.cdp(tabId, "Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+}
+
 // Page.navigate returns the loader of this navigation, including across HTTP redirects.
 // A ready document from before the request must never authorize the next step.
 export async function navigate(tabId, url, timeoutMs) {

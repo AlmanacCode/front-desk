@@ -203,7 +203,7 @@ and loads the unpacked extension. No existing browser profile is needed.
 ```sh
 uv run scripts/bench/browser.py --public --samples 1000
 uv run scripts/bench/browser.py --endurance 1800
-uv run scripts/bench/browser.py --concurrent-out /tmp/fd-team --download-only
+uv run scripts/bench/browser.py --hard --concurrent-out /tmp/fd-team --download-only
 uv run scripts/bench/preview.py --agent-out /tmp/fd-rotate --rotate
 uv run scripts/bench/preview.py --agent-out /tmp/fd-reorder --reorder
 ```
@@ -223,8 +223,10 @@ trials with Preview quit on a free test Mac. Stage Manager can restrict drags.
 - `--concurrent-out` runs three independent agent sessions together on Excalidraw, TodoMVC
   and a local dispatch board. The diagram prompt includes gesture hints. Check
   scene bindings, group membership, downloaded image and persisted tasks separately
-  from model claims. `--download-only` disables the native file picker API only
-  in that test profile. Omit it to expose the native save boundary.
+  from model claims. `--download-only` opens just the diagram tab with
+  `--prefer-downloads`. Chrome's native picker APIs remain enabled in the
+  profile. Omit the flag to test the editor's native save path. The main run
+  checks that an ordinary tab, the owner tab and a reload retain native pickers.
 - Add `--hard` to `--concurrent-out` for a 20-node diagram with a size constraint
   and a fourth agent editing a refund in a modal dialog. Verify the stored reason,
   receipt and attachment digest against the intended CSV and check the wrong buttons.

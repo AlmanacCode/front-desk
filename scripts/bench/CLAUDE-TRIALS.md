@@ -95,10 +95,33 @@ a change to a leak or claiming a memory improvement.
   the table on the background desktop. The model could calculate the top
   values verbally. No spreadsheet edits or chart earned credit.
 
+## Background export follow-up
+
+With the native picker available in Chrome, Excalidraw chose its save path
+by detecting the Open picker. Removing only Save caused an error. The new
+`--prefer-downloads` option hides both APIs for the initial document of a
+new background tab at the requested origin. This lets Excalidraw download
+the PNG itself. Independent checks found both APIs in the owner and sibling
+tabs and again after reloading the export tab.
+
+Two fresh headless Chrome for Testing profiles using Dev build 152 passed
+all eight Claude tasks above, including both 20-node exports. All 526 simulated
+keystrokes arrived with zero tab activations.
+
+| Run | Longest agent (s) | Calls | Output tokens | Owner keys | Peak Dev RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 52.954 | 33 | 9,837 | 235 | 161.5 |
+| Repeat | 64.769 | 36 | 10,381 | 291 | 163.9 |
+
+A separate 1,000-read MCP check had a 1.44 ms median. One physical memory
+sample during the repeat measured 132 MiB across Dev processes and 884 MiB
+across Chrome processes. This excludes model and benchmark clients. It does
+not measure idle retention.
+
 ## Next failures to address
 
 1. Verify where native drags land, and confirm the resulting page or file order.
-2. Handle native browser save pickers, folder selection and disabled Save buttons.
+2. Handle sites without a download fallback, native folder selection and disabled Save buttons.
 3. Qualify grid selection, formulas, sort, filters and charts on a signed-in test profile.
 4. Measure idle runner retention separately from browser and native work.
 

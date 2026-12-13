@@ -33,6 +33,8 @@ enum MCPTools {
             - computer.parallel([{ url, steps: [{ op: "read", what: "headings" }] }, ...]) opens and runs
               multiple background tabs concurrently in one call.
             - Local JIT skills: computer.skill.save(name, spec), computer.skill.run(name, params), list().
+            - For exports use computer.newTab(url, {preferDownloads:true}) before editing. The initial page
+              sees no native Open or Save picker so sites with a download fallback can use it.
             - Tab handle: computer.newTab(url, {profile}), computer.tab(tabId). Methods: run(steps),
               fill(label, val, {enter}), check(label), uncheck(label), click(id|label|[x,y]),
               upload(id|label, path), waitFor(text), read(what|css), ocr(query?), clickText(text),

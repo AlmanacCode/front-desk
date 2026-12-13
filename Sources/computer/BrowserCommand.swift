@@ -381,6 +381,7 @@ struct BrowserCommand {
         let url = words.removeFirst()
         var profile: String?
         var foreground = false
+        var preferDownloads: Bool?
         while !words.isEmpty {
             let flag = words.removeFirst()
             switch flag {
@@ -390,14 +391,17 @@ struct BrowserCommand {
                 }
                 profile = name
                 words.removeFirst()
+            case "--prefer-downloads":
+                preferDownloads = true
             case "--foreground":
                 foreground = true
             default:
                 return .failure(
-                    CommandParser.invalid("`tab new` takes --profile <name> and --foreground, not “\(flag)”."))
+                    CommandParser.invalid(
+                        "`tab new` takes --profile <name>, --prefer-downloads or --foreground, not “\(flag)”."))
             }
         }
-        return .success(.openTab(url: url, profile: profile, foreground: foreground))
+        return .success(.openTab(url: url, profile: profile, foreground: foreground, preferDownloads: preferDownloads))
     }
 
     private static func parseClick(tabID: Int?, args: [String]) -> Result<BrowserAction, Problem> {

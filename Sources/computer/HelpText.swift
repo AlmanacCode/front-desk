@@ -30,7 +30,7 @@ enum HelpText {
           parallel '<json>'        open and run multiple background tabs concurrently in ONE call
           skill list|save|run|delete  save and replay local parameterized browser workflows
           jev status|enable|disable|choose|verify|locate  opt-in System-1 decisions (off by default)
-          tab new <url> [--profile name] [--foreground]
+          tab new <url> [--profile name] [--foreground | --prefer-downloads]
                                    open a background tab (grouped under Front Desk) and print state
           tab <id> [--profile name]
                                    select an open tab and print its state

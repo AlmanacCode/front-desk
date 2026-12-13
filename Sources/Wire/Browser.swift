@@ -84,7 +84,7 @@ public struct BrowserTabInfo: Sendable, Equatable, Codable {
 public enum BrowserAction: Sendable, Equatable, Codable {
     case listBrowsers
     case listTabs(profile: String?)
-    case openTab(url: String, profile: String?, foreground: Bool)
+    case openTab(url: String, profile: String?, foreground: Bool, preferDownloads: Bool? = nil)
     case selectTab(tabID: Int, profile: String?)
     case state(tabID: Int?, full: Bool, screenshot: Bool)
     case find(tabID: Int?, words: String)

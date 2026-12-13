@@ -194,15 +194,23 @@ async function dispatch(method, params) {
     case "tabs.list":
       return { tabs: await listTabs() };
 
+    case "tabs.openForDownload":
     case "tabs.open": {
       const url = params.url || "about:blank";
       const active = Boolean(params.foreground);
-      const tab = await chrome.tabs.create({ url, active });
-      if (params.group !== false) addToAgentGroup(tab).catch(() => {});
-      if (params.attach) {
-        await cdp.ensureAttached(tab.id);
+      const preferDownloads = method === "tabs.openForDownload";
+      if (preferDownloads && (active || !params.attach || !/^https?:\/\//i.test(url))) {
+        throw new Error("Download mode needs a new background web tab.");
       }
-      const loaded = url === "about:blank" || !params.attach ? tab : await tx.waitForInteractive(tab.id, 10_000, url);
+      const tab = await chrome.tabs.create({ url: preferDownloads ? "about:blank" : url, active });
+      if (params.group !== false) addToAgentGroup(tab).catch(() => {});
+      if (params.attach) await cdp.ensureAttached(tab.id);
+      let loaded = tab;
+      if (preferDownloads) {
+        loaded = await tx.openForDownload(tab.id, url);
+      } else if (url !== "about:blank" && params.attach) {
+        loaded = await tx.waitForInteractive(tab.id, 10_000, url);
+      }
       if (params.attach) await cdp.ensureOverlay(tab.id);
       if (params.attach && !active && params.liveStream !== false) {
         cdp.startLiveStream(loaded.id).catch(() => {});

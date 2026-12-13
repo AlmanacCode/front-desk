@@ -10,6 +10,10 @@ import Wire
 struct BrowserCommandTests {
     @Test("parses browsers, tabs, and background tab open")
     func parsesDiscoveryAndOpen() throws {
+        #expect(
+            try Invocation.parse(["tab", "new", "https://example.org", "--prefer-downloads"]).get().command
+                == .browser(
+                    .openTab(url: "https://example.org", profile: nil, foreground: false, preferDownloads: true)))
         #expect(try Invocation.parse(["browsers"]).get().command == .browser(.listBrowsers))
         #expect(
             try Invocation.parse(["tabs", "--profile", "Work"]).get().command == .browser(.listTabs(profile: "Work")))

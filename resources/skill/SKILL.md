@@ -100,6 +100,14 @@ stay consistent.
 When Chrome has the Front Desk extension connected, work directly in real background tabs across
 all signed-in profiles without touching the user's active tab, window, or mouse.
 
+For a new export job on a site with a download fallback, such as Excalidraw,
+start with `computer.newTab(url, {preferDownloads: true})` or
+`computer tab new <url> --prefer-downloads`. This hides the native Open and
+Save pickers on the first same-origin page of that new background tab.
+Reloading restores them. Keep the original tab if edits are already in progress.
+Use normal tabs when you need to open or overwrite a local file. Verify a new
+completed download in `tab.network()` before claiming success.
+
 ### Browser sequences and parallel tabs
 
 When several profiles are connected, use `computer browsers` and select the intended

@@ -445,6 +445,19 @@ def exercise(ctx, folder, url, args):
     assert page.locator("#done > #ticket").count() == 1
     assert page.locator("aside").evaluate("e => e.scrollTop > 0")
     check_active("signature, scrolling, hover menu and HTML drop")
+    pickers = "[typeof showOpenFilePicker, typeof showSaveFilePicker]"
+    native = ["function", "function"]
+    assert owner.evaluate(pickers) == native
+    cli("tab", "new", url + "/invoice", "--foreground", "--prefer-downloads", failure="background tab")
+    with ctx.expect_page() as opened:
+        cli("js", f'computer.newTab("{url}/invoice", {{preferDownloads:true}})')
+    export = opened.value
+    assert export.evaluate(pickers) == ["undefined", "undefined"]
+    assert owner.evaluate(pickers) == page.evaluate(pickers) == native
+    export.reload()
+    assert export.evaluate(pickers) == native
+    export.close()
+    check_active("download mode and reload")
     if args.agent_out:
         cli(*prefix, "reload")
     cli("end")
@@ -574,8 +587,6 @@ def main():
                 )
             )
             flags = [f"--disable-extensions-except={EXT}", f"--load-extension={EXT}"]
-            if args.download_only and profile == "concurrent":
-                flags.append("--disable-blink-features=FileSystemAccessLocal")
             ctx = pw.chromium.launch_persistent_context(
                 str(home),
                 channel="chromium",
@@ -594,7 +605,7 @@ def main():
             if args.concurrent_out:
                 trial = runpy.run_path(str(Path(__file__).with_name("multitask.py")))
                 with launch("concurrent") as ctx:
-                    trial["exercise"](ctx, url, CLI, cli, args.concurrent_out, hard=args.hard)
+                    trial["exercise"](ctx, url, CLI, cli, args.concurrent_out, hard=args.hard, prefer_downloads=args.download_only)
             with launch("primary") as ctx:
                 exercise(ctx, folder, url, args)
             exercise_profiles(launch, extension_id, url)
