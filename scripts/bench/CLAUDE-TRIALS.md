@@ -862,6 +862,77 @@ and no tab switch, focus request, panel or activation was recorded. Peak
 Dev footprint was 114.8 MiB and Chrome reached 905.3 MiB in 13 complete
 samples. A clean repeat does not explain the earlier mismatches.
 
+## Installed Google Chrome and native document handoff, December 13
+
+All browser trials here used Google Chrome 158.0.8127.109 headlessly in
+temporary profiles with the Dev native bridge. The websites used their live
+frontends. The invoice, order board and refund service were local. The owner
+was a separate simulated tab. No signed-in personal profile or physical typing
+was tested.
+
+Claude exported two versions of an Excalidraw diagram and uploaded the first
+of two same-name PNGs. The bytes were correct but the drawing tab became active
+after five owner inputs. Four short repeats did not reproduce the switch.
+A separate controlled failure showed that selecting the agent's tab while a
+batch waited allowed a subsequent fill to overwrite a draft. Activation now
+invalidates the batch and yields until a fresh read. When the awaited text
+never appeared, the intermediate fix still took 5.704 s to return a timeout.
+Cancelling the wait on control loss returned user_acting in 8 ms in a
+matched trial. The installed Chrome suite also verified recovery, profiles,
+file transfers, Python and Wikipedia navigation and TodoMVC persistence.
+
+Four Claude sessions on the selection fix passed all 19 checks. The 20-box
+Excalidraw diagram had 16 bound arrows, grouped rows, a resized node and a
+PNG export. The other sessions edited and filtered TodoMVC tasks, signed and
+dragged an order, and attached the right same-name CSV to a refund draft.
+The longest took 54.985 s. All 246 owner characters arrived. No switch or
+keyboard exception was recorded in 109 samples. Peak measured physical
+footprints were 173.4 MiB for Dev and 921.8 MiB for Google Chrome.
+
+Opening the fixture with open -gj left TextEdit active. The edit was refused
+and that run stopped. The native runs below started with documents already
+open in the background. Cold opening without interruption is still unproven.
+A successful TextEdit close initially returned app_not_responding. Front Desk
+now rechecks the exact window number and PID after a failed bound post-input
+read. It never repeats the input or substitutes another document.
+
+With Dev build 166, Claude read Preview pages 2–4, checked inspection status,
+computed -64 reserve cartons from 636, saved a four-row CSV with formulas
+and Unicode in TextEdit and attached it in Chrome in 22.571 s. The close
+receipt matched the window server, all 160 bytes matched on disk and at the
+local endpoint, and there was one save. All 128 owner keystrokes arrived.
+A separate 10.192 s Claude run confirmed page four and closed Preview with
+one click. The PDF hash was unchanged. Neither run recorded an activation,
+keyboard mismatch or shared panel (43 and 20 keyboard samples respectively).
+
+Two deterministic MCP clients then alternated Excalidraw drags and four
+TodoMVC checkbox edits while an independent client typed. One run stopped
+after 645 rounds on an unexpected active tab. In a fresh instrumented profile,
+1,694 rounds completed in 510.09 s. All 3,392 characters arrived without
+tab activation or input blur. A separate system keyboard monitor recorded
+one 54 ms mismatch without enough information to identify its cause. The
+repeat does not establish uninterrupted operation.
+
+Median and p95 batch times were 226/257 ms for drag and Escape, 205/229 ms
+for four checkbox changes. Over 101 complete five-second samples, Dev peaked
+at 143.8 MiB and Chrome at 1,686 MiB. Median footprints of the first versus
+last five samples were 135.9 to 142.7 MiB for Dev and 822.5 to 1,646.9 MiB
+for Chrome. One renderer grew from 105 to over 700 MiB. These are physical
+footprints, not a measurement of retained JavaScript objects.
+
+A later instrumented run captured an explicit extension request to activate
+TodoMVC and focus its window after 201 rounds. The originating gesture is
+unknown. Browser tiles previously focused on any mouse-up. Dev build 168
+requires a matching press on the same target and cancels it on drag. Twelve
+LiveView tests passed. A physical mouse test is still outstanding.
+
+In a separate 303-round run before the tile change, the diagram and checked
+tasks survived reload. The page-reported used JS heaps immediately before
+and after reload were 36 to 43 MiB for Excalidraw and 8 to 6 MiB for TodoMVC.
+Chrome peaked at 985.6 MiB. This does not isolate the cause of renderer growth.
+All 611 owner inputs arrived without tab activation or blur. A 59 ms system
+keyboard mismatch remains unattributed.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.
