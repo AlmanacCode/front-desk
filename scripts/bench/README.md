@@ -86,9 +86,13 @@ with three tool calls including model time. The standalone Codex CLI lacked
 the native computer-use tool, so there is no paired agent wall time.
 
 Both routes navigated Slack to People and back. Both saved the same five
-lines from TextEdit, including a Calculator value. The Dev run required
-recovery after a refused background shortcut and a user-input pause. The file
-contents matched exactly. Unattended cold document creation remains unproven.
+lines from TextEdit, including a Calculator value. Early Dev trials needed
+recovery after a refused background shortcut and a user-input pause.
+A later cold start completed without a handoff or foreground switch. After
+a refused shortcut the script verified the newly created document was still
+blank, closed it and used Command-N. It checked the save folder, UTF-8 encoding
+and exact file bytes. This required a previously selected test folder.
+Other cold attempts failed, so this is one completed case, not a success rate.
 
 The final isolated Chrome test passed 12 consecutive runs. The five-step
 redirect, fill, click, wait and read took 181 ms median on loopback. An earlier
