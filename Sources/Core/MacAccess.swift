@@ -14,6 +14,9 @@ public struct MacAccess: Sendable {
     /// The app's focused window (its key window, even in the background), to know which window an
     /// action left in front.
     public var focusedWindow: @Sendable (_ pid: Int32) async -> Int?
+    /// Bind an app-wide menu to the requested document without bringing the app forward.
+    /// False means the menu must not run. The engine still checks the window at dispatch.
+    public var prepareMenu: @Sendable (App, Window) async -> Bool
     /// The app-modal dialog the app shows (an alert, an Open panel run on its own), by window number:
     /// until it is answered, the app's other windows take no input.
     public var modalWindow: @Sendable (_ pid: Int32) async -> Int?
@@ -90,6 +93,7 @@ public struct MacAccess: Sendable {
         runningApp: @escaping @Sendable (Int32) async -> App? = { _ in nil },
         isHidden: @escaping @Sendable (Int32) async -> Bool = { _ in false },
         pointsMiss: @escaping @Sendable (Window) async -> PointsMiss? = { _ in nil },
+        prepareMenu: @escaping @Sendable (App, Window) async -> Bool = { _, _ in true },
         modalWindow: @escaping @Sendable (Int32) async -> Int? = { _ in nil },
         windowExists: @escaping @Sendable (Window) -> Bool? = { _ in false },
         onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] },
@@ -119,6 +123,7 @@ public struct MacAccess: Sendable {
         self.runningApp = runningApp
         self.isHidden = isHidden
         self.pointsMiss = pointsMiss
+        self.prepareMenu = prepareMenu
         self.modalWindow = modalWindow
         self.windowExists = windowExists
         self.onScreenWindows = onScreenWindows

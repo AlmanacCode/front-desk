@@ -57,6 +57,11 @@ enum HostMac {
                 if placement == .notOnScreen, await AppReader.isMinimized(window) == true { return .minimized }
                 return placement
             },
+            prepareMenu: { app, window in
+                guard app.bundleID == "com.apple.Preview" else { return true }
+                guard window.pid == app.pid else { return false }
+                return await AppReader.onQueue { PreviewMenu.bind(window) }
+            },
             modalWindow: { await AppReader.modalWindow($0) },
             windowExists: { WindowList.exists($0.number, ownedBy: $0.pid) },
             onScreenWindows: { pid in

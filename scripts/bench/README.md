@@ -206,6 +206,7 @@ uv run scripts/bench/browser.py --endurance 1800
 uv run scripts/bench/browser.py --hard --concurrent-out /tmp/fd-team --download-only
 uv run scripts/bench/preview.py --agent-out /tmp/fd-rotate --rotate
 uv run scripts/bench/preview.py --agent-out /tmp/fd-reorder --reorder
+FRONT_DESK_CLAUDE_MODEL=sonnet uv run scripts/bench/preview.py --agent-out /tmp/fd-pair --rotate --export --companion after
 ```
 
 Use a new output directory for each model run. Keep traces private. The concurrent
@@ -214,6 +215,12 @@ Set `FRONT_DESK_CLAUDE_MODEL=sonnet` to run these MCP tasks in Claude Code. This
 disables built-in tools and limits the model to the Dev MCP JavaScript tool.
 Only run one browser harness at a time with no other Dev profiles connected. Start Preview
 trials with Preview quit on a free test Mac. Stage Manager can restrict drags.
+
+Use `--companion before` or `--companion after` to open a second four-page
+archive alongside the target. The arguments set the order of files handed to
+Preview, which may choose either main window. The archive must stay open on
+page one with its original bytes. The target and export are checked separately.
+The trial moves a verified copy from Downloads into its output directory.
 
 - `--endurance` uses three persistent scripted MCP clients in independent tabs.
   Each writes a distinct memo, toggles a checkbox and reads the title. Playwright

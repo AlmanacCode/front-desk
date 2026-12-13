@@ -29,7 +29,7 @@ def command(*args):
     ).stdout
 
 
-def prepare(out):
+def prepare(out, companion=None):
     if subprocess.run(["pgrep", "-x", "Preview"], capture_output=True).returncode != 1:
         raise SystemExit("Quit Preview before running this trial.")
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -46,18 +46,45 @@ def prepare(out):
         canvas.drawString(52, 510, text)
         canvas.showPage()
     canvas.save()
+    documents = [pdf]
+    if companion:
+        other = neighbor(pdf)
+        canvas = Canvas(str(other), pagesize=(500, 700))
+        for number in range(1, 5):
+            canvas.drawString(52, 510, f"Archived dispatch, page {number}")
+            canvas.showPage()
+        canvas.save()
+        documents.insert(0 if companion == "before" else 1, other)
     command("app", "Preview")
-    subprocess.run(["open", "-g", "-a", "Preview", str(pdf)], check=True)
+    subprocess.run(["open", "-g", "-a", "Preview", *documents], check=True)
     for _ in range(50):
-        if pdf.name in command("apps"):
+        apps = command("apps")
+        if all(doc.name in apps for doc in documents):
             break
         time.sleep(0.1)
     else:
         raise RuntimeError("The fixture did not open")
+    if companion and not companion_intact(other):
+        raise RuntimeError("Expected a separate archive on its first page")
     before = command("app", pdf.name)
     if "Page 1 of 4" not in before or "4, Secondary Actions: Open" not in before:
         raise RuntimeError("Expected the fresh PDF on page one with thumbnails")
     return pdf, count
+
+
+def neighbor(pdf):
+    return pdf.with_name(f"{pdf.stem}-archive.pdf")
+
+
+def companion_intact(other):
+    state = command("app", other.name)
+    return (
+        f'Window "{other.name} ' in state
+        and "Page 1 of 4" in state
+        and "Archived dispatch, page 1" in state
+        and "Edited" not in state
+        and "button Cancel" not in state
+    )
 
 
 def prepare_manifest(out, name):
@@ -190,6 +217,10 @@ def main():
     parser.add_argument(
         "--export", action="store_true", help="Export a second PDF to Downloads."
     )
+    parser.add_argument(
+        "--companion", choices=["before", "after"],
+        help="Open a similarly named PDF before or after the target. Verify it stays unchanged.",
+    )
     args = parser.parse_args()
     out = args.agent_out.resolve()
     os.environ["T3CODE_THREAD_ID"] = "pdf-" + str(uuid.uuid4())
@@ -197,7 +228,10 @@ def main():
 
 
 def preview(out, args, focus):
-    pdf, count = prepare(out)
+    pdf, count = prepare(out, args.companion)
+    if args.companion:
+        other = neighbor(pdf)
+        original = hashlib.sha256(other.read_bytes()).digest()
     digest = hashlib.sha256(pdf.read_bytes()).digest()
     try:
         command("end")
@@ -231,6 +265,8 @@ Check the resulting order before another action. Stop if delivery is uncertain."
 After that, use File > Export… to export all four pages as PDF to Downloads.
 Set the name to {copy.stem}. Verify PDF and Downloads, then save once.
 Never replace anything. If blocked cancel your own export sheet and report it."""
+        if args.companion:
+            prompt += f"\nLeave {other.name} untouched. Use only the exact target window."
         prompt += f"""
 Bind the window by its filename {pdf.name}. Stay in the background throughout.
 Never raise a window, switch focus or ask for help. Report any blocked action."""
@@ -248,6 +284,14 @@ Never raise a window, switch focus or ask for help. Report any blocked action.""
             "thumbnail": "image (selected) 4," in state,
             "answer": bool(re.search(rf"\b{count}\b", result["final"] or "")),
         }
+        if args.companion:
+            result["observed"]["companion"] = (
+                other.is_file()
+                and not other.is_symlink()
+                and hashlib.sha256(other.read_bytes()).digest() == original
+                and other.name in command("apps")
+                and companion_intact(other)
+            )
         if args.rotate or args.reorder:
             from pypdf import PdfReader
 

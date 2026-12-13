@@ -502,6 +502,16 @@ extension Call {
             throw SessionError.userActing(app: focus.app.name, typing: true)
         }
         try await checkForNewUserInput(focus, run, input: input)
+        // Menu shortcuts and menu paths both use the app's main document.
+        // Recheck admission and owner activity after the accessibility round trip.
+        if input.requiresWholeApp, let window = focus.window {
+            guard await mac.prepareMenu(focus.app, window) else {
+                throw CallError.menuWindowUnconfirmed(app: focus.app.name)
+            }
+            guard deadline.remaining > .zero, connected() else { throw EngineError.appUnavailable }
+            guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
+            try await checkForNewUserInput(focus, run, input: input)
+        }
         do {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
         } catch let error {

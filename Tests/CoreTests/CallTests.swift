@@ -27,6 +27,46 @@ struct CallTests {
 
     private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
 
+    @Test(arguments: [false, true])
+    func anUnboundDocumentMenuDoesNotReachTheEngine(shortcut: Bool) async {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let menu =
+            shortcut
+            ? line("key super+l", .key(chords: [KeyChord(modifiers: [.command], key: .character("l"))]))
+            : line("menu File > Export…", .menu(path: ["File", "Export…"]))
+        var mac = MacAccess.calm()
+        mac.prepareMenu = { app, window in
+            #expect(app.pid == 7)
+            #expect(window == engine.window)
+            return false
+        }
+        let reply = await call(
+            [line("app Notes", .app(name: "Notes")), menu], engine: engine, sessions: sessions, mac: mac
+        ).run()
+        #expect(reply.problem?.type == .appChanged)
+        #expect(await engine.inputs.isEmpty)
+        #expect(!reply.ran.contains(menu.text))
+    }
+
+    @Test func stoppingWhileChoosingTheDocumentPreventsTheMenuPress() async {
+        let engine = ScriptedEngine()
+        let stops = StopSwitch(file: nil, now: .now)
+        let sessions = Sessions(stops: stops, protection: ProtectedApps(ownBundleIDs: []))
+        let session = session
+        var mac = MacAccess.calm()
+        mac.prepareMenu = { _, _ in
+            _ = stops.stop(session, at: .now)
+            return true
+        }
+        let reply = await call(
+            [line("app Notes", .app(name: "Notes")), line("menu File > Save", .menu(path: ["File", "Save"]))],
+            engine: engine, sessions: sessions, mac: mac
+        ).run()
+        #expect(reply.problem?.type == .userStopped)
+        #expect(await engine.inputs.isEmpty)
+    }
+
     @Test func likelySecretsInTitlesAndURLsKeepTheirSurroundingText() {
         #expect(
             PrivateText.redact("Scratch https://example.test/a?SESSION=short&view=day&%61pi_key=fake")

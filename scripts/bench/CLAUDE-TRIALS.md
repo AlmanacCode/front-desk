@@ -237,6 +237,73 @@ Preview had restored a second disposable PDF. All three single-document
 attempts had Save enabled and exported correctly. The association needs a
 controlled multi-window check.
 
+## Preview with two documents, December 13
+
+The previous disabled Save buttons correlated with restored windows. Two
+fresh two-document controls exported successfully on the prior build, with
+the archive opened both before and after the target. Window count alone
+does not explain the disabled buttons. A separate attempt to restore an
+archive reopened only the new PDF. The original disabled Save case remains
+unexplained.
+
+A direct File > Export command targeting the other document was refused
+while Preview still named the first PDF as main and focused. Preview can
+also initially expose a disabled Export As… menu instead of Export….
+Setting the main window sometimes only changed window order. A separate
+AppKit notification changed reported activation without validating the menu,
+so that approach was removed. Selecting a different thumbnail on the target
+refreshed the menu in a controlled run. Front Desk now checks both document
+IDs before dispatch and tells the agent when it cannot confirm the target.
+
+On signed Dev build 157, five independent Claude sessions alternated
+between two open, unedited four-page PDFs. Each requested the document
+behind the current one, directly through File > Export without a preliminary
+click. All five sheets attached to the requested document. Both source
+hashes stayed unchanged. Text and rotation on every exported page matched
+the intended source, including its distinct final count.
+
+Five more Claude sessions launched Preview anew with an archive, rotated
+two target pages, saved, returned to page four and exported. Both opening
+orders were exercised. All originals and copies matched expectations and
+the archive hashes stayed unchanged. No trial activated Preview or TextEdit
+or requested a handoff. Each called Export once.
+
+| Workflow | Correct files | Median (s) | Peak sampled Dev footprint (MiB) | Keyboard exceptions |
+| --- | ---: | ---: | ---: | ---: |
+| Alternate existing windows | 5/5 | 13.688 | 83.5 | 0/134 |
+| Fresh launch, rotate, save, export | 5/5 | 34.763 | 143.2 | 1/319 |
+
+The third fresh launch failed the keyboard check. Process notifications
+showed temporary keyboard transfers in every run, lasting 45–57 ms for
+existing windows and 66–113 ms for fresh launches. No physical typing was
+tested. Footprint samples every five seconds cannot rule out shorter peaks
+or long-term growth.
+
+The same check now covers application shortcuts. In the subsequent build,
+Command-L on a fresh launch returned a foreground refusal. Neither source
+changed. After navigating away and back within the same disposable document,
+Preview reported enabled menus. Claude then used Command-R on the other
+document and Command-L on the first. The selected pages were respectively
+page three and page one. Independent PDF reads verified 90° and 270° and
+each neighboring file stayed byte-identical during the operation. There
+were no sampled keyboard exceptions or foreground activations in those two
+runs. The cold shortcut refusal remains open.
+
+After extending the check to shortcuts, five more direct Claude exports
+alternated between the two rotated documents. All five had correct files
+(median 13.254 s, peak 120.4 MiB, one exception in 130 keyboard samples).
+Five new launches also passed all file checks and the additional archive
+check for page one with no unsaved edits (median 34.264 s, peak 145.2 MiB,
+two exceptions in 335 samples). One immediate cleanup attempt after an
+agent exited reported its window still in use. The refusal confirmed no
+action ran. After verifying the session had ended, cleanup succeeded.
+
+Across both builds all 20 exports matched in pypdf and PDFKit (80 exported
+pages). All ran Export once with no activation or handoff request. Four of
+918 agent samples saw keyboard ownership elsewhere. The faster notification
+monitor recorded transfers in all 20, ranging from 36 to 113 ms. Passing
+the artifact checks does not establish uninterrupted typing.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.

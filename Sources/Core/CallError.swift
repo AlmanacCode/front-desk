@@ -33,6 +33,7 @@ public enum CallError: Error, Sendable, Equatable {
     case actionNotFound(id: ElementID, name: String, available: [String])
     case textNotFound(id: ElementID, text: String)
     case textAmbiguous(id: ElementID, text: String, count: Int)
+    case menuWindowUnconfirmed(app: String)
     case menuNotFound(app: String, path: [String])
     /// `menu <id> > …`: the menu the element opened has no such item. `path` is what was chosen
     /// before it, `items` what the menu offered.
@@ -178,6 +179,11 @@ public enum CallError: Error, Sendable, Equatable {
                 .textNotFound,
                 detail: "“\(text)” is in element \(id) \(count) times, so nothing was selected. Add --prefix or "
                     + "--suffix with the text around the one you mean.")
+        case .menuWindowUnconfirmed(let app):
+            Problem(
+                .appChanged,
+                detail: "Front Desk could not confirm which document would receive the command in \(app). "
+                    + "The command did not run. Check the target window and its open dialogs.")
         case .menuNotFound(let app, let path):
             Problem(
                 .menuNotFound,
