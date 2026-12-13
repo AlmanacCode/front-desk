@@ -89,6 +89,34 @@ struct RunnerTests {
         await host.end()
     }
 
+    @Test func nativeControlsTakeIDsCapturedFromTextWithoutGuessingAtKeyboardArguments() async throws {
+        let host = try FakeHost()
+        let result = await host.evaluate(
+            #"""
+            const notes = cua.getApp("Notes")
+            const id = /^(\d+)/.exec("44 text field")[1]
+            notes.setValue(id, "0012")
+            notes.click({id: "0"})
+            notes.typeText("44")
+            """#)
+        #expect(result.failure == nil)
+        #expect(
+            result.calls.dropFirst().map(\.operation) == [
+                .command(command: .set(id: ElementID(44), text: "0012"), emit: true),
+                .command(command: .click(target: .element(id: ElementID(0)), options: Click()), emit: true),
+                .command(command: .type(text: "44"), emit: true),
+            ])
+        for code in [
+            #"notes.typeText("44", "55")"#, #"notes.set("04", "x")"#, #"notes.click("-1")"#,
+            #"notes.click("4.0")"#, #"notes.click("1e2")"#, #"notes.click("1000000000000")"#,
+        ] {
+            let refused = await host.evaluate(code)
+            #expect(refused.problem?.type == .invalidCommand)
+            #expect(refused.calls.isEmpty)
+        }
+        await host.end()
+    }
+
     @Test func callsBecomeTheCommandsALineWouldRun() async throws {
         let host = try FakeHost()
         let evaluation = await host.evaluate(

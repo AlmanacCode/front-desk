@@ -56,15 +56,13 @@ public enum SessionError: Error, Sendable, Equatable {
         case .appProtected(let app):
             Problem(
                 .appProtected,
-                detail: "Agents are not allowed to use \(app), so nothing ran. Do the task another way, or ask the "
-                    + "user to do this step.")
+                detail: "Agents are not allowed to use \(app), so nothing ran. Leave this step blocked.")
         case .screenUnavailable(let screen):
             Problem(
                 .screenLocked,
                 detail: screen == .otherUser
-                    ? "Another user is using this Mac's screen, so nothing ran. Ask the user to switch back to "
-                        + "their account, then try again."
-                    : "The Mac is locked, so nothing ran. Ask the user to unlock it, then try again.")
+                    ? "Another user is using this Mac's screen, so nothing ran. Leave desktop work paused."
+                    : "The Mac is locked, so nothing ran. Leave desktop work paused until it is unlocked.")
         }
     }
 
@@ -133,7 +131,7 @@ public enum InputError: Error, Sendable, Equatable {
             return Problem(
                 .inputBlocked,
                 detail: "Secure input is on\(owner). \(command) sent no keys or text. "
-                    + "Reading, clicks, and non-text element actions are available. Ask the user to enter the text or keys."
+                    + "Reading and non-text actions remain available. Leave text entry blocked while secure input is on."
             )
         }
     }

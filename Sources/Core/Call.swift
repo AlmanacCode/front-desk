@@ -184,7 +184,7 @@ public struct Call: Sendable {
         case .app(let name):
             let finding = clock.now()
             // Checked before the app is opened: an app agents are kept out of is not even launched.
-            let (app, launched, selected) = try await finder.app(
+            let (app, launched, selected, byTitle) = try await finder.app(
                 named: name, deadline: deadline,
                 canRead: { [sessions] in await !sessions.isProtected($0) },
                 vet: { [sessions, session, agent, clock] found in
@@ -207,6 +207,7 @@ public struct Call: Sendable {
                 app, window: window, observing: window != nil, for: session, agent: agent, at: clock.now())
             run.state.apps[app.pid] = app
             run.state.current = SessionState.Focus(app: app, window: window)
+            if boundToProcess { run.script.boundWindow = byTitle ? window : nil }
             run.printState = true
             run.printFull = true
             run.appSelectionPending = true

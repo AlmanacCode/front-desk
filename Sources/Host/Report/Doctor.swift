@@ -174,12 +174,16 @@ struct Doctor: Sendable {
             lines.append("✓ Keyboard: yours")
         case .elsewhere:
             lines.append(
-                "! Keyboard: key presses go to a window other than the app in front. If the user did not open a "
-                    + "panel or launcher, ask them to click their own window.")
+                "! Keyboard: a panel or another window has focus. Pause keyboard input until focus returns.")
         case .partlyWatched:
             lines.append(
                 "! Keyboard: yours, but macOS does not say which window gets key presses, so Front Desk checks only "
                     + "the app in front around each input.")
+        }
+        if let panels = safety.panelFocus {
+            lines.append(
+                "Background panels held the keyboard. Transfers observed since launch: \(panels.count). "
+                    + "Last \(panels.lastMilliseconds) ms, longest \(panels.longestMilliseconds) ms.")
         }
         switch safety.screen {
         case .unlocked:
@@ -209,7 +213,8 @@ struct Doctor: Sendable {
 
     /// The live safety checks, as the report shows them.
     static func safety(
-        shortcut: StopShortcutState, tap: UserActivityTap, mac: MacState, keyboard: KeyboardState, displayAwake: Bool
+        shortcut: StopShortcutState, tap: UserActivityTap, mac: MacState, keyboard: KeyboardState, displayAwake: Bool,
+        panelFocus: PanelFocusSummary? = nil
     ) -> SafetyStatus {
         let holder: String?
         let secure: Bool
@@ -220,7 +225,8 @@ struct Doctor: Sendable {
         return SafetyStatus(
             stopShortcut: shortcut, activity: tap.state(trusted: AXIsProcessTrusted(), secureInput: secure),
             secureInput: secure,
-            secureInputHolder: holder, screen: mac.screen, keyboard: keyboard, displayAwake: displayAwake)
+            secureInputHolder: holder, screen: mac.screen, keyboard: keyboard, displayAwake: displayAwake,
+            panelFocus: panelFocus)
     }
 
     private static var macOSVersion: String {

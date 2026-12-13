@@ -27,6 +27,52 @@ struct CallTests {
 
     private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
 
+    @Test func documentHandlesKeepTheirOwnMenusAndRefuseSiblingElements() async throws {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let first = Window(pid: 7, number: 71, title: "Manifest.pdf")
+        let second = Window(pid: 7, number: 72, title: "Archive.pdf")
+        await engine.listingAlso([first, second].map { WindowListing(window: $0, zIndex: 2, onScreen: true) })
+        var mac = MacAccess.calm()
+        mac.windowExists = { _ in true }
+        let script = call([], engine: engine, sessions: sessions, mac: mac)
+        var run = try await script.open().get()
+        func select(_ window: Window) -> ScriptCall {
+            ScriptCall(app: nil, operation: .command(command: .app(name: window.title), emit: true))
+        }
+        guard case .done(.app(let a), _) = await script.serve(select(first), &run),
+            case .done(.app(let b), _) = await script.serve(select(second), &run)
+        else {
+            Issue.record("Both document selections should succeed")
+            return
+        }
+        #expect(a.windowNumber == first.number)
+        #expect(b.windowNumber == second.number)
+        let siblingID = try #require(run.state.issuedIn.first(where: { $0.value == second })?.key)
+        let wrong = ScriptCall(
+            app: a, operation: .command(command: .click(target: .element(id: siblingID), options: Click()), emit: true))
+        guard case .failed = await script.serve(wrong, &run) else {
+            Issue.record("A sibling ID crossed windows")
+            return
+        }
+        let menu = ScriptCall(app: a, operation: .command(command: .menu(path: ["File", "Export…"]), emit: true))
+        guard case .done = await script.serve(menu, &run) else {
+            Issue.record("Menu did not reach the first document")
+            return
+        }
+        #expect(await engine.destinations == [.window(first)])
+        let sibling = ScriptCall(
+            app: b, operation: .command(command: .state(full: true, screenshot: false), emit: true))
+        _ = await script.serve(sibling, &run)
+        #expect(run.script.acted.map(\.bound) == [first])
+        await engine.listingAlso([WindowListing(window: second, zIndex: 1, onScreen: true)])
+        let read = ScriptCall(app: a, operation: .command(command: .state(full: true, screenshot: false), emit: true))
+        guard case .failed = await script.serve(read, &run) else {
+            Issue.record("Closed handle followed a sibling")
+            return
+        }
+    }
+
     @Test(arguments: [false, true])
     func anUnboundDocumentMenuDoesNotReachTheEngine(shortcut: Bool) async {
         let engine = ScriptedEngine()

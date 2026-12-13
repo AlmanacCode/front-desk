@@ -70,11 +70,11 @@ struct SessionErrorTests {
         )
     }
 
-    @Test func aLockedScreenAsksForTheUser() {
+    @Test func aLockedScreenPausesDesktopWork() {
         let locked = SessionError.screenUnavailable(.locked).problem
         #expect(locked.type == .screenLocked)
         #expect(locked.exitStatus == 69)
-        #expect(locked.detail == "The Mac is locked, so nothing ran. Ask the user to unlock it, then try again.")
+        #expect(locked.detail == "The Mac is locked, so nothing ran. Leave desktop work paused until it is unlocked.")
         #expect(SessionError.screenUnavailable(.otherUser).problem.detail.hasPrefix("Another user is using"))
     }
 
@@ -85,7 +85,7 @@ struct SessionErrorTests {
         #expect(
             problem.detail
                 == "Secure input is on (macOS reports 1Password). Line 2 sent no keys or text. "
-                + "Reading, clicks, and non-text element actions are available. Ask the user to enter the text or keys."
+                + "Reading and non-text actions remain available. Leave text entry blocked while secure input is on."
         )
         #expect(
             InputError.blocked(holder: nil, line: nil).problem.detail.hasPrefix(

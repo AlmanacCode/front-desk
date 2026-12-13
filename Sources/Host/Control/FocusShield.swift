@@ -7,6 +7,7 @@ import Core
 import CoreGraphics
 import Darwin
 import Foundation
+import Wire
 import os
 
 /// Proactive window-server shield that keeps the person's frontmost app and keyboard undisturbed
@@ -55,7 +56,7 @@ final class FocusShield: Sendable {
         var perPid: [Int32: PidTaps] = [:]
         var watched: [Int32: ContinuousClock.Instant] = [:]
         var frontPID: Int32?
-        var panelToken: Int32?
+        var panels = PanelFocusHistory()
         var windowOwners: [Int32: Int32] = [:]
         var responsibleCache: [Int32: Int32] = [:]
         var names: [Int32: String] = [:]
@@ -114,10 +115,12 @@ final class FocusShield: Sendable {
     private let hostPID = getpid()
     private let shared = OSAllocatedUnfairLock(initialState: Shared())
 
+    var panelFocus: PanelFocusSummary? { shared.withLock { $0.panels.summary } }
+
     /// Updates the user's current ordinary frontmost application.
     func setFrontApp(_ pid: Int32?) {
         shared.withLock {
-            if $0.frontPID != pid { $0.panelToken = nil }
+            if $0.frontPID != pid { $0.panels.invalidate() }
             $0.frontPID = pid
         }
     }
@@ -151,7 +154,7 @@ final class FocusShield: Sendable {
     func clearWatched() {
         let (loop, pids) = shared.withLock { state -> (RunLoopBox?, [Int32]) in
             let pids = Array(state.watched.keys)
-            state.panelToken = nil
+            state.panels.invalidate()
             state.watched.removeAll()
             state.windowOwners.removeAll()
             return (state.runLoop, pids)
@@ -201,7 +204,7 @@ final class FocusShield: Sendable {
                 state.systemNotify = nil
                 state.keyReroute = nil
                 state.perPid.removeAll()
-                state.panelToken = nil
+                state.panels.invalidate()
                 state.watched.removeAll()
                 state.windowOwners.removeAll()
             }
@@ -361,7 +364,7 @@ final class FocusShield: Sendable {
     fileprivate func handleProcessNotification(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             shared.withLock { state in
-                state.panelToken = nil
+                state.panels.invalidate()
                 if let port = state.systemNotify?.port { CGEvent.tapEnable(tap: port, enable: true) }
             }
             return Unmanaged.passUnretained(event)
@@ -370,7 +373,7 @@ final class FocusShield: Sendable {
         let targetPID = Self.fieldTargetPID.map { Int32(event.getIntegerValueField($0)) } ?? -1
         let theftID = Self.fieldFocusTheftID.map { Int32(event.getIntegerValueField($0)) } ?? -1
         let change = subtype == FocusShieldRule.ProcessNotification.keyFocusChanged
-        let (frontPID, watched, _) = activeSnapshot(focusChange: change ? theftID : nil)
+        let (frontPID, watched, _) = activeSnapshot(focusChange: change ? (theftID, targetPID) : nil)
         let action = FocusShieldRule.processNotification(
             subtype: subtype,
             targetPID: targetPID,
@@ -390,7 +393,8 @@ final class FocusShield: Sendable {
                     guard let self else { return (nil, []) }
                     let snapshot = activeSnapshot()
                     return (snapshot.token, snapshot.watched)
-                } release: { token in
+                } release: { [weak self] token in
+                    guard self?.shared.withLock({ $0.panels.confirm(token) }) == true else { return }
                     Self.releaseFocus(token)
                 }
             }
@@ -486,12 +490,14 @@ final class FocusShield: Sendable {
         return Unmanaged.passUnretained(event)
     }
 
-    private func activeSnapshot(focusChange: Int32? = nil) -> (frontPID: Int32?, watched: Set<Int32>, token: Int32?) {
+    private func activeSnapshot(
+        focusChange: (Int32, Int32)? = nil
+    ) -> (frontPID: Int32?, watched: Set<Int32>, token: Int32?) {
         let now = ContinuousClock.now
         return shared.withLock { state in
             let live = Set(state.watched.compactMap { $0.value > now ? $0.key : nil })
-            if let focusChange { state.panelToken = focusChange > 0 ? focusChange : nil }
-            return (state.frontPID, live, state.panelToken)
+            if let (token, target) = focusChange { state.panels.changed(token: token, target: target, at: now) }
+            return (state.frontPID, live, state.panels.token)
         }
     }
 

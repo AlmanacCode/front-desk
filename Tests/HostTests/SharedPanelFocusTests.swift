@@ -43,4 +43,39 @@ struct SharedPanelFocusTests {
         #expect(decide(owner: 200, token: nil) == .ignore)
         #expect(decide(owner: 200, expired: true) == .ignore)
     }
+
+    @Test func countsOnlyCompletedTransfersFromConfirmedBackgroundPanels() {
+        var history = PanelFocusHistory()
+        history.changed(token: 55, target: 300, at: now)
+        history.changed(token: 0, target: 300, at: now + .milliseconds(15))
+        #expect(history.confirm(55) == false)
+        #expect(history.summary == nil)
+
+        history.changed(token: 56, target: 300, at: now)
+        #expect(history.confirm(56) == true)
+        #expect(history.confirm(56) == false)
+        history.changed(token: 0, target: 400, at: now + .milliseconds(70))
+        #expect(history.summary == nil)
+
+        for (token, duration): (Int32, Int) in [(57, 96), (58, 32)] {
+            history.changed(token: token, target: 300, at: now)
+            #expect(history.confirm(token) == true)
+            history.changed(token: 0, target: 300, at: now + .milliseconds(duration))
+        }
+        #expect(history.summary?.count == 2)
+        #expect(history.summary?.lastMilliseconds == 32)
+        #expect(history.summary?.longestMilliseconds == 96)
+    }
+
+    @Test func aSupersededGrantCannotConfirmOrFinishAfterStop() {
+        var history = PanelFocusHistory()
+        history.changed(token: 55, target: 300, at: now)
+        history.changed(token: 56, target: 300, at: now)
+        #expect(history.confirm(55) == false)
+        #expect(history.confirm(56) == true)
+        history.invalidate()
+        history.changed(token: 0, target: 300, at: now + .milliseconds(32))
+        #expect(history.summary == nil)
+        #expect(history.token == nil)
+    }
 }

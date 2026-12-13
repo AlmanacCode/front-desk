@@ -36,6 +36,8 @@ public struct MacAccess: Sendable {
     /// When available the activity witness distinguishes input to sibling windows.
     public var lastUserInputInWindow: (@Sendable (_ window: Window) -> UserInput?)?
     public var frontmostApp: @Sendable () -> Int32?
+    /// Time of the last physical key press, independent of later clicks or scrolling.
+    public var lastKeyDown: @Sendable () -> ContinuousClock.Instant?
     /// The user's last click, scroll or key press in any app, never Front Desk's own.
     public var lastUserInputAnywhere: @Sendable () -> UserInput?
     /// How long since the Mac's hardware last sent input (mouse, trackpad, keyboard), from before
@@ -99,6 +101,7 @@ public struct MacAccess: Sendable {
         onScreenWindows: @escaping @Sendable (Int32) -> Set<Int> = { _ in [] },
         screenProblem: @escaping @Sendable () async -> Problem? = { nil },
         clipboard: Clipboard = .untouched,
+        lastKeyDown: @escaping @Sendable () -> ContinuousClock.Instant? = { nil },
         personIdle: @escaping @Sendable () -> Duration? = { nil },
         unapprovedLaunchPath: @escaping @Sendable (App) async -> String? = { _ in nil },
         lastUserInputInWindow: (@Sendable (Window) -> UserInput?)? = nil,
@@ -127,6 +130,7 @@ public struct MacAccess: Sendable {
         self.modalWindow = modalWindow
         self.windowExists = windowExists
         self.onScreenWindows = onScreenWindows
+        self.lastKeyDown = lastKeyDown
         self.personIdle = personIdle
     }
 

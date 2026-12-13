@@ -55,6 +55,37 @@ struct SessionsTests {
         #expect(await sessions.working.first?.nameTag == "Codex 1")
     }
 
+    @Test func anExitedClientReleasesItsWindowBeforeTheNextSweep() async throws {
+        let exited = claude.process
+        let sessions = Sessions(
+            stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []),
+            alive: { $0 != exited })
+        let window = Window(pid: notes.pid, number: 1, title: "Dispatch")
+        let peer = Window(pid: notes.pid, number: 2, title: "Archive")
+        let helper = Agent(name: "Claude Code", process: ProcessIdentity(pid: 100, startMicroseconds: 3))
+        try await sessions.acquire(notes, window: window, for: claudeThread, agent: claude, at: start)
+        try await sessions.acquire(notes, window: peer, for: claudeThread, agent: helper, at: start)
+        try await sessions.acquire(notes, window: window, for: codexThread, agent: codex, at: start)
+        await #expect(throws: SessionError.windowInUse(app: "Notes", holder: "Claude 1", window: peer.title)) {
+            try await sessions.acquire(notes, window: peer, for: codexThread, agent: codex, at: start)
+        }
+        #expect(await sessions.working.count == 2)
+    }
+
+    @Test func aCallOutlivingItsClientStillOwnsTheWindow() async throws {
+        let sessions = Sessions(
+            stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []),
+            alive: { _ in false })
+        let state = try await sessions.checkOut(claudeThread, agent: claude, at: start)
+        try await sessions.acquire(notes, for: claudeThread, agent: claude, at: start)
+        await #expect(throws: SessionError.windowInUse(app: "Notes", holder: "Claude 1")) {
+            try await sessions.acquire(notes, for: codexThread, agent: codex, at: start)
+        }
+        await sessions.checkIn(claudeThread, state: state, at: start)
+        try await sessions.acquire(notes, for: codexThread, agent: codex, at: start)
+        #expect(await sessions.working.map(\.session) == [codexThread])
+    }
+
     @Test func anAppWithoutAWindowHasOneOwner() async throws {
         let sessions = Sessions(stops: StopSwitch(file: nil, now: start), protection: ProtectedApps(ownBundleIDs: []))
         try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)

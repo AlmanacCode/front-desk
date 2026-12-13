@@ -180,7 +180,8 @@ extension Call {
     ) async throws -> (SessionState.Focus, Revision?) {
         guard var focus = run.state.current else { throw CallError.appNotChosen }
         let finder = AppFinder(engine: engine, mac: mac)
-        let staysInWindow = if exactWindow { true } else { await sessions.sharesApp(focus.app, for: session) }
+        let bound = run.script.boundWindow != nil && run.script.boundWindow == focus.window
+        let staysInWindow = if exactWindow || bound { true } else { await sessions.sharesApp(focus.app, for: session) }
         if !staysInWindow, run.acted || focus.window == nil {
             let finding = clock.now()
             let before = run.windowsBefore[focus.app.pid]
@@ -196,7 +197,7 @@ extension Call {
         }
         // A dialog that blocks the app is what a person sees of it, wherever it opened from: an
         // earlier action, the app itself between calls, or the user.
-        if !exactWindow, let dialog = await mac.modalWindow(focus.app.pid), dialog != focus.window?.number,
+        if !exactWindow, !bound, let dialog = await mac.modalWindow(focus.app.pid), dialog != focus.window?.number,
             let shown = try await finder.appWindows(of: focus.app.pid, deadline: deadline).all
                 .first(where: { $0.window.number == dialog })
         {

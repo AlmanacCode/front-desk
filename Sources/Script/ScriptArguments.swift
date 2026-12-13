@@ -323,9 +323,15 @@ enum ScriptArguments {
         }
 
         private func elementID(_ value: JSONValue?) -> ElementID? {
-            switch value {
+            // AX output is text. A regex capture of a printed ID should work without
+            // an extra conversion. Reject ambiguous keyboard arguments
+            // rather than guessing which argument is the text to send.
+            let raw = value?["id"] ?? value
+            switch raw {
             case .number(let number): return Self.id(number)
-            case .object(let fields): return fields["id"]?.numberValue.flatMap(Self.id)
+            case .string(let digits) where method != "typeText" && method != "pressKey":
+                guard digits.utf8.count <= 12, let id = Int(digits), id >= 0, String(id) == digits else { return nil }
+                return ElementID(id)
             default: return nil
             }
         }

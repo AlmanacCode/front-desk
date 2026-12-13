@@ -198,6 +198,9 @@ extension Call {
         // The window used last closed without the agent seeing it (the app or a script closed
         // it). With no window left, a key or menu goes to the app's menu bar, as it would for an
         // app the agent found windowless; the closed window would only be refused.
+        if let bound = run.script.boundWindow, focus.window == bound, mac.windowExists(bound) == false {
+            throw EngineError.refused(.windowGone)
+        }
         if kind == .keyboard || kind == .menu, let window = focus.window, mac.windowExists(window) == false,
             try await AppFinder(engine: engine, mac: mac).frontWindow(of: focus.app, deadline: engineDeadline) == nil
         {
@@ -380,6 +383,7 @@ extension Call {
         try await checkPlacement(input, focus)
         try await checkTarget(focus)
         if !yielded { try await clearToAct(focus, &run, for: nil, input: input) }
+        if input.mayOpenDialog { try await waitForTypingGap(focus) }
         let queued = try await sessions.beginInput(
             focus, input: input, session: session, agent: agent,
             deadline: deadline, clock: clock,
@@ -511,6 +515,10 @@ extension Call {
             guard deadline.remaining > .zero, connected() else { throw EngineError.appUnavailable }
             guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
             try await checkForNewUserInput(focus, run, input: input)
+        }
+        // A queue, document selection or an accessibility read can span another keystroke.
+        if input.mayOpenDialog, typingGapRemaining > .zero {
+            throw SessionError.userActing(app: focus.app.name, typing: true, appKnown: false)
         }
         do {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)

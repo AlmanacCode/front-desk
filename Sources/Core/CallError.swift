@@ -86,7 +86,8 @@ public enum CallError: Error, Sendable, Equatable {
         case .appNeedsOpen(let app):
             Problem(
                 .appNeedsOpen,
-                detail: "macOS may ask for approval the first time “\(app.name)” opens. Ask the user to open it once.",
+                detail:
+                    "macOS may ask for approval the first time “\(app.name)” opens. Leave it closed until that approval is complete.",
                 context: app.bundleID.map { ["bundle_id": .string($0)] } ?? [:])
         case .appAmbiguous(let name, let choices):
             Problem(
@@ -204,7 +205,7 @@ public enum CallError: Error, Sendable, Equatable {
             Problem(
                 .needsFront,
                 detail: "\(app) brings itself to the front when it opens, so Front Desk did not open it: Front Desk "
-                    + "never brings an app forward. Ask the user to open \(app), then run `computer app \(app)` again.")
+                    + "never brings an app forward. Use an already open alternative or leave this step blocked.")
         case .pointsMiss(let app, .stageStrip):
             Problem(
                 .windowInStageManagerStrip,
@@ -220,7 +221,7 @@ public enum CallError: Error, Sendable, Equatable {
                 .windowNotVisible,
                 detail: "\(app) is hidden or its window is minimised, so \(Self.what(line)) did not run: typing, keys, "
                     + "menus and clicks at a point would have to show it. Use element IDs (click, set, select, action), "
-                    + "or ask the user to show \(app).")
+                    + "or leave this step blocked.")
         case .deadlineReached(let shell, let ran, let total):
             Problem(
                 .deadlineReached,

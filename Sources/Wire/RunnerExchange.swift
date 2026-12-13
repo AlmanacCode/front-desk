@@ -93,7 +93,11 @@ public struct ScriptApp: Sendable, Equatable, Codable {
     /// `ScriptElement.absent` for an app without one.
     public let bundleId: String
 
-    public init(pid: Int32, name: String, bundleId: String) {
+    /// Only an explicit window selection pins the handle. An app name follows the process.
+    public let windowNumber: Int?
+
+    public init(pid: Int32, name: String, bundleId: String, windowNumber: Int? = nil) {
+        self.windowNumber = windowNumber
         self.pid = pid
         self.name = name
         self.bundleId = bundleId

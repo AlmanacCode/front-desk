@@ -74,7 +74,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         if unreadable { model.update(protection, unreadable: true) }
         let sessions = Sessions(
             stops: stops, protection: protection, savedIDs: SavedElementIDs(file: paths.elementIDs),
-            askStart: Int.random(in: 0...0xFFF), alive: { ProcessAncestry.isAlive($0) },
+            askStart: Int.random(in: 0...0xFFF), alive: { ProcessAncestry.mayStillBeRunning($0) },
             running: { ProcessAncestry.isRunning($0) })
         self.stops = stops
         self.sessions = sessions
@@ -120,7 +120,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
             safety: { [tap, keeper] in
                 Doctor.safety(
                     shortcut: shortcut, tap: tap, mac: MacStatus.current(), keyboard: await keeper.state(),
-                    displayAwake: await awake.isHolding)
+                    displayAwake: await awake.isHolding, panelFocus: shield.panelFocus)
             },
             browserProfiles: { [browserDesk] in
                 await browserDesk.connectedProfiles()

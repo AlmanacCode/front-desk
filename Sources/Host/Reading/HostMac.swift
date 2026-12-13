@@ -68,6 +68,10 @@ enum HostMac {
                 Set(WindowList.onScreen().lazy.filter { $0.pid == pid && $0.layer == 0 }.map(\.number))
             },
             clipboard: GeneralPasteboard.clipboard,
+            lastKeyDown: {
+                let keys = LastInputAnywhere.hardwareCounters(for: [.keyDown])
+                return LastInputAnywhere.latestHardware(keys, now: .now)?.at
+            },
             personIdle: {
                 // Hardware input only: agents' events are posted to processes and never reach the
                 // HID system state. Every input event type (C's kCGAnyInputEventType).

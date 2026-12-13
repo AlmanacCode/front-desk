@@ -445,8 +445,7 @@ struct ControlTests {
         #expect(reply.problem?.type == .appProtected)
         #expect(
             reply.problem?.detail
-                == "Agents are not allowed to use Keychain Access, so nothing ran. Do the task another way, or ask "
-                + "the user to do this step.")
+                == "Agents are not allowed to use Keychain Access, so nothing ran. Leave this step blocked.")
         #expect(reply.problem?.exitStatus == 64)
         #expect(await engine.launched.isEmpty)
         let apps = await run([line("apps", .apps)], engine: engine, sessions: sessions)

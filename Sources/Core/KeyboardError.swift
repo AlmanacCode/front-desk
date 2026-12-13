@@ -25,8 +25,7 @@ public enum KeyboardError: Error, Sendable, Equatable {
                     + (sent
                         ? "The command may or may not have run. Run `computer state` and check before you repeat it."
                         : "The command did not run. Keys and text to this window take the user's keyboard, so "
-                            + "Front Desk will not send them: use element IDs (click, set, select), or ask the user "
-                            + "to do this step."),
+                            + "Front Desk will not send them: use element IDs (click, set, select) or leave this step blocked."),
                 effect: sent ? .unknown : .none)
         case .personActed(let app):
             Problem(

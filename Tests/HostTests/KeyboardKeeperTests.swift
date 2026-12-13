@@ -174,7 +174,7 @@ struct KeyboardKeeperTests {
         let ready = EngineStatus(state: .ready, version: "0.63.2", commit: nil)
         for (state, line) in [
             (KeyboardState.yours, "✓ Keyboard: yours"),
-            (.elsewhere, "! Keyboard: key presses go to a window other than the app in front."),
+            (.elsewhere, "! Keyboard: a panel or another window has focus. Pause keyboard input until focus returns."),
             (.partlyWatched, "! Keyboard: yours, but macOS does not say which window gets key presses"),
         ] {
             let safety = SafetyStatus(

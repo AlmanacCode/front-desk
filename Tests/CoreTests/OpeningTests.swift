@@ -7,7 +7,7 @@ import Wire
 @testable import Core
 
 /// An app that is not running is opened behind the person's app, unless it brings itself to the
-/// front when it opens: then nothing opens it, and the agent is told to ask the person.
+/// front when it opens: then nothing opens it, and other work can proceed.
 struct OpeningTests {
     private let slack = App(
         pid: App.notRunning, name: "Slack", bundleID: "com.tinyspeck.slackmacgap", path: "/Applications/Slack.app")
@@ -42,7 +42,7 @@ struct OpeningTests {
         #expect(
             problem.detail
                 == "Slack brings itself to the front when it opens, so Front Desk did not open it: Front Desk never "
-                + "brings an app forward. Ask the user to open Slack, then run `computer app Slack` again.")
+                + "brings an app forward. Use an already open alternative or leave this step blocked.")
     }
 
     @Test func anyOtherAppIsOpenedBehindThePerson() async throws {

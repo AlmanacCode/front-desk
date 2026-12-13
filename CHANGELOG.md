@@ -6,6 +6,20 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+### Changed
+
+- A JavaScript handle selected by document title stays on that window when another document in the same app is selected. Use `app.window(title)` to change the target explicitly. Element IDs from sibling documents are rejected.
+- Native file menu commands and common dialog shortcuts now yield during typing. Quiet sessions get alternatives for blocked steps without routine requests for help.
+
+### Added
+
+- Native controls accept decimal element IDs captured as strings. Keyboard methods still require numeric IDs.
+- `computer doctor` reports confirmed background panel transfers since launch, including the latest and longest duration.
+
+### Fixed
+
+- A new agent can take a window as soon as the previous owner exits and its call finishes, without waiting for periodic cleanup.
+
 ## [0.3.0] - 2026-12-12
 
 ### Updating

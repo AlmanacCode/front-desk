@@ -9,6 +9,26 @@
 /// input waits for the person to let go, for at most `Timing.heldModifierWait`, and then stops
 /// with `user_acting`; the agent runs it again.
 extension Call {
+    var typingGapRemaining: Duration {
+        guard let last = mac.lastKeyDown() else { return .zero }
+        return last + Timing.dialogTypingGap - clock.now()
+    }
+
+    /// Only delay commands likely to open a panel. Wait before taking an input turn so
+    /// another window is free to work, and let normal target checks run after the wait.
+    func waitForTypingGap(_ focus: SessionState.Focus) async throws {
+        let until = clock.now() + min(Timing.heldModifierWait, deadline.remaining - Timing.lineReserve)
+        while true {
+            let remaining = typingGapRemaining
+            guard remaining > .zero else { return }
+            guard connected(), clock.now() + remaining <= until else {
+                throw SessionError.userActing(app: focus.app.name, typing: true, appKnown: false)
+            }
+            guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
+            try await clock.sleep(min(remaining, Timing.userPoll))
+        }
+    }
+
     func waitWhileModifiersHeld(_ focus: SessionState.Focus) async throws {
         guard mac.macState().modifiersHeld else { return }
         let until = clock.now() + min(Timing.heldModifierWait, deadline.remaining - Timing.lineReserve)

@@ -58,7 +58,27 @@ JPEG bytes in a `Uint8Array` and emits an image block. `getAXStateAndScreenshot(
 returns both. JS calls are synchronous and also work with `await`. Command errors
 carry a short `.type` such as `element_gone`.
 
+A document title binds a handle to that window. For example, after
+`const a = cua.getApp("First.pdf")` and `const b = cua.getApp("Second.pdf")`,
+`a.menu("File > Export…")` still targets First.pdf. A successful
+`a.window(title)` changes only that handle. Do not reuse a sibling's element IDs.
+When a window closes, select another window explicitly. An app selected by
+process or app name can still follow newly opened windows.
+
+Native element arguments accept canonical decimal strings from the tree,
+such as `app.setValue("44", "0012")`. The value stays text. Use numeric IDs
+for `typeText` and `pressKey` to distinguish the target from the text or key.
+
 The compatibility surface covers macOS app operations. `click` and `scroll`
 accept element IDs or screenshot pixel pairs. `typeText` and `pressKey` can use
 the current focus or an explicit element ID. Positive press durations and browser
 tabs are outside this surface.
+
+## Keyboard diagnostics
+
+`computer --json doctor` reports current keyboard ownership in `safety.keyboard`.
+If Front Desk has confirmed a completed transfer to a watched background
+app's shared panel, `safety.panelFocus` also reports `count`, `lastMilliseconds`
+and `longestMilliseconds` since this host launched. The durations measure
+the interval between notifications. They do not say whether a key was typed.
+An absent summary means no completed transfer was confirmed.

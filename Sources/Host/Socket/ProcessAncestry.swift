@@ -71,8 +71,19 @@ enum ProcessAncestry {
 
     /// Whether the process still runs: the same pid with the same start time.
     static func isAlive(_ process: ProcessIdentity) -> Bool {
-        guard let info = bsdInfo(process.pid) else { return false }
+        matchesIdentity(process) == true
+    }
+
+    private static func matchesIdentity(_ process: ProcessIdentity) -> Bool? {
+        guard let info = bsdInfo(process.pid) else { return nil }
         return Int64(info.pbi_start_tvsec) * 1_000_000 + Int64(info.pbi_start_tvusec) == process.startMicroseconds
+    }
+
+    /// A failed process read is not proof that a window is free. Keep the hold on
+    /// ambiguous errors. Caller verification still needs a positive identity match.
+    static func mayStillBeRunning(_ process: ProcessIdentity) -> Bool {
+        if let matches = matchesIdentity(process) { return matches }
+        return process.pid > 0 && (kill(process.pid, 0) == 0 || errno != ESRCH)
     }
 
     /// Whether any process has this pid now: an app's, for a session holding it.

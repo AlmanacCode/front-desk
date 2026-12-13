@@ -123,6 +123,20 @@ extension EngineInput {
         }
     }
 
+    /// Native menus conventionally mark commands requiring more input with an ellipsis.
+    /// Open, Save (including a new document) and Print can also summon a panel by shortcut.
+    var mayOpenDialog: Bool {
+        switch self {
+        case .menu(let path):
+            guard let item = path.last else { return false }
+            return item.hasSuffix("…") || item.hasSuffix("...") || item == "Save"
+        case .key(let chord), .keyAt(_, let chord):
+            return chord.modifiers.contains(.command)
+                && [.character("o"), .character("s"), .character("p")].contains(chord.key)
+        default: return false
+        }
+    }
+
     /// Does the input use the app's single keyboard responder? AX insert does not post keys.
     public var usesAppKeyboard: Bool {
         switch self {

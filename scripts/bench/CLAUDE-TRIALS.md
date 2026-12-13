@@ -304,6 +304,63 @@ pages). All ran Export once with no activation or handoff request. Four of
 monitor recorded transfers in all 20, ranging from 36 to 113 ms. Passing
 the artifact checks does not establish uninterrupted typing.
 
+## Preview keyboard transfers and document handles, December 13
+
+Signed local Dev builds on macOS 14.6 used two disposable four-page PDFs.
+The first three pages matched, and only the final carton counts differed
+(350 and 351). Each export had a unique name. Claude used only MCP js.
+These were warm windows. During a separate fixture setup, Preview briefly
+activated when both files opened. The first direct File > Export… was
+refused without delivery. Preview showed disabled “Export As…” instead.
+Reselecting page one did not help. Moving to page two and back restored
+the menu. The launch and first refusal are excluded from the warm results.
+
+A read-only reproduction bound A and then B in one JS session. Reading
+A, B, A returned B, B, B. After the change all eight reads matched across
+explicit title selection, independent window switches and silent bindings.
+A document handle now remembers its window even when the title changes.
+In another trial a fresh MCP client could act 311 ms after a Claude trial
+returned. Ending a connection while its named agent still ran correctly
+kept the window reserved.
+
+| Claude workflow | Correct exports | Median per session (s) | Peak Dev footprint (MiB) | Keyboard exceptions |
+| --- | ---: | ---: | ---: | ---: |
+| Alternate one document per session | 20/20 | 13.604 | 151.1 | 2/538 |
+| Use a field ID captured as text | 20/20 | 14.449 | 105.6 | 1/579 |
+| Keep both handles and export both | 16/16 | 18.426 | 89.6 | 1/285 |
+| Repeat after separating pending observations | 20/20 | 18.503 | 89.1 | 2/351 |
+
+Three first-group sessions needed another call after passing a quoted ID.
+All 20 text captures worked directly on the next build. One agent tried
+to select the export sheet as a separate window, received a refusal and
+continued on the document. The doctor count rose by one on every export.
+Compared with the independent notification monitor, the median absolute
+duration difference was 0.7 ms and the largest difference was 15.4 ms.
+
+Every warm export still moved keyboard focus briefly. In nine earlier
+probes the shared helper gave no usable window or activation notification
+that identified its client before the grant. The guard waits for a 350 ms
+gap before likely dialog commands and checks again before dispatch.
+Tests used simulated key timing. No physical typing was injected, so
+uninterrupted typing remains unproven. Five-second footprint samples cover
+Dev processes only. Host restarts and different counts of idle workers
+make the memory figures unsuitable for inferring savings.
+
+Across these 58 Claude sessions, pypdf and PDFKit verified all 76 exports.
+All 304 pages rendered identically to their respective sources. There were
+no takeover requests or observed activations during the scored runs. The
+76 transfers lasted 35.5–103.5 ms (median 49 ms). On the instrumented builds
+the doctor count matched all 56 transfers. The first group had three idle
+JavaScript workers alongside the active one.
+
+On the final build 150 alternating MCP reads matched both title and count
+(median 35.2 ms, p95 38.8 ms). A click and a menu using a sibling's ID
+both failed before delivery. A stale handle returned `window_not_open` after
+close and the other document remained intact. Both close commands reported
+`app_not_responding` despite the windows disappearing. Independent reads
+confirmed each closure without a second click. Fix the post-action read
+without making an unrelated window stand in for a closed document.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.

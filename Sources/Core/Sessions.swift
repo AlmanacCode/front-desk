@@ -146,14 +146,31 @@ public actor Sessions {
         let exclusive = inputTurns.values.compactMap { turn in
             turn.owner != session && turn.active?.overlaps(hold) == true ? turn.owner : nil
         }.min { $0.rawValue < $1.rawValue }
-        let holder =
-            exclusive
-            ?? records.keys.filter { key in
-                key != session && records[key]?.users.keys.contains(where: { $0.overlaps(hold) }) == true
-            }.min { $0.rawValue < $1.rawValue }
+        let holder = exclusive ?? conflictingSession(hold, excluding: session)
         guard let holder, let record = records[holder] else { return nil }
         return .windowInUse(
             app: app.name, holder: record.state.nameTag ?? record.agent.name, window: hold.window?.title)
+    }
+
+    /// A short-lived MCP client can exit between two inputs, before the next sweep.
+    /// Check only actual conflicts. Never evict an in-flight call, even if its caller died.
+    private func conflictingSession(_ hold: Hold, excluding session: SessionKey) -> SessionKey? {
+        let conflicts = records.keys.filter { key in
+            key != session && records[key]?.users.keys.contains(where: { $0.overlaps(hold) }) == true
+        }
+        for key in conflicts.sorted(by: { $0.rawValue < $1.rawValue }) {
+            guard let record = records[key] else { continue }
+            if record.busy { return key }
+            let callers = record.users.filter { $0.key.overlaps(hold) }.values
+            releaseExited(key, users: Set(callers.joined()))
+            if records[key]?.users.keys.contains(where: { $0.overlaps(hold) }) == true { return key }
+        }
+        return nil
+    }
+
+    private func releaseExited(_ key: SessionKey, users: Set<ProcessIdentity>) {
+        let exited = users.filter { !alive($0) }
+        if !exited.isEmpty { release(key, leaving: exited) }
     }
 
     /// Takes a turn per app before preparing or sending any input. Ownership is checked after
@@ -402,8 +419,7 @@ public actor Sessions {
                 if Log.timingEnabled { Log.timing.info("Presence idle release") }
                 release(key)
             } else {
-                let exited = Set(record.users.values.joined().filter { !alive($0) })
-                if !exited.isEmpty { release(key, leaving: exited) }
+                releaseExited(key, users: Set(record.users.values.joined()))
                 let quit = Set(record.apps.map(\.pid).filter { !running($0) })
                 if !quit.isEmpty { release(key, only: quit) }
             }

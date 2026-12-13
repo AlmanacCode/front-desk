@@ -14,13 +14,16 @@ struct HeldModifierTests {
     private let agent = Agent(name: "Claude Code", process: ProcessIdentity(pid: 100, startMicroseconds: 1))
     private let session = SessionKey("claude:held")
 
-    private func call(_ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions, mac: MacAccess) -> Call {
+    private func call(
+        _ lines: [BatchLine], engine: ScriptedEngine, sessions: Sessions, mac: MacAccess, clock: CallClock = .continuous
+    ) -> Call {
         Call(
             session: session, agent: agent,
             request: RunRequest(
                 session: session, shell: .claudeCode, deadline: Deadline(fromNow: .seconds(30)), lines: lines),
             engine: engine, sessions: sessions, mac: mac, instructions: AppInstructions(texts: [:]),
-            files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")))
+            files: SessionFiles(folder: FileManager.default.temporaryDirectory.appending(path: "cu-tests-\(UUID())")),
+            clock: clock)
     }
 
     private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
@@ -62,5 +65,49 @@ struct HeldModifierTests {
         ).run()
         #expect(reply.problem?.type == .userActing)
         #expect(await engine.inputs.count == before)
+    }
+
+    @Test func dialogCommandsYieldToTypingButOrdinaryWorkDoesNot() async {
+        let clock = ManualClock()
+        let (engine, sessions, original) = await setUp(held: OSAllocatedUnfairLock(initialState: false))
+        var mac = original
+        mac.lastKeyDown = { clock.start }
+        let export = line("menu File > Export…", .menu(path: ["File", "Export…"]))
+        let edit = line("menu Edit > Select All", .menu(path: ["Edit", "Select All"]))
+        let first = await call([edit], engine: engine, sessions: sessions, mac: mac, clock: clock.clock).run()
+        #expect(first.problem == nil)
+        #expect(clock.now == clock.start)
+        let second = await call([export], engine: engine, sessions: sessions, mac: mac, clock: clock.clock).run()
+        #expect(second.problem == nil)
+        #expect(clock.now - clock.start == Timing.dialogTypingGap)
+        #expect(await engine.inputs == [.menu(["Edit", "Select All"]), .menu(["File", "Export…"])])
+    }
+
+    @Test func aNewKeyDuringMenuPreparationPreventsDelivery() async {
+        let clock = ManualClock()
+        let (engine, sessions, original) = await setUp(held: OSAllocatedUnfairLock(initialState: false))
+        var mac = original
+        let key = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+        mac.lastKeyDown = { key.withLock { $0 } }
+        mac.prepareMenu = { _, _ in
+            key.withLock { $0 = clock.now }
+            return true
+        }
+        let export = line("menu File > Export...", .menu(path: ["File", "Export..."]))
+        let reply = await call([export], engine: engine, sessions: sessions, mac: mac, clock: clock.clock).run()
+        #expect(reply.problem?.type == .userActing)
+        #expect(await engine.inputs.isEmpty)
+    }
+
+    @Test func sustainedTypingDefersOpenWithoutWaitingIndefinitely() async {
+        let clock = ManualClock()
+        let (engine, sessions, original) = await setUp(held: OSAllocatedUnfairLock(initialState: false))
+        var mac = original
+        mac.lastKeyDown = { clock.now }
+        let open = line("key super+o", .key(chords: [KeyChord(modifiers: [.command], key: .character("o"))]))
+        let reply = await call([open], engine: engine, sessions: sessions, mac: mac, clock: clock.clock).run()
+        #expect(reply.problem?.type == .userActing)
+        #expect(clock.now - clock.start <= Timing.heldModifierWait)
+        #expect(await engine.inputs.isEmpty)
     }
 }

@@ -8,17 +8,20 @@ public import Wire
 struct ScriptProgress: Sendable {
     /// What the code and its calls printed, in order.
     var printed: [String] = []
+    /// A title-bound handle cannot follow a sibling, even after a menu action.
+    var boundWindow: Window?
     /// Last complete read in this evaluation only. Consumed by the very next operation.
     var lastRead: (window: Window, at: ContinuousClock.Instant)?
     var images: [ScriptImage] = []
     var imageBytes = 0
-    /// Apps acted on since their state was last printed, in the order first acted on, each at the
-    /// window it was acted on in. Their state is printed after the code.
-    var acted: [SessionState.Focus] = []
+    /// Reading another document in the same process cannot consume a pending observation.
+    /// App-wide handles still follow the app when a command opens a new window.
+    typealias Observation = (focus: SessionState.Focus, bound: Window?)
+    var acted: [Observation] = []
     /// The actions that ran, in command form.
     var actions: [Action] = []
     /// An app a failed call left in a state the agent must see (an element gone, the app changed).
-    var failedFocus: SessionState.Focus?
+    var failedFocus: Observation?
     /// When each app's state was printed during the call, by pid. It counts as the agent's output
     /// only once the call returns: the model sees nothing before then, so the user's input after
     /// the previous call still makes the code's next action on that app refuse.
@@ -62,6 +65,7 @@ extension Call {
             case .command(let command, _), .targeted(let command, _): command
             default: nil
             }
+        run.script.boundWindow = nil
         let previous = run.script.lastRead
         run.script.lastRead = nil
         run.finalObservation = nil
@@ -102,9 +106,12 @@ extension Call {
                     case (.targeted(_, let id), _), (_, .click(.element(let id), _)), (_, .set(let id, _)),
                         (_, .scroll(.element(let id), _, _)), (_, .select(let id, _, _)), (_, .action(let id, _)):
                         id
+                    case (_, .menu(let path)): Self.menuOpener(path)
                     default: nil
                     }
-                if let id, let window = run.state.issuedIn[id], window.pid != app.pid {
+                if let id, let window = run.state.issuedIn[id],
+                    window.pid != app.pid || (app.windowNumber != nil && window.number != app.windowNumber)
+                {
                     throw CallError.elementUnknown(id: id)
                 }
             }
@@ -136,7 +143,9 @@ extension Call {
             if problem.type == .outcomeUnknown {
                 await sessions.note(.mayNotHaveRun, app: run.state.current?.app.name, session: session)
             }
-            if Self.showsStateAfter.contains(problem.type) { run.script.failedFocus = run.state.current }
+            if Self.showsStateAfter.contains(problem.type), let focus = run.state.current {
+                run.script.failedFocus = (focus, run.script.boundWindow)
+            }
             failure = problem
             return .failed(problem: problem)
         }
@@ -184,14 +193,15 @@ extension Call {
         var focuses = run.script.acted
         let failedFocus = run.script.failedFocus
         if let problem, Self.showsStateAfter.contains(problem.type), let failedFocus {
-            focuses.removeAll { $0.app.pid == failedFocus.app.pid }
+            focuses.removeAll { $0.focus.app.pid == failedFocus.focus.app.pid && $0.bound == failedFocus.bound }
             focuses.append(failedFocus)
         }
         var tail: [String] = []
-        for focus in focuses {
+        for (focus, bound) in focuses {
+            run.script.boundWindow = bound
             run.state.current = focus
             do {
-                let exact = problem?.type == .outcomeUnknown && focus == failedFocus
+                let exact = problem?.type == .outcomeUnknown && focus == failedFocus?.focus
                 tail.append(try await printState(&run, full: false, exactWindow: exact))
             } catch {
                 Log.sessions.error(
@@ -231,16 +241,25 @@ extension Call {
 
     /// Problems whose output shows the app's state, so the agent can decide again from it.
     private static let showsStateAfter: Set<ProblemType> = [
-        .elementGone, .elementCovered, .appChanged, .outcomeUnknown, .deadlineReached,
+        .elementGone, .elementCovered, .appChanged, .outcomeUnknown, .deadlineReached, .menuNotFound,
     ]
 
-    /// Points the call at an app object's app, at the window used last in it.
+    /// An app handle follows the last window in its process. A document handle always
+    /// returns to the exact window previously selected, even if its title has changed.
     private func focus(on app: ScriptApp, _ run: inout Progress) async throws {
         guard let known = run.state.lastFocus[app.pid], known.app.name == app.name,
             known.app.bundleID ?? ScriptElement.absent == app.bundleId
         else { throw CallError.appNotChosen }
-        try await checkTarget(known)
-        run.state.current = known
+        var focus = known
+        if let number = app.windowNumber {
+            let key = Window(pid: app.pid, number: number, title: nil)
+            guard let index = run.state.scriptWindows.firstIndex(of: key) else { throw CallError.appNotChosen }
+            let window = run.state.revisions[key]?.window ?? run.state.scriptWindows[index]
+            run.script.boundWindow = window
+            focus = SessionState.Focus(app: known.app, window: window)
+        }
+        try await checkTarget(focus)
+        run.state.current = focus
     }
 
     private func answer(_ operation: ScriptOperation, _ run: inout Progress) async throws -> ScriptAnswer {
@@ -316,24 +335,29 @@ extension Call {
     ) async throws -> ScriptAnswer {
         switch command {
         case .app:
-            try await note(perform(command, line: nil, &run), &run)
+            try await note(perform(command, line: nil, &run, boundToProcess: true), &run)
             let focus = try currentFocus(run)
             if emit {
                 run.script.printed.append(contentsOf: run.notes)
                 run.script.printed.append(try await printState(&run, full: true))
             }
             run.notes = []
+            if let window = run.script.boundWindow { run.state.scriptWindows.update(with: window) }
             let app = ScriptApp(
-                pid: focus.app.pid, name: focus.app.name, bundleId: focus.app.bundleID ?? ScriptElement.absent)
+                pid: focus.app.pid, name: focus.app.name, bundleId: focus.app.bundleID ?? ScriptElement.absent,
+                windowNumber: run.script.boundWindow?.number)
             return .done(value: .app(app: app), printed: false)
         case .window:
             // A script's app handle stays bound to the process it was created for.
             try await note(perform(command, line: nil, &run, boundToProcess: true), &run)
             let focus = try currentFocus(run)
+            let window = try focus.openWindow()
+            run.script.boundWindow = window
             let text = try await printState(
                 &run, full: focus.window.map { run.state.baselines[$0] == nil } ?? true, commit: emit)
             if emit { run.script.printed.append(text) }
-            return .done(value: .text(text: text), printed: emit)
+            run.state.scriptWindows.update(with: window)
+            return .done(value: .json(value: .number(Double(window.number)), text: text), printed: emit)
         case .state(let full, let screenshot):
             _ = try currentFocus(run)
             let text = try await printState(
@@ -363,10 +387,12 @@ extension Call {
             run.notes = []
             guard let focus = run.state.current else { return .done(value: .none, printed: false) }
             run.script.actions.append(ScriptProgress.Action(line: command.line, app: focus.app.name))
-            if let index = run.script.acted.firstIndex(where: { $0.app.pid == focus.app.pid }) {
-                run.script.acted[index] = focus
+            let bound = run.script.boundWindow
+            if let index = run.script.acted.firstIndex(where: { $0.focus.app.pid == focus.app.pid && $0.bound == bound }
+            ) {
+                run.script.acted[index] = (focus, bound)
             } else {
-                run.script.acted.append(focus)
+                run.script.acted.append((focus, bound))
             }
             return .done(value: .none, printed: false)
         case .wait, .ask:
@@ -417,7 +443,8 @@ extension Call {
         commit: Bool = true, exactWindow: Bool = false
     ) async throws -> String {
         let pid = run.state.current?.app.pid
-        run.acted = run.script.acted.contains { $0.app.pid == pid }
+        let bound = run.script.boundWindow
+        run.acted = run.script.acted.contains { $0.focus.app.pid == pid && $0.bound == bound }
         run.printFull = full
         run.repeatInstructions = instructionsAgain
         run.screenshotWithState = screenshot
@@ -429,7 +456,7 @@ extension Call {
         let held = pid.map { (run.state.lastOutput[$0], run.state.released.contains($0)) }
         let text = try await stateText(&run, commit: commit, exactWindow: exactWindow)
         if commit, let pid, let held {
-            run.script.acted.removeAll { $0.app.pid == pid }
+            run.script.acted.removeAll { $0.focus.app.pid == pid && $0.bound == bound }
             run.script.shown[pid] = run.state.lastOutput[pid]
             run.state.lastOutput[pid] = held.0
             if held.1 { run.state.released.insert(pid) }

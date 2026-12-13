@@ -72,13 +72,16 @@ public struct SafetyStatus: Sendable, Equatable, Codable {
     public let screen: ScreenState
     /// Where the user's key presses go, and whether Front Desk can tell.
     public let keyboard: KeyboardState
+    /// Completed shared-panel focus transfers attributed to watched background apps since launch.
+    /// Absence means none confirmed. It does not guarantee that focus never moved.
+    public let panelFocus: PanelFocusSummary?
     /// Whether Front Desk is keeping the display on now, as it does while an agent works in an app,
     /// so an unattended Mac does not lock part way through a task.
     public let displayAwake: Bool
 
     public init(
         stopShortcut: StopShortcutState, activity: UserActivityState, secureInput: Bool, secureInputHolder: String?,
-        screen: ScreenState, keyboard: KeyboardState, displayAwake: Bool
+        screen: ScreenState, keyboard: KeyboardState, displayAwake: Bool, panelFocus: PanelFocusSummary? = nil
     ) {
         self.stopShortcut = stopShortcut
         self.activity = activity
@@ -86,7 +89,21 @@ public struct SafetyStatus: Sendable, Equatable, Codable {
         self.secureInputHolder = secureInputHolder
         self.screen = screen
         self.keyboard = keyboard
+        self.panelFocus = panelFocus
         self.displayAwake = displayAwake
+    }
+}
+
+/// Durations between window-server notifications, independent of the current keyboard state.
+public struct PanelFocusSummary: Sendable, Equatable, Codable {
+    public let count: Int
+    public let lastMilliseconds: Int
+    public let longestMilliseconds: Int
+
+    public init(count: Int, lastMilliseconds: Int, longestMilliseconds: Int) {
+        self.count = count
+        self.lastMilliseconds = lastMilliseconds
+        self.longestMilliseconds = longestMilliseconds
     }
 }
 

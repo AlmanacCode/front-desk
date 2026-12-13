@@ -81,7 +81,11 @@ enum Prelude {
                 if (answer.printed) printedValues.add(shot);
                 return shot;
               },
-              window: (title, options) => printedText(on('window', title, options)),
+              window: (title, options) => {
+                const answer = on('window', title, options);
+                identity.windowNumber = answer.data;
+                return printedText(answer);
+              },
               windows: () => on('windows').titles,
               click: (target, options) => { on('click', target, options); },
               set: (target, text) => { on('set', target, text); },

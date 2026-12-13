@@ -134,6 +134,10 @@ public enum Timing {
     /// someone at work, and the agent is told to run its command again.
     public static let heldModifierWait: Duration = .seconds(2)
 
+    /// A shared file panel can redirect keys for several frames before macOS identifies its
+    /// owner. Leave a gap longer than the measured 36–113 ms transfers and a typical inter-key gap.
+    public static let dialogTypingGap: Duration = .milliseconds(350)
+
     /// 1 s: after an input that copies, how long the app is given to write the clipboard before the
     /// person's is put back. Apps write it while handling the event, within milliseconds.
     public static let copyLands: Duration = .seconds(1)

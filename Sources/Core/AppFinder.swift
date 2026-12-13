@@ -19,7 +19,7 @@ public struct AppFinder: Sendable {
     public func app(
         named name: String, deadline: Deadline, canRead: @Sendable (App) async -> Bool = { _ in true },
         vet: @Sendable (App) async throws -> Void
-    ) async throws -> (app: App, launched: Bool, window: Window?) {
+    ) async throws -> (app: App, launched: Bool, window: Window?, byTitle: Bool) {
         let running = await mac.runningApps()
         let pid = Int32(name.hasPrefix("pid:") ? String(name.dropFirst(4)) : name)
         if let pid, pid > 0 {
@@ -29,7 +29,7 @@ public struct AppFinder: Sendable {
                 }
             guard let app = listed.first else { throw CallError.appNotFound(name: name) }
             try await vet(app)
-            return (app, false, nil)
+            return (app, false, nil, false)
         }
         if name.hasPrefix("/") {
             let path = URL(filePath: name).resolvingSymlinksInPath().standardizedFileURL
@@ -54,7 +54,7 @@ public struct AppFinder: Sendable {
         if candidates.count == 1, let app = candidates.first {
             try await vet(app)
             if let window = try await frontWindow(of: app, deadline: deadline) {
-                return (app, false, window)
+                return (app, false, window, false)
             }
         }
         let catalog = try await catalog(running: running, deadline: deadline)
@@ -71,14 +71,14 @@ public struct AppFinder: Sendable {
                     try await vet(app)
                     do {
                         if let window = try await frontWindow(of: app, deadline: deadline) {
-                            return (app, false, window)
+                            return (app, false, window, false)
                         }
                     } catch EngineError.refused(.appGone) {
                         continue
                     }
                 }
             }
-            return (first, false, nil)
+            return (first, false, nil, false)
         }
 
         let windows = try await titledWindows(
@@ -89,17 +89,17 @@ public struct AppFinder: Sendable {
             throw CallError.appAmbiguous(name: name, choices: matches.map { "pid:\($0.pid)" })
         }
         try await vet(app)
-        return (app, false, window)
+        return (app, false, window, true)
     }
 
-    private func open(_ app: App) async throws -> (app: App, launched: Bool, window: Window?) {
-        if app.isRunning { return (app, false, nil) }
+    private func open(_ app: App) async throws -> (app: App, launched: Bool, window: Window?, byTitle: Bool) {
+        if app.isRunning { return (app, false, nil, false) }
         if let unapprovedPath = await mac.unapprovedLaunchPath(app) {
             throw CallError.appNeedsOpen(
                 App(pid: app.pid, name: app.name, bundleID: app.bundleID, path: unapprovedPath))
         }
         if await mac.opensInFront(app) { throw CallError.opensInFront(app: app.name) }
-        return (try await mac.launch(app), true, nil)
+        return (try await mac.launch(app), true, nil, false)
     }
 
     func catalog(deadline: Deadline) async throws -> [App] {

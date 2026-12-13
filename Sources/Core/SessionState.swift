@@ -24,6 +24,8 @@ public struct SessionState: Sendable {
     }
     /// The window used last in each app, by pid: where code's app objects each go back to.
     public var lastFocus: [Int32: Focus] = [:]
+    /// Windows explicitly selected by JavaScript, including handles created without printing a tree.
+    var scriptWindows: Set<Window> = []
     /// Apps whose instructions this session has been given, by bundle ID.
     public var instructed: Set<String> = []
     /// The name the agent cursor wears for this session, unique among live sessions.
