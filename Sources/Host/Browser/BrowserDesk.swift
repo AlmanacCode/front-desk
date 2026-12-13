@@ -14,7 +14,7 @@ enum BrowserCallContext {
     static var remainingBudgetMs: Int? {
         guard let deadline else { return nil }
         let rawMs = Int((deadline.remaining.timeInterval * 1000).rounded(.down))
-        return max(500, rawMs - 500)
+        return max(1, rawMs - min(500, rawMs / 10))
     }
 }
 
@@ -110,6 +110,7 @@ actor BrowserDesk {
     }
 
     struct PendingRPC {
+        let method: String
         let profileKey: String
         let continuation: CheckedContinuation<Result<JSONValue, Problem>, Never>
         var timeout: Task<Void, Never>?
@@ -168,9 +169,7 @@ actor BrowserDesk {
             }
         }
         links.removeValue(forKey: key)
-        failPendingRPCs(
-            forProfile: key,
-            with: Problem(.appNotFound, detail: "That browser profile disconnected."))
+        failPendingRPCs(forProfile: key)
         client.close()
     }
 
@@ -226,12 +225,27 @@ actor BrowserDesk {
 
         if case .number(let rawID) = dict["id"] {
             let reqID = Int(rawID)
-            guard let entry = pending.removeValue(forKey: reqID) else { return }
+            guard pending[reqID]?.profileKey == profileKey,
+                let entry = pending.removeValue(forKey: reqID)
+            else { return }
             entry.timeout?.cancel()
             if case .string(let message) = dict["error"] {
-                entry.continuation.resume(returning: .failure(Problem(.internalError, detail: message)))
+                let type: ProblemType =
+                    switch dict["errorName"]?.stringValue {
+                    case "TimeoutError": .deadlineReached
+                    case "AbortError": .userActing
+                    default: .internalError
+                    }
+                entry.continuation.resume(
+                    returning: .failure(Problem(type, detail: message, effect: Self.interruptedEffect(entry.method))))
+            } else if let result = dict["result"] {
+                entry.continuation.resume(returning: .success(result))
             } else {
-                entry.continuation.resume(returning: .success(dict["result"] ?? .null))
+                entry.continuation.resume(
+                    returning: .failure(
+                        Problem(
+                            .internalError, detail: "The browser sent an incomplete reply. Check the tab.",
+                            effect: Self.interruptedEffect(entry.method))))
             }
             return
         }
@@ -288,10 +302,20 @@ actor BrowserDesk {
     func sendRPC(to profileKey: String, method: String, params: JSONValue) async -> Result<JSONValue, Problem> {
         let deadline = BrowserCallContext.deadline
         if let deadline, deadline.remaining <= .zero {
-            return .failure(Self.rpcTimedOut(method: method))
+            return .failure(Problem(.deadlineReached, detail: "The command expired before it reached the browser."))
         }
         guard let link = links[profileKey] else {
             return .failure(Problem(.appNotFound, detail: "That browser profile disconnected."))
+        }
+        if Self.interruptedEffect(method) != .none,
+            !["tab.detach", "tab.attach", "tabs.focus"].contains(method),
+            let tab = intField(params, "tabId"),
+            let active = sessionTabs.values.first(where: {
+                $0.profileID == profileKey && $0.tabID == tab && $0.userActed
+            }),
+            let problem = checkYielded(active)?.problem
+        {
+            return .failure(problem)
         }
         let id = nextRequestID
         nextRequestID += 1
@@ -322,7 +346,8 @@ actor BrowserDesk {
                     await self?.expirePendingRPC(id: id, method: method)
                 }
             }
-            pending[id] = PendingRPC(profileKey: profileKey, continuation: continuation, timeout: timeoutTask)
+            pending[id] = PendingRPC(
+                method: method, profileKey: profileKey, continuation: continuation, timeout: timeoutTask)
         }
     }
 
@@ -332,20 +357,30 @@ actor BrowserDesk {
         entry.continuation.resume(returning: .failure(Self.rpcTimedOut(method: method)))
     }
 
-    private func failPendingRPCs(forProfile profileKey: String, with problem: Problem) {
+    private func failPendingRPCs(forProfile profileKey: String) {
         let matchingIDs = pending.compactMap { $0.value.profileKey == profileKey ? $0.key : nil }
         for id in matchingIDs {
             guard let entry = pending.removeValue(forKey: id) else { continue }
             entry.timeout?.cancel()
+            let effect = Self.interruptedEffect(entry.method)
+            let problem = Problem(
+                effect == .none ? .appNotFound : .outcomeUnknown,
+                detail: "The browser disconnected. Check the tab before repeating the command.", effect: effect)
             entry.continuation.resume(returning: .failure(problem))
         }
     }
 
+    private static func interruptedEffect(_ method: String) -> Problem.Effect {
+        switch method {
+        case "tabs.list", "tab.state", "tab.read", "tab.screenshot", "tab.network", "tab.readSelection",
+            "tab.webmcp.list":
+            .none
+        default: .unknown
+        }
+    }
+
     private static func rpcTimedOut(method: String) -> Problem {
-        let readOnly =
-            method == "tabs.list" || method == "tab.state" || method == "tab.read"
-            || method == "tab.screenshot" || method == "tab.network" || method == "tab.selection"
-            || method == "tab.webmcp.list"
+        let readOnly = interruptedEffect(method) == .none
         return Problem(
             .deadlineReached,
             detail: readOnly
@@ -369,18 +404,20 @@ actor BrowserDesk {
     }
 
     func findTab(tabID: Int, profileFilter: String?) async -> (String, BrowserTabInfo)? {
-        for key in matchingProfileKeys(filter: profileFilter) {
-            if let found = links[key]?.tabs.first(where: { $0.tabID == tabID }) {
-                return (key, found)
-            }
-            if case .success(let value) = await sendRPC(to: key, method: "tabs.list", params: .object([:])) {
+        let keys = matchingProfileKeys(filter: profileFilter)
+        var match: (String, BrowserTabInfo)?
+        for key in keys {
+            if keys.count > 1 || links[key]?.tabs.contains(where: { $0.tabID == tabID }) != true {
+                guard case .success(let value) = await sendRPC(to: key, method: "tabs.list", params: .object([:]))
+                else { return nil }
                 updateTabs(for: key, from: value)
-                if let found = links[key]?.tabs.first(where: { $0.tabID == tabID }) {
-                    return (key, found)
-                }
+            }
+            if let found = links[key]?.tabs.first(where: { $0.tabID == tabID }) {
+                guard match == nil else { return nil }
+                match = (key, found)
             }
         }
-        return nil
+        return match
     }
 
     func matchingProfileKeys(filter: String?) -> [String] {
@@ -400,7 +437,16 @@ actor BrowserDesk {
     }
 
     func resolveProfileKey(filter: String?) -> String? {
-        matchingProfileKeys(filter: filter).first
+        let matches = matchingProfileKeys(filter: filter)
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    func profileSelectionFailure() -> BrowserReply {
+        BrowserReply(
+            output: "",
+            problem: Problem(
+                .appNotFound,
+                detail: "Choose one connected profile. Run `computer browsers` and use its full name with --profile."))
     }
 
     func updateTabs(for profileKey: String, from value: JSONValue) {

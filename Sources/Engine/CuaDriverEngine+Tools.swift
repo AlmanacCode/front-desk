@@ -166,10 +166,10 @@ extension CuaDriverEngine {
             "start_session",
             [
                 "session": .string(nameTag),
-                // One soft arc that lands with a small settle, never faster than 0.6 s: calm enough to
-                // follow, quick enough not to hold the agent up.
                 "cursor_motion": .object([
-                    "style": .string("spring_settle"), "timing": .string("steady"),
+                    "style": .string("spring_settle"), "timing": .string("fixed"),
+                    "glide_duration_ms": .number(Timing.cursorGlideMilliseconds),
+                    "dwell_after_click_ms": .number(0),
                     // Sessions ends the cursor when it releases the last app.
                     "idle_hide_ms": .number(0),
                 ]),

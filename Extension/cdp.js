@@ -28,6 +28,11 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (tabId == null) return;
   const info = ATTACHED.get(tabId);
 
+  if (method === "Page.frameNavigated" && info && !params.frame.parentId) {
+    info.overlayInjected = false;
+    ensureOverlay(tabId).catch(() => {});
+  }
+
   if (method === "Page.screencastFrame" && params) {
     chrome.debugger
       .sendCommand(source, "Page.screencastFrameAck", { sessionId: params.sessionId })
@@ -123,14 +128,56 @@ export function attachedTabIds() {
   return Array.from(ATTACHED.keys());
 }
 
+// A trusted event can come from either a person or CDP. Match just the press we
+// sent, not every click and key during a transaction. Never store typed text.
+export function userActed(tabId, kind, at) {
+  const info = ATTACHED.get(tabId);
+  if (!info) return false;
+  const match = info.presses.findIndex(p => p.kind === kind && Math.abs(p.at - at) < 1);
+  if (match !== -1) {
+    info.presses.splice(match, 1);
+    return false;
+  }
+  info.yielded = Symbol();
+  info.control = Symbol();
+  return true;
+}
+
+export function hasControl(tabId) {
+  const info = ATTACHED.get(tabId);
+  return !!info && !info.yielded;
+}
+
+export function checkControl(tabId, connection = ATTACHED.get(tabId)?.control) {
+  if (!hasControl(tabId) || connection !== ATTACHED.get(tabId)?.control) {
+    throw new DOMException("Tab control changed. Read the tab before continuing.", "AbortError");
+  }
+}
+
 export async function cdp(tabId, method, params = {}, timeoutMs = 10_000) {
-  const target = { tabId };
-  return await Promise.race([
-    chrome.debugger.sendCommand(target, method, params),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`)), timeoutMs)
-    ),
-  ]);
+  const info = ATTACHED.get(tabId);
+  const click = method === "Input.dispatchMouseEvent" && params.type === "mousePressed";
+  const key = method === "Input.dispatchKeyEvent" && ["keyDown", "rawKeyDown"].includes(params.type);
+  if (click || key || ["Input.insertText", "DOM.focus", "DOM.setFileInputFiles", "Page.navigate"].includes(method)) {
+    checkControl(tabId);
+  }
+  if (click || key) {
+    const at = Date.now();
+    info.presses.push({ kind: click ? "click" : "key", at });
+    if (info.presses.length > 32) info.presses.shift();
+    params = { ...params, timestamp: at / 1000 };
+  }
+  let timer;
+  try {
+    return await Promise.race([
+      chrome.debugger.sendCommand({ tabId }, method, params),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new DOMException("Browser operation timed out. Check the tab before repeating it.", "TimeoutError")), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function ensureAttached(tabId) {
@@ -143,7 +190,7 @@ export async function ensureAttached(tabId) {
       throw err;
     }
   }
-  const info = { liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [], pendingNet: new Map() };
+  const info = { presses: [], control: Symbol(), yielded: null, liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [], pendingNet: new Map() };
   ATTACHED.set(tabId, info);
 
   await Promise.allSettled([
@@ -162,6 +209,8 @@ export async function ensureAttached(tabId) {
 export async function detach(tabId) {
   const info = ATTACHED.get(tabId);
   if (!info) return;
+  info.yielded = Symbol();
+  info.control = Symbol();
   if (info.liveStream) {
     info.liveStream = false;
     await cdp(tabId, "Page.stopScreencast", {}, 2000).catch(() => {});
@@ -254,11 +303,11 @@ export async function captureScreenshot(tabId, { quality = 80 } = {}) {
 
 export async function ensureOverlay(tabId) {
   const info = ATTACHED.get(tabId);
-  if (info?.overlayInjected) return;
+  if (!info || info.overlayInjected) return;
   await chrome.scripting
-    .executeScript({ target: { tabId }, files: ["cursor.js"] })
+    .executeScript({ target: { tabId }, injectImmediately: true, files: ["cursor.js"] })
     .then(() => {
-      if (info) info.overlayInjected = true;
+      if (info && ATTACHED.get(tabId) === info) info.overlayInjected = true;
     })
     .catch(() => {});
 }
@@ -280,6 +329,8 @@ export async function moveCursor(tabId, x, y, nameTag, clickPulse = false) {
 }
 
 export async function hideOverlay(tabId) {
+  const info = ATTACHED.get(tabId);
+  if (info) info.overlayInjected = false;
   await chrome.scripting
     .executeScript({
       target: { tabId },
@@ -368,6 +419,7 @@ export async function setValue(tabId, { backendNodeId, text, nameTag }) {
   // Select all & clear using JS on the resolved element so controlled inputs (React/Vue) stay in sync.
   const resolved = await cdp(tabId, "DOM.resolveNode", { backendNodeId }, 2500);
   if (resolved?.object?.objectId) {
+    checkControl(tabId);
     await cdp(tabId, "Runtime.callFunctionOn", {
       objectId: resolved.object.objectId,
       functionDeclaration: `function(val) {
@@ -389,13 +441,14 @@ export async function setValue(tabId, { backendNodeId, text, nameTag }) {
       arguments: [{ value: text }],
       returnByValue: true,
     }).then(async (res) => {
+      if (res?.exceptionDetails) throw new Error("The control rejected the edit. Read the tab.");
       if (res?.result?.value === false && text) {
         await cdp(tabId, "Input.insertText", { text });
       }
     });
     return;
   }
-  await cdp(tabId, "Input.insertText", { text });
+  throw new Error("The field is no longer available. Read the tab.");
 }
 
 export async function insertText(tabId, text) {
@@ -509,17 +562,15 @@ export async function uploadFiles(tabId, { backendNodeId, x, y, files, nameTag }
   await ensureAttached(tabId);
   // Check if target is already an <input type="file"> for direct assignment.
   if (backendNodeId != null) {
-    try {
-      const desc = await cdp(tabId, "DOM.describeNode", { backendNodeId }, 2500);
-      const attrs = desc?.node?.attributes || [];
-      const isFileInput =
-        desc?.node?.nodeName?.toLowerCase() === "input" &&
-        attrs.some((a, i) => i % 2 === 0 && a === "type" && attrs[i + 1] === "file");
-      if (isFileInput) {
-        await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId, files }, 5000);
-        return { uploaded: files.length, mode: "direct" };
-      }
-    } catch {}
+    const desc = await cdp(tabId, "DOM.describeNode", { backendNodeId }, 2500);
+    const attrs = desc?.node?.attributes || [];
+    const isFileInput =
+      desc?.node?.nodeName?.toLowerCase() === "input" &&
+      attrs.some((a, i) => i % 2 === 0 && a === "type" && attrs[i + 1] === "file");
+    if (isFileInput) {
+      await cdp(tabId, "DOM.setFileInputFiles", { backendNodeId, files }, 5000);
+      return { uploaded: files.length, mode: "direct" };
+    }
   }
 
   await cdp(tabId, "Page.setInterceptFileChooserDialog", { enabled: true }, 3000);
@@ -538,8 +589,7 @@ export async function uploadFiles(tabId, { backendNodeId, x, y, files, nameTag }
       FILE_CHOOSER_WAITERS.set(tabId, list);
     });
 
-    await click(tabId, { backendNodeId, x, y, nameTag });
-    const chooser = await chooserPromise;
+    const [, chooser] = await Promise.all([click(tabId, { backendNodeId, x, y, nameTag }), chooserPromise]);
     if (!chooser?.backendNodeId) {
       throw new Error("Chrome file chooser did not expose a target file input.");
     }
@@ -566,7 +616,7 @@ export async function evalJS(tabId, expression, timeoutMs = 10_000) {
     tabId,
     "Runtime.evaluate",
     { expression, awaitPromise: true, returnByValue: true },
-    Math.max(2000, timeoutMs)
+    Math.max(1, timeoutMs)
   );
   if (res?.exceptionDetails) {
     const text = res.exceptionDetails.exception?.description || res.exceptionDetails.text || "JavaScript error";

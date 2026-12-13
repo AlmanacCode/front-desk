@@ -18,7 +18,6 @@ let port = null;
 let reconnectTimer = null;
 let instanceId = null;
 let agentTabGroupByWindow = new Map(); // windowId -> groupId
-const suppressUserActedUntil = new Map(); // tabId -> timestamp ms (ignores our own CDP trusted events)
 
 async function getInstanceId() {
   if (instanceId) return instanceId;
@@ -158,26 +157,6 @@ async function addToAgentGroup(tab) {
   }
 }
 
-async function waitForTabLoad(tabId, timeoutMs = 12_000) {
-  const current = await chrome.tabs.get(tabId);
-  if (current.status === "complete") return current;
-  return await new Promise((resolve) => {
-    let done = false;
-    const finish = async () => {
-      if (done) return;
-      done = true;
-      chrome.tabs.onUpdated.removeListener(listener);
-      clearTimeout(timer);
-      resolve(await chrome.tabs.get(tabId).catch(() => current));
-    };
-    const listener = (updatedId, changeInfo) => {
-      if (updatedId === tabId && changeInfo.status === "complete") finish();
-    };
-    const timer = setTimeout(finish, timeoutMs);
-    chrome.tabs.onUpdated.addListener(listener);
-  });
-}
-
 async function handleIncoming(msg) {
   if (!msg || typeof msg !== "object") return;
   if (msg.event === "bridge_reconnected") {
@@ -187,30 +166,20 @@ async function handleIncoming(msg) {
   const { id, method, params = {} } = msg;
   if (id == null || !method) return;
 
-  const inputMethods = new Set([
-    "tab.click",
-    "tab.set",
-    "tab.type",
-    "tab.paste",
-    "tab.key",
-    "tab.scroll",
-    "tab.drag",
-    "tab.upload",
-    "tab.tx",
-  ]);
-  const isInput = inputMethods.has(method) && params.tabId != null;
-  if (isInput) suppressUserActedUntil.set(params.tabId, Date.now() + 30_000);
   try {
     const result = await dispatch(method, params);
-    if (isInput) suppressUserActedUntil.set(params.tabId, Date.now() + 300);
     send({ id, result });
   } catch (err) {
-    if (isInput) suppressUserActedUntil.set(params.tabId, Date.now() + 300);
-    send({ id, error: String(err?.message || err) });
+    send({ id, error: String(err?.message || err), errorName: err?.name });
   }
 }
 
 async function dispatch(method, params) {
+  if (params.tabId != null && cdp.isAttached(params.tabId) &&
+      !["tab.state", "tab.attach", "tab.detach", "tab.screenshot", "tab.read", "tab.network",
+        "tab.screencast.start", "tabs.focus"].includes(method)) {
+    cdp.checkControl(params.tabId);
+  }
   switch (method) {
     case "ping": {
       const fileAccess = await chrome.extension.isAllowedFileSchemeAccess().catch(() => false);
@@ -227,7 +196,8 @@ async function dispatch(method, params) {
       if (params.attach) {
         await cdp.ensureAttached(tab.id);
       }
-      const loaded = url === "about:blank" ? tab : await tx.waitForInteractive(tab.id, 10_000, url);
+      const loaded = url === "about:blank" || !params.attach ? tab : await tx.waitForInteractive(tab.id, 10_000, url);
+      if (params.attach) await cdp.ensureOverlay(tab.id);
       if (params.attach && !active && params.liveStream !== false) {
         cdp.startLiveStream(loaded.id).catch(() => {});
       }
@@ -262,22 +232,16 @@ async function dispatch(method, params) {
         await cdp.ensureAttached(tabId);
         if (!active) cdp.startLiveStream(tabId).catch(() => {});
         if (url !== "about:blank") {
-          const navTimeout = remainingMs() == null ? 10_000 : Math.min(10_000, Math.max(500, remainingMs()));
+          const navTimeout = Math.min(10_000, remainingMs() ?? 10_000);
           await tx.waitForInteractive(tabId, navTimeout, url);
         }
       }
-      suppressUserActedUntil.set(tabId, Date.now() + 30_000);
-      try {
-        const res = await tx.runTransaction(tabId, params.steps || [], {
-          nameTag: params.nameTag || "Front Desk",
-          closeAfter: Boolean(params.closeAfter),
-          deadlineAt,
-        });
-        res.opened = opened;
-        return res;
-      } finally {
-        suppressUserActedUntil.set(tabId, Date.now() + 300);
-      }
+      const res = await tx.runTransaction(tabId, params.steps || [], {
+        nameTag: params.nameTag || "Front Desk",
+        closeAfter: Boolean(params.closeAfter),
+        deadlineAt,
+      });
+      return { ...res, opened };
     }
 
     case "tabs.parallel": {
@@ -302,7 +266,7 @@ async function dispatch(method, params) {
               await cdp.ensureAttached(tabId);
               if (url !== "about:blank") {
                 const requestedNav = item.timeoutMs || 10_000;
-                const rem = deadlineAt == null ? requestedNav : Math.max(500, deadlineAt - Date.now());
+                const rem = deadlineAt == null ? requestedNav : Math.max(0, deadlineAt - Date.now());
                 await tx.waitForInteractive(tabId, Math.min(requestedNav, rem), url);
               }
             }
@@ -311,7 +275,7 @@ async function dispatch(method, params) {
               : [{ op: "read", what: item.read || "affordances" }];
             const res = await tx.runTransaction(tabId, steps, {
               nameTag,
-              closeAfter: item.close !== false,
+              closeAfter: item.close ?? opened,
               deadlineAt,
             });
             closed = Boolean(res.closed);
@@ -319,7 +283,7 @@ async function dispatch(method, params) {
           } catch (err) {
             return { index, url: item.url || "", ok: false, reason: String(err?.message || err) };
           } finally {
-            if (opened && tabId != null && item.close !== false && !closed) {
+            if (opened && tabId != null && item.close !== false && !closed && cdp.hasControl(tabId)) {
               await cdp.detach(tabId).catch(() => {});
               await chrome.tabs.remove(tabId).catch(() => {});
             }
@@ -393,8 +357,13 @@ async function dispatch(method, params) {
       return { ok: true };
 
     case "tab.state": {
+      const info = await cdp.ensureAttached(params.tabId);
+      const observed = info.yielded;
+      await cdp.ensureOverlay(params.tabId);
       const tab = await chrome.tabs.get(params.tabId);
-      return await cdp.readState(params.tabId, tab);
+      const state = await cdp.readState(params.tabId, tab);
+      if (info.yielded === observed) info.yielded = null;
+      return state;
     }
 
     case "tab.screenshot":
@@ -436,24 +405,14 @@ async function dispatch(method, params) {
       return await cdp.uploadFiles(params.tabId, params);
 
     case "tab.goto": {
-      await chrome.tabs.update(params.tabId, { url: params.url });
-      const loaded = await tx.waitForInteractive(params.tabId, 12_000, params.url || "");
+      const loaded = await tx.navigate(params.tabId, params.url, 12_000);
       return { title: loaded.title || "", url: loaded.url || params.url };
     }
 
     case "tab.back":
-      await chrome.tabs.goBack(params.tabId);
-      await waitForTabLoad(params.tabId, 8_000);
-      return { ok: true };
-
     case "tab.forward":
-      await chrome.tabs.goForward(params.tabId);
-      await waitForTabLoad(params.tabId, 8_000);
-      return { ok: true };
-
     case "tab.reload":
-      await chrome.tabs.reload(params.tabId);
-      await waitForTabLoad(params.tabId, 10_000);
+      await tx.navigateHistory(params.tabId, method === "tab.back" ? -1 : method === "tab.forward" ? 1 : 0);
       return { ok: true };
 
     case "tab.eval":
@@ -497,8 +456,7 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.type === "keepalive") return;
   if (msg?.type === "user_acted" && sender.tab?.id != null) {
     const tabId = sender.tab.id;
-    const suppressedUntil = suppressUserActedUntil.get(tabId) || 0;
-    if (Date.now() < suppressedUntil) return;
+    if (!cdp.userActed(tabId, msg.kind, msg.at)) return;
     send({ event: "user_acted", tabId, kind: msg.kind || "click" });
   }
 });

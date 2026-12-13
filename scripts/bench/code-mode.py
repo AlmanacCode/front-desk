@@ -31,7 +31,7 @@ TASKS = ("calculator", "note", "multi-app")
 NOTE = "Trip checklist\nPack the charger\nPrint the tickets\nCall the hotel"
 SEED = "83"
 CLI_ARM = {"codex-cli", "claude-cli"}
-DISPLAY = re.compile(r"Description: main display\b.*?\bValue: ([^,\n]+)", re.IGNORECASE)
+DISPLAY = re.compile(r"Value: ([^,\n]+), Description: main display\b", re.IGNORECASE)
 ENV = {
     key: value for key, value in os.environ.items()
     if key not in {"CODEX_THREAD_ID", "T3CODE_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "COMPUTER_SESSION", "CLAUDECODE"}
@@ -69,7 +69,7 @@ def agent_command(args, arm, cwd):
     return command
 
 
-def prompt(arm, task, note_file, skill):
+def prompt(arm, task, note_file, skill, executable):
     if task == "calculator":
         work = "In Calculator, clear the current calculation, enter 7 × 6, and verify the result in the display."
     else:
@@ -84,8 +84,12 @@ def prompt(arm, task, note_file, skill):
             f"\nUsing the TextEdit UI, save the new document as plain text at {json.dumps(str(note_file))} "
             "and verify the document content. Do not approximate the filename."
         )
+    binary = ""
+    if arm == "codex-cli":
+        # A login shell can reset PATH to the installed release during a Dev run.
+        binary = f" Always invoke {json.dumps(executable)} by its quoted absolute path in place of computer."
     return (
-        f"{ARMS[arm]} Do not use another automation tool, AppleScript, or direct file writes.\n\n"
+        f"{ARMS[arm]}{binary} Do not use another automation tool, AppleScript, or direct file writes.\n\n"
         f"{work}\nIn your final reply report the result you saw.\n"
         + (f"\nFront Desk skill\n\n{skill}" if arm in CLI_ARM else "")
     )
@@ -122,7 +126,7 @@ def events(path):
             continue
 
 
-def measure(events, arm):
+def measure(events, arm, executable):
     calls = {}
     usage = None
     final = None
@@ -151,7 +155,7 @@ def measure(events, arm):
                 usage = event.get("usage")
     pattern = {
         "codex-native": r"\bcua_repl\b|mcp__cua_repl__",
-        "codex-cli": r"\bcomputer\b",
+        "codex-cli": re.escape(executable),
         "codex-mcp": r"\bfront_desk\b|mcp__front_desk__",
         "claude-cli": r"^Bash .*\bcomputer\b",
     }[arm]
@@ -209,8 +213,8 @@ calc.state({full: true});
 """
     try:
         result = computer(executable, "js", code)
-        shown = DISPLAY.search(result.stdout)
-        if result.returncode or not shown or shown.group(1).strip() != SEED:
+        shown = list(DISPLAY.finditer(result.stdout))
+        if result.returncode or not shown or shown[-1].group(1).strip() != SEED:
             raise RuntimeError(f"Calculator seed failed: {result.stderr or result.stdout}")
     finally:
         computer(executable, "end")
@@ -238,7 +242,7 @@ def main():
     parser.add_argument("--task", choices=TASKS, action="append", help="Repeat to choose tasks. Default: all three.")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--timeout", type=int, default=180, help="Seconds per agent run.")
-    parser.add_argument("--codex", type=Path, default=T3_CODEX)
+    parser.add_argument("--codex", type=Path, default=shutil.which("codex") or T3_CODEX)
     parser.add_argument("--claude", default="claude")
     parser.add_argument("--computer", default=shutil.which("computer") or str(Path.home() / ".local/bin/computer"))
     parser.add_argument("--codex-model")
@@ -289,9 +293,9 @@ def main():
                         prep_error = str(error)
                 if prep_error is None:
                     code, timeout, seconds = run_agent(
-                        agent_command(args, arm, cwd), prompt(arm, task, note, skill), cwd, trace, args.timeout, env,
+                        agent_command(args, arm, cwd), prompt(arm, task, note, skill, args.computer), cwd, trace, args.timeout, env,
                     )
-                    metrics = measure(events(trace), arm)
+                    metrics = measure(events(trace), arm, args.computer)
                     try:
                         verified, observed, error = verify(args.computer, task, note)
                     except subprocess.TimeoutExpired:

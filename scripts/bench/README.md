@@ -2,7 +2,7 @@
 
 Run on a free Mac with the current Front Desk build installed, setup completed,
 and both agent CLIs signed in. This sends real input to Calculator and TextEdit.
-The default Codex path is the T3 0.170.0 build. Override it with `--codex`.
+The default Codex path comes from PATH, falling back to the T3 0.170.0 build. Override it with `--codex`.
 `--native-config KEY=VALUE` can supply extra settings for the built-in arm if its
 local computer-use tool requires them.
 
@@ -35,15 +35,64 @@ buttons. Run under an activation monitor when qualifying background behavior.
 
 ```sh
 cli='/Applications/Front Desk Dev.app/Contents/Helpers/computer'
+python3 scripts/bench/transport.py "$cli" --mode sequence --repetitions 5
 python3 scripts/bench/transport.py "$cli" --mode cli --repetitions 20
 python3 scripts/bench/transport.py "$cli" --mode batch --repetitions 20
 python3 scripts/bench/transport.py "$cli" --mode js --repetitions 20
 python3 scripts/bench/transport.py "$cli" --mode mcp --repetitions 20
 ```
 
-The benchmark warms the app binding before sampling. It emits JSONL samples
+The sequence mode reads Calculator, alternates 7 × 6 and 8 × 6 with five
+button presses, and reads the result. It checks the display again outside the
+timer. It leaves Calculator showing the last answer. Clear it before the
+other modes, which warm the binding before sampling. It emits JSONL samples
 and median/p90 in milliseconds. The batch arm reports two clicks as one
 sample, then clears the fixture outside the sample. The direct MCP arm keeps
 one stdio process open and measures the RPC without an agent. To see the host's
 read, input and settle phases, launch Dev with `--for-agent -FrontDeskTiming YES`
 and collect `log stream --level info --predicate 'category == "timing"'`.
+
+## Chrome background workflows
+
+Start Front Desk Dev with no other browser profiles connected to that copy.
+Run `uv run --with playwright playwright install chromium`, then
+`uv run scripts/bench/browser.py`. This creates a disposable Chrome for Testing
+profile with the checkout's extension and the installed Dev native bridge.
+Playwright sets up the tabs, acts as the person during takeover, and checks the
+result independently. Front Desk operates the background tab through its CLI.
+The test uses a loopback site with an HttpOnly cookie and synthetic data.
+It checks navigation, checkboxes, form edits, file contents, tab lifetime,
+timeout and takeover. Printed times include the CLI round trip.
+
+## Local comparison on macOS 14.6, 2026-12-12
+
+The Calculator test alternated 42 and 48. Each timed sequence included reading
+the controls, clearing the display, pressing four more buttons and reading the
+result. The native run used the interactive Codex computer-use session.
+Front Desk used one CLI JavaScript call with a separate display check after
+each trial. These are local tool timings without model generation. The native
+and CLI transports differ, and five samples cannot establish general parity.
+
+| Route | Warm trials in milliseconds | Median |
+| --- | --- | --- |
+| 0.2.0 | 3343, 3340, 3648, 3247, 3214 | 3340 |
+| Native Codex | 1262, 1228, 1222, 1116, 1139 | 1222 |
+| Dev with the new driver and adjacent reads | 1319, 1329, 1112, 1091, 1092 | 1112 |
+
+One earlier Dev attempt stopped before input while a modifier was held. A fresh
+read confirmed the unchanged display. The timing series started after release.
+A separate Codex CLI run using the absolute Dev path completed in 17.45 seconds
+with three tool calls including model time. The standalone Codex CLI lacked
+the native computer-use tool, so there is no paired agent wall time.
+
+Both routes navigated Slack to People and back. Both saved the same five
+lines from TextEdit, including a Calculator value. The Dev run required
+recovery after a refused background shortcut and a user-input pause. The file
+contents matched exactly. Unattended cold document creation remains unproven.
+
+The final isolated Chrome test passed 12 consecutive runs. The five-step
+redirect, fill, click, wait and read took 181 ms median on loopback. An earlier
+trial lost the expected active tab. The subsequent runs recorded activation
+events throughout the background portion of each test and saw no switch.
+This is a controlled cookie-gated fixture. The native Codex browser host
+was unavailable for a paired test.

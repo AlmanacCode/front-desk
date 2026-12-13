@@ -234,6 +234,13 @@ extension Call {
         let need: AskError.Need
         switch error {
         case CallError.needsFront, EngineError.refused(.needsForeground), EngineError.refused(.notReachable):
+            // A background thumbnail can refuse one command while accepting another
+            // route to the same result. Let the agent try an element or menu first.
+            if let focus = run.state.current, let window = focus.window,
+                await mac.pointsMiss(window) == .stageStrip
+            {
+                return CallError.needsFront(app: focus.app.name, line: line)
+            }
             need = .front(line: line)
         case PasswordField.write(let id):
             need = .secureField(id: id, line: line)

@@ -48,7 +48,8 @@ final class SettleWatch: @unchecked Sendable {
         let start = ContinuousClock.now
         let cap = min(start + Timing.settleCap, start + deadline.remaining)
         while true {
-            let last = max(start, lastChange.instant.withLock { $0 } ?? start)
+            // Count quiet time already observed during delivery. With no signal, wait a full period.
+            let last = lastChange.instant.withLock { $0 } ?? start
             let next = min(last + Timing.settleQuiet, cap)
             if ContinuousClock.now >= next { return }
             do {

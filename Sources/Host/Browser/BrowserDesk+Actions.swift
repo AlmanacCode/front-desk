@@ -194,9 +194,7 @@ extension BrowserDesk {
             return BrowserReply(output: "", problem: Problem(.appProtected, detail: blocked.reason))
         }
         guard let profileID = resolveProfileKey(filter: profileFilter) else {
-            return BrowserReply(
-                output: "",
-                problem: Problem(.appNotFound, detail: "No connected browser profile matched that name."))
+            return profileSelectionFailure()
         }
         let params: JSONValue = .object([
             "url": .string(url),

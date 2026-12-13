@@ -226,7 +226,7 @@ public enum CallError: Error, Sendable, Equatable {
 
     static let stageStripNotice =
         "Stage Manager shows this window as a thumbnail in its strip. "
-        + "Pixel, key and text input cannot reach it. Use element actions."
+        + "Use elements, paste or menu shortcuts. Pixel actions and ordinary typing are unavailable."
 
     private static func placement(_ why: PointsMiss, app: String) -> String {
         switch why {

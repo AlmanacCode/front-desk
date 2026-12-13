@@ -94,14 +94,9 @@ final class ShadowDisplay: NSObject {
         return bounds
     }
 
-    /// Moves a freshly launched app's window onto the Shadow Display, enables Chromium AX, delivers
-    /// a brief activation pulse while off the user's main screen, and immediately restores the
-    /// user's frontmost app.
-    func hostLaunchedApp(
-        _ running: NSRunningApplication,
-        previousFront: NSRunningApplication?,
-        front: FrontKeeper
-    ) async {
+    /// Let FrontKeeper handle unsolicited activation. Re-activating the app that was
+    /// frontmost at launch would undo a switch the person made while we waited.
+    func hostLaunchedApp(_ running: NSRunningApplication) async {
         guard let shadowBounds = await ensureActive() else { return }
         let pid = running.processIdentifier
         hostedPIDs.insert(pid)
@@ -136,10 +131,6 @@ final class ShadowDisplay: NSObject {
                 running.unhide()
                 unhid = true
             }
-            if let previousFront, !previousFront.isTerminated, !previousFront.isActive {
-                front.expect(previousFront.processIdentifier)
-                previousFront.activate(options: [])
-            }
             await pause(ShadowDisplayTiming.fastPoll)
         }
 
@@ -150,23 +141,7 @@ final class ShadowDisplay: NSObject {
             _ = await AppReader.moveFirstWindow(of: pid, to: targetFrame)
         }
 
-        guard moved else {
-            if let previousFront, !previousFront.isTerminated, !previousFront.isActive {
-                front.expect(previousFront.processIdentifier)
-                previousFront.activate(options: [])
-            }
-            return
-        }
-
-        // Brief hydration pulse while the window is already on the Shadow Display so Chromium
-        // mounts and paints its WebContents + AXWebArea without flashing on the user's real monitor.
-        front.expect(pid)
-        running.activate(options: [])
-        await pause(ShadowDisplayTiming.hydrationPulse)
-        if let previousFront, !previousFront.isTerminated, previousFront.processIdentifier != pid {
-            front.expect(previousFront.processIdentifier)
-            previousFront.activate(options: [])
-        }
+        guard moved else { return }
 
         let hydrateDeadline = ContinuousClock.now + ShadowDisplayTiming.hydrationTimeout
         while ContinuousClock.now < hydrateDeadline {

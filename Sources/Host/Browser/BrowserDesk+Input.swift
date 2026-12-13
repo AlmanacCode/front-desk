@@ -329,14 +329,16 @@ extension BrowserDesk {
         guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
             return noTabSelected()
         }
-        sessionTabs.removeValue(forKey: session)
-        onLiveEnded(session)
         switch await sendRPC(
             to: active.profileID, method: "tabs.close", params: .object(["tabId": .number(Double(active.tabID))]))
         {
         case .failure(let problem):
             return BrowserReply(output: "", problem: problem)
         case .success:
+            if sessionTabs[session]?.profileID == active.profileID && sessionTabs[session]?.tabID == active.tabID {
+                sessionTabs.removeValue(forKey: session)
+                onLiveEnded(session)
+            }
             return BrowserReply(output: "Closed tab \(active.tabID).")
         }
     }

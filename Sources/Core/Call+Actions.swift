@@ -209,10 +209,22 @@ extension Call {
             run.state.current = focus
         }
         if kind == .point { try await checkPlacement(.point, focus) }
-        if kind == .keyboard || kind == .menu { try await checkPlacement(.keyboard, focus) }
         try await sessions.acquire(focus.app, window: focus.window, for: session, agent: agent, at: clock.now())
         try await clearToAct(focus, &run, for: kind)
         return focus
+    }
+
+    private func checkPlacement(_ input: EngineInput, _ focus: SessionState.Focus) async throws {
+        // Paste uses the accessibility selection even in the Stage Manager strip.
+        if case .insert = input { return }
+        // App commands address the app's own menu or window, never screenshot coordinates.
+        if case .menu = input { return }
+        if case .key(let chord) = input, chord.modifiers.contains(.command) { return }
+        if input.isPixel {
+            try await checkPlacement(.point, focus)
+        } else if !input.reachesHiddenApp {
+            try await checkPlacement(.keyboard, focus)
+        }
     }
 
     private enum PlacementCheck {
@@ -255,6 +267,12 @@ extension Call {
         let before: Revision?
         if let fresh = run.freshRead, fresh.window == window {
             before = fresh
+        } else if let previous = run.script.lastRead, previous.window == window,
+            clock.now() - previous.at <= Timing.adjacentRead, let revision = run.state.revisions[window]
+        {
+            // Only the before-image is shared. The driver still checks the retained button's
+            // identity at dispatch, and an unverified effect always gets a new observation.
+            before = revision
         } else if !needsChangeWitness, focusedText?.value != nil, focusedText?.focused != nil {
             before = nil
         } else {
@@ -363,11 +381,7 @@ extension Call {
         // A strip window is drawn as a thumbnail elsewhere than its frame, and a window on another
         // desktop is not drawn at all: a point in its picture lands elsewhere (mouse down and up
         // were measured at different places), so it is refused, never sent and hoped for.
-        if input.isPixel {
-            try await checkPlacement(.point, focus)
-        } else if !input.reachesHiddenApp {
-            try await checkPlacement(.keyboard, focus)
-        }
+        try await checkPlacement(input, focus)
         try await checkTarget(focus)
         if !yielded { try await clearToAct(focus, &run, for: nil, input: input) }
         let queued = try await sessions.beginInput(
@@ -479,11 +493,7 @@ extension Call {
         try await checkTarget(focus)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
         // Placement can change while waiting for the person or preparing the input.
-        if input.isPixel {
-            try await checkPlacement(.point, focus)
-        } else if !input.reachesHiddenApp {
-            try await checkPlacement(.keyboard, focus)
-        }
+        try await checkPlacement(input, focus)
         let keysTakeKeyboard = await keysNeedFront(input, focus, run)
         if input.needsFront || keysTakeKeyboard { throw EngineError.refused(.needsForeground) }
         guard deadline.remaining > .zero else { throw EngineError.appUnavailable }
@@ -500,7 +510,7 @@ extension Call {
             try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
         } catch let error {
             guard case .refused(.needsForeground) = error else { throw error }
-            try await checkPlacement(.keyboard, focus)
+            try await checkPlacement(input, focus)
             // A hidden app would have to be shown first, which is the person's alone: say that.
             if await mac.isHidden(focus.app.pid) { throw CallError.appHidden(app: focus.app.name, line: nil) }
             throw EngineError.refused(.needsForeground)

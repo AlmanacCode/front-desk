@@ -207,6 +207,7 @@ struct BrowserDeskTests {
             agent: agent,
             deadline: Deadline(fromNow: .milliseconds(150)))
         #expect(timedOut.problem?.type == .deadlineReached)
+        #expect(timedOut.problem?.effect == .unknown)
 
         // 2. Extension disconnects mid-RPC -> fails immediately instead of leaking continuation
         let inflight = Task {
@@ -220,7 +221,8 @@ struct BrowserDeskTests {
         extEnd.shutdown()
         extEnd.close()
         let disconnected = await inflight.value
-        #expect(disconnected.problem?.type == .appNotFound)
+        #expect(disconnected.problem?.type == .outcomeUnknown)
+        #expect(disconnected.problem?.effect == .unknown)
 
         serveTask.cancel()
     }

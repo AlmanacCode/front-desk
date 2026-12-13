@@ -7,7 +7,11 @@
 // 3. Trusted user-input listener so clicking or typing in an agent tab yields immediately.
 // 4. Canvas/Google Sheets synthetic clipboard reader and WebMCP tool probe.
 (() => {
-  if (globalThis.__frontDeskOverlay) return;
+  if (globalThis.__frontDeskOverlay) {
+    globalThis.__frontDeskOverlay.arm();
+    return;
+  }
+  let armed = true;
 
   const MOTION = {
     baseMs: 80,
@@ -40,8 +44,6 @@
   let currentPos = { x: 48, y: 48 };
   let moveAnim = null;
   let leanAnim = null;
-  let active = false;
-  let yieldArmed = false;
 
   function ensureUI() {
     if (host && host.isConnected) return;
@@ -164,16 +166,13 @@
 
   function show(nameTag) {
     ensureUI();
-    active = true;
-    yieldArmed = true;
     if (nameTag && tagTextEl) tagTextEl.textContent = nameTag;
     borderEl.classList.add("on");
     cursorEl.classList.add("on");
   }
 
   function hide() {
-    active = false;
-    yieldArmed = false;
+    armed = false;
     if (borderEl) borderEl.classList.remove("on");
     if (cursorEl) cursorEl.classList.remove("on");
   }
@@ -231,12 +230,13 @@
   }
 
   // Trusted user interaction in this tab immediately notifies the extension so the agent yields.
-  function notifyUserActed(kind) {
-    if (!active || !yieldArmed) return;
-    chrome.runtime.sendMessage({ type: "user_acted", kind }).catch(() => {});
+  function notifyUserActed(kind, event) {
+    if (!armed || !event.isTrusted) return;
+    const at = performance.timeOrigin + event.timeStamp;
+    chrome.runtime.sendMessage({ type: "user_acted", kind, at }).catch(() => {});
   }
-  window.addEventListener("pointerdown", (e) => { if (e.isTrusted) notifyUserActed("click"); }, true);
-  window.addEventListener("keydown", (e) => { if (e.isTrusted) notifyUserActed("key"); }, true);
+  window.addEventListener("pointerdown", e => notifyUserActed("click", e), true);
+  window.addEventListener("keydown", e => notifyUserActed("key", e), true);
 
   // Synthetic clipboard copy reader for canvas-backed apps like Google Sheets without touching OS clipboard.
   function readSelection(maxChars = 4000) {
@@ -295,6 +295,6 @@
     readSelection,
     listWebMCP,
     callWebMCP,
-    setYieldArmed(v) { yieldArmed = Boolean(v); },
+    arm() { armed = true; },
   };
 })();

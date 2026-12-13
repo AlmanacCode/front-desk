@@ -140,6 +140,30 @@ def sample(rows, action, call, expected=None):
     print(json.dumps(entry), flush=True)
 
 
+def sequence(cli, rows, repetitions):
+    """Time one complete read, five presses and final read, then verify outside the timer."""
+    for i in range(repetitions):
+        digit, result = ("seven", "42") if i % 2 == 0 else ("eight", "48")
+        code = """
+        {
+          const app = computer.app("Calculator");
+          const buttons = app.elements().filter(el => el.role === "button");
+          for (const name of ["clear", "%s", "multiply", "six", "equals"]) {
+            const button = buttons.find(el => [el.title, el.description].some(
+              s => s.toLowerCase() === name || s.toLowerCase() === "all " + name));
+            if (!button) throw Error(name);
+            app.click(button);
+          }
+          app.state({full: true});
+        }
+        """ % digit
+        call = cli.js(code)
+        if DISPLAY.findall(call[0])[-1:] != [result]:
+            raise RuntimeError("Missing or incorrect final Calculator display")
+        require_display(cli.run("state", "--full")[0], result)
+        sample(rows, "sequence", call)
+
+
 def benchmark(cli, mode, repetitions, rows, js=None):
     if js is not None:
         app, _ = js(SELECT_APP)
@@ -163,7 +187,7 @@ def benchmark(cli, mode, repetitions, rows, js=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("computer", help="path to the installed Dev computer CLI")
-    parser.add_argument("--mode", choices=("cli", "batch", "js", "mcp"), default="cli")
+    parser.add_argument("--mode", choices=("cli", "batch", "js", "mcp", "sequence"), default="cli")
     parser.add_argument("--repetitions", type=int, default=20)
     args = parser.parse_args()
     if args.repetitions < 1:
@@ -172,7 +196,9 @@ def main():
     cli = CLI(args.computer, env)
     rows = []
     try:
-        if args.mode == "mcp":
+        if args.mode == "sequence":
+            sequence(cli, rows, args.repetitions)
+        elif args.mode == "mcp":
             with MCP(cli) as mcp:
                 benchmark(cli, args.mode, args.repetitions, rows, js=mcp.js)
         else:

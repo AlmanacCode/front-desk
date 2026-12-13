@@ -47,15 +47,12 @@ final class AppOpening {
         return Self.bundleURL(of: app).map(Self.embedsChromium) ?? false
     }
 
-    /// Opens `app` with activation off and not hidden, routing Chromium/Electron/foreground-seeking
-    /// apps onto the off-screen Shadow Display when available so they never flash over the user's screen.
+    /// Start without activation. When possible, launch foreground-seeking apps hidden
+    /// until their first window can be moved to the Shadow Display.
     func open(_ app: App) async throws(EngineError) -> App {
         guard let url = Self.bundleURL(of: app) else { throw .refused(.appNotFound) }
         let useShadow = (shadow?.canHost == true) && wouldOpenInFront(app)
-        let previousFront = NSWorkspace.shared.frontmostApplication
-        if useShadow, let shadow {
-            _ = await shadow.ensureActive()
-        }
+        if useShadow, await shadow?.ensureActive() == nil { throw .refused(.needsForeground) }
 
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
@@ -73,11 +70,8 @@ final class AppOpening {
             throw .refused(.appNotFound)
         }
 
-        if useShadow, let shadow {
-            await shadow.hostLaunchedApp(running, previousFront: previousFront, front: front)
-        } else {
-            front.opened(running.processIdentifier) { [weak self] in self?.learn(app) }
-        }
+        front.opened(running.processIdentifier) { [weak self] in self?.learn(app) }
+        if useShadow, let shadow { await shadow.hostLaunchedApp(running) }
         return App(
             pid: running.processIdentifier, name: running.localizedName ?? app.name,
             bundleID: running.bundleIdentifier ?? app.bundleID, path: url.path(percentEncoded: false))

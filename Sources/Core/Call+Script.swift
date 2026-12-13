@@ -8,6 +8,8 @@ public import Wire
 struct ScriptProgress: Sendable {
     /// What the code and its calls printed, in order.
     var printed: [String] = []
+    /// Last complete read in this evaluation only. Consumed by the very next operation.
+    var lastRead: (window: Window, at: ContinuousClock.Instant)?
     var images: [ScriptImage] = []
     var imageBytes = 0
     /// Apps acted on since their state was last printed, in the order first acted on, each at the
@@ -59,6 +61,9 @@ extension Call {
             case .command(let command, _), .targeted(let command, _): command
             default: nil
             }
+        let previous = run.script.lastRead
+        run.script.lastRead = nil
+        run.finalObservation = nil
         run.trace = CallTrace()
         run.started = clock.now()
         var failure: Problem?
@@ -102,8 +107,24 @@ extension Call {
                     throw CallError.elementUnknown(id: id)
                 }
             }
-            return try await answer(request.operation, &run)
+            if case .click(.element(let id), let click) = command, click == Click(),
+                let previous, let window = run.state.current?.window, previous.window == window,
+                let revision = run.state.revisions[window], revision.element(id)?.element.role == "AXButton",
+                revision.webAreas.isEmpty
+            {
+                run.script.lastRead = previous
+            }
+            let result = try await answer(request.operation, &run)
+            if case .elements = request.operation, let window = run.state.current?.window {
+                run.script.lastRead = (window, clock.now())
+            } else if case .click = command, run.finalObservation != nil, let window = run.state.current?.window {
+                run.script.lastRead = (window, clock.now())
+            } else {
+                run.script.lastRead = nil
+            }
+            return result
         } catch {
+            run.script.lastRead = nil
             let error = await askedIfNeeded(error, command, line: nil, &run)
             let problem =
                 await stoppedMeanwhile(error)

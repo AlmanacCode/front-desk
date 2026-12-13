@@ -1,5 +1,6 @@
 TextEdit
 - When TextEdit opens on its Open panel, click Cancel or run `key super+n` for a new document. A new document's window is titled "Untitled", "Untitled 2" and so on.
+- For a new plain-text file, check that the empty text entry area has focus (click it if needed), then use `key super+shift+t` only if it is rich text (a ruler or formatting toolbar is present). Check that the formatting controls disappear. In the Save sheet, verify Plain Text Encoding before saving.
 - The document is the text entry area. `set <id> <text>` replaces all of its text; `paste` inserts long or multi-line text at the insertion point; `type` adds a few words there.
 - To put the insertion point at the end, `select <id> <its last words> --after`.
 - `menu Format > Make Plain Text` (or `Make Rich Text`) and `key super+shift+t` can be disabled by macOS while TextEdit is in the background; if they return `[menu_not_found]` or `[waiting_for_person]`, do not retry `menu Format` (opening the top-level menu steals focus). Keep writing with `set` and choose the format or save via the Save sheet instead.

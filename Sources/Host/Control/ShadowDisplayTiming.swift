@@ -20,10 +20,6 @@ enum ShadowDisplayTiming {
     /// Maximum time to wait for a newly launched app to create its first window.
     static let windowAppearTimeout: Duration = .seconds(6)
 
-    /// Brief activation pulse while the window is already on the Shadow Display so Chromium
-    /// mounts and paints its WebContents and AXWebArea.
-    static let hydrationPulse: Duration = .milliseconds(250)
-
-    /// Maximum time after the hydration pulse to wait for Chromium's AXWebArea to populate.
+    /// Maximum time after moving the window to wait for Chromium's AXWebArea to populate.
     static let hydrationTimeout: Duration = .milliseconds(3500)
 }

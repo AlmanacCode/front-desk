@@ -46,9 +46,7 @@ extension BrowserDesk {
             resolvedTabID = target.tabID
         } else {
             guard let matched = resolveProfileKey(filter: profile) else {
-                return BrowserReply(
-                    output: "",
-                    problem: Problem(.appNotFound, detail: "No connected browser profile matched that name."))
+                return profileSelectionFailure()
             }
             profileID = matched
         }
@@ -92,7 +90,9 @@ extension BrowserDesk {
             let shouldCloseNow = closeAfter && isFinalChunk
 
             if !chunk.isEmpty || activeTabID == nil || shouldCloseNow {
-                let preparedChunk = resolveElementIDs(in: chunk, session: session)
+                let current = sessionTabs[session]
+                let sameTab = current?.profileID == profileID && current?.tabID == activeTabID
+                let preparedChunk = sameTab ? resolveElementIDs(in: chunk, session: session) : chunk
                 var rpcParams: [String: JSONValue] = [
                     "steps": .array(preparedChunk),
                     "nameTag": .string(nameTag),
@@ -138,12 +138,8 @@ extension BrowserDesk {
                             cursor = absoluteIndex
                             continue
                         }
-                        if closeAfter, let tab = activeTabID, !boolField(value, "closed") {
-                            _ = await sendRPC(
-                                to: profileID, method: "tab.close", params: .object(["tabId": .number(Double(tab))]))
-                            sessionTabs.removeValue(forKey: session)
-                            onLiveEnded(session)
-                        }
+                        // Leave a failed sequence available for inspection. Closing a tab
+                        // after partial edits can discard the only evidence of what ran.
                         let reason = stringField(value, "reason")
                         let detail = reason.isEmpty ? "Transaction stopped before completion." : reason
                         let problemType: ProblemType = boolField(value, "timedOut") ? .deadlineReached : .internalError
@@ -178,15 +174,15 @@ extension BrowserDesk {
         let finalURL = stringField(lastResult, "url")
 
         if closed {
-            sessionTabs.removeValue(forKey: session)
-            onLiveEnded(session)
+            if sessionTabs[session]?.profileID == profileID && sessionTabs[session]?.tabID == activeTabID {
+                sessionTabs.removeValue(forKey: session)
+                onLiveEnded(session)
+            }
         } else if let tab = activeTabID {
             var state =
-                sessionTabs[session]
+                sessionTabs[session].flatMap { $0.profileID == profileID && $0.tabID == tab ? $0 : nil }
                 ?? SessionTabState(
                     profileID: profileID, tabID: tab, title: finalTitle, url: finalURL, nameTag: nameTag)
-            state.profileID = profileID
-            state.tabID = tab
             state.title = finalTitle
             state.url = finalURL
             state.nameTag = nameTag
@@ -248,9 +244,7 @@ extension BrowserDesk {
             }
         }
         guard let profileID = resolveProfileKey(filter: profile) else {
-            return BrowserReply(
-                output: "",
-                problem: Problem(.appNotFound, detail: "No connected browser profile matched that name."))
+            return profileSelectionFailure()
         }
         var rpcParams: [String: JSONValue] = ["tasks": .array(tasks), "nameTag": .string(nameTag)]
         if let budgetMs = BrowserCallContext.remainingBudgetMs {
@@ -260,7 +254,13 @@ extension BrowserDesk {
         case .failure(let problem):
             return BrowserReply(output: "", problem: problem)
         case .success(let value):
-            return BrowserReply(output: renderJSON(value), data: value)
+            let problem =
+                boolField(value, "ok")
+                ? nil
+                : Problem(
+                    .outcomeUnknown, detail: "Some tabs did not finish. Check each result before continuing.",
+                    effect: .partial)
+            return BrowserReply(output: renderJSON(value), problem: problem, data: value)
         }
     }
 
@@ -393,43 +393,6 @@ extension BrowserDesk {
     ) async -> HealedStep? {
         guard case .object(var stepDict) = originalStep else { return nil }
         let op = stepOp(.object(stepDict))
-
-        if boolField(failure, "ambiguous"),
-            JevConfig.load().isReady,
-            case .object(let failObj) = failure,
-            case .array(let candidates) = failObj["candidates"],
-            candidates.count >= 2
-        {
-            var criteria: [String: String] = [:]
-            var coordByKey: [String: (Double, Double)] = [:]
-            for (idx, cand) in candidates.enumerated() {
-                guard case .object(let candDict) = cand,
-                    let x = candDict["x"]?.numberValue,
-                    let y = candDict["y"]?.numberValue
-                else { continue }
-                let key = "c\(idx)"
-                let label = stringField(cand, "label")
-                let role = stringField(cand, "role")
-                criteria[key] = "\(role) \"\(label)\" at (\(Int(x)), \(Int(y)))"
-                coordByKey[key] = (x, y)
-            }
-            let targetDesc = renderJSON(stepDict["target"] ?? .null)
-            if case .success(let pick) = await JevClient().choose(
-                state: "Disambiguating \(op) target \(targetDesc) on a web page.",
-                instructions: "Choose the UI control that best matches the intended target.",
-                criteria: criteria),
-                let coords = coordByKey[pick.choice]
-            {
-                stepDict["target"] = .array([.number(coords.0), .number(coords.1)])
-                return HealedStep(
-                    step: .object(stepDict),
-                    note: .object([
-                        "via": .string("jev-choice"),
-                        "choice": .string(pick.choice),
-                        "confidence": .number(pick.confidence),
-                    ]))
-            }
-        }
 
         if boolField(failure, "notFound"), op == "click", let targetText = stepDict["target"]?.stringValue {
             if case .success(let shot) = await captureTabScreenshot(profileID: profileID, tabID: tabID) {

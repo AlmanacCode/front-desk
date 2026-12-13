@@ -8,43 +8,67 @@
 
 import * as cdp from "./cdp.js";
 
-/**
- * Waits for a newly opened or navigated tab to become interactive (DOMContentLoaded + non-empty body)
- * without blocking on slow images, ads, or analytics trackers.
- */
-export async function waitForInteractive(tabId, timeoutMs = 8000, expectedUrl = "") {
-  const start = Date.now();
-  const wantsRealPage = Boolean(expectedUrl && expectedUrl !== "about:blank");
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const tab = await chrome.tabs.get(tabId);
-      const tabUrl = tab.url || "";
-      const isBlank = !tabUrl || tabUrl === "about:blank";
-      if (wantsRealPage && isBlank) {
-        await new Promise((r) => setTimeout(r, 40));
-        continue;
-      }
-      if (!isBlank && !tabUrl.startsWith("chrome")) {
-        const res = await cdp
-          .evalJS(
-            tabId,
-            `(() => ({ href: location.href || "", rs: document.readyState, len: (document.body?.innerText || "").trim().length, inputs: document.querySelectorAll("input,button,a,textarea").length }))()`
-          )
-          .catch(() => null);
-        if (res && (!wantsRealPage || (res.href && res.href !== "about:blank"))) {
-          if (res.rs === "complete" || (res.rs === "interactive" && (res.len > 0 || res.inputs > 0))) {
-            return tab;
+// Page.navigate returns the loader of this navigation, including across HTTP redirects.
+// A ready document from before the request must never authorize the next step.
+export async function navigate(tabId, url, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  await cdp.ensureAttached(tabId);
+  const remaining = until - Date.now();
+  if (remaining <= 0) throw new DOMException("No time left to navigate. Read the tab before continuing.", "TimeoutError");
+  const result = await cdp.cdp(tabId, "Page.navigate", { url }, remaining);
+  if (result.errorText || result.isDownload) {
+    throw new Error("Navigation did not open a page. Check the tab and downloads before continuing.");
+  }
+  return waitForInteractive(tabId, until - Date.now(), url, { loaderId: result.loaderId ?? null });
+}
+
+export async function navigateHistory(tabId, offset) {
+  await cdp.ensureAttached(tabId);
+  if (offset === 0) {
+    const { frameTree } = await cdp.cdp(tabId, "Page.getFrameTree");
+    const previousLoader = frameTree.frame.loaderId;
+    cdp.checkControl(tabId);
+    await cdp.cdp(tabId, "Page.reload", { loaderId: previousLoader });
+    return waitForInteractive(tabId, 10_000, "", { previousLoader });
+  }
+  const { entries, currentIndex } = await cdp.cdp(tabId, "Page.getNavigationHistory");
+  const entry = entries[currentIndex + offset];
+  if (!entry) throw new Error("There is no page in that direction.");
+  cdp.checkControl(tabId);
+  await cdp.cdp(tabId, "Page.navigateToHistoryEntry", { entryId: entry.id });
+  return waitForInteractive(tabId, 8000, entry.url, { historyId: entry.id });
+}
+
+export async function waitForInteractive(tabId, timeoutMs = 8000, expectedUrl = "", { loaderId, previousLoader, historyId } = {}) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const tab = await chrome.tabs.get(tabId);
+    // A newly created tab can still expose its initial empty document.
+    const initial = tab.url === "about:blank" && expectedUrl && expectedUrl !== "about:blank";
+    if (!tab.pendingUrl && !initial) {
+      const { frameTree: { frame } } = await cdp.cdp(tabId, "Page.getFrameTree", {}, Math.max(1, until - Date.now()));
+      if (frame.unreachableUrl) throw new Error("The page could not be loaded. Check the tab before continuing.");
+      const current = frame.url + (frame.urlFragment || "");
+      // No loader is returned for a same-document navigation. Require its exact URL.
+      const committed = loaderId === undefined || (loaderId === null
+        ? current === new URL(expectedUrl).href : frame.loaderId === loaderId);
+      if (committed && current === tab.url && (!previousLoader || previousLoader !== frame.loaderId)) {
+        if (historyId != null) {
+          const history = await cdp.cdp(tabId, "Page.getNavigationHistory", {}, Math.max(1, until - Date.now()));
+          if (history.entries[history.currentIndex]?.id !== historyId) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+            continue;
           }
         }
-      } else if (tab.status === "complete" && !wantsRealPage) {
-        return tab;
+        const ready = await cdp.evalJS(tabId,
+          "({ href: location.href, ready: document.readyState !== 'loading' })", until - Date.now()
+        ).catch(() => null); // A redirect can destroy the execution context.
+        if (ready?.ready && ready.href === current && Date.now() < until) return tab;
       }
-    } catch {
-      // Tab may still be initializing its document; retry briefly.
     }
-    await new Promise((r) => setTimeout(r, 40));
+    await new Promise(resolve => setTimeout(resolve, Math.min(25, Math.max(0, until - Date.now()))));
   }
-  return await chrome.tabs.get(tabId);
+  throw new DOMException("Navigation timed out. Read the tab before continuing.", "TimeoutError");
 }
 
 /**
@@ -52,13 +76,9 @@ export async function waitForInteractive(tabId, timeoutMs = 8000, expectedUrl = 
  * (~20-40ms instead of fixed 500ms sleeps), or waits for navigation if a form submission triggered one.
  */
 async function waitReactiveSettle(tabId, prevUrl, maxMs = 300) {
-  try {
-    const tab = await chrome.tabs.get(tabId);
-    if (tab.status === "loading" || (prevUrl && tab.url && tab.url !== prevUrl)) {
-      await waitForInteractive(tabId, 6000);
-      return;
-    }
-  } catch {
+  const tab = await chrome.tabs.get(tabId);
+  if (tab.status === "loading" || (prevUrl && tab.url && tab.url !== prevUrl)) {
+    await waitForInteractive(tabId, 6000);
     return;
   }
   await cdp
@@ -199,19 +219,19 @@ async function resolveSemanticInPage(tabId, { kind, target, timeoutMs = 3500 }) 
         // 2. Specialized upload lookup: direct <input type="file"> first
         if (kind === "upload") {
           const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
-          if (fileInputs.length === 1) {
+          if (fileInputs.length === 1 && (!queryName || queryName === "file")) {
             return [{ el: fileInputs[0], score: 100 }];
           }
-          if (fileInputs.length > 1) {
+          if (fileInputs.length) {
             const scored = fileInputs.map((el) => {
               const best = Math.max(
                 ...labelFor(el).map((l) => scoreText(l, queryName)),
                 scoreText(rowTextFor(el), queryName),
-                queryName ? 50 : 80
+                queryName ? 0 : 80
               );
               return { el, score: best };
-            }).sort((a, b) => b.score - a.score);
-            return scored;
+            }).filter(item => item.score >= 60).sort((a, b) => b.score - a.score);
+            if (scored.length) return scored;
           }
         }
 
@@ -299,7 +319,7 @@ async function resolveSemanticInPage(tabId, { kind, target, timeoutMs = 3500 }) 
         }
         const top = matches[0];
         const tied = matches.filter((m) => m.el !== top.el && top.score - m.score <= 4);
-        if (tied.length > 0 && top.score < 98) {
+        if (tied.length && (top.score < 98 || tied[0].score === top.score)) {
           const list = [top, ...tied].slice(0, 6).map((m, idx) => {
             const rect = m.el.getBoundingClientRect();
             return {
@@ -421,12 +441,12 @@ async function waitForInPage(tabId, { text, selector, timeoutMs = 6000 }) {
             const timer = setTimeout(() => finish({ ok: false }), spec.timeoutMs);
           });
         })()`,
-        sliceMs + 2500
+        sliceMs
       );
-      if (res?.ok) return { ok: true };
+      if (res?.ok && Date.now() <= deadline) return { ok: true };
     } catch {
       // Navigation or transient context teardown while page transitions; keep waiting until deadline.
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, Math.min(120, Math.max(0, deadline - Date.now()))));
     }
   }
 }
@@ -533,8 +553,31 @@ export async function fetchInPage(tabId, { url, method = "GET", headers = {}, bo
 }
 
 /**
- * Executes a full multi-step semantic transaction inside one tab over a single RPC call.
+ * Read the live control for both numeric and semantic targets. Never toggle blindly.
  */
+async function checked(tabId, backendNodeId) {
+  const { object } = await cdp.cdp(tabId, "DOM.resolveNode", { backendNodeId });
+  const { result } = await cdp.cdp(tabId, "Runtime.callFunctionOn", {
+    objectId: object.objectId,
+    functionDeclaration: `function() {
+      if (typeof this.checked === "boolean") return this.checked;
+      const value = this.getAttribute("aria-checked");
+      return value === "true" ? true : value === "false" ? false : null;
+    }`,
+    returnByValue: true,
+  });
+  if (typeof result?.value !== "boolean") throw new Error("Cannot verify this checkbox. Read the tab.");
+  return result.value;
+}
+
+async function setChecked(tabId, backendNodeId, desired, nameTag, prevUrl, connection) {
+  if (await checked(tabId, backendNodeId) === desired) return;
+  cdp.checkControl(tabId, connection);
+  await cdp.click(tabId, { backendNodeId, nameTag });
+  await waitReactiveSettle(tabId, prevUrl);
+  if (await checked(tabId, backendNodeId) !== desired) throw new Error("Checkbox did not change. Read the tab.");
+}
+
 export async function runTransaction(
   tabId,
   steps,
@@ -545,11 +588,13 @@ export async function runTransaction(
     if (deadlineAt == null) return requested;
     return Math.max(0, Math.min(requested, deadlineAt - Date.now()));
   };
-  await cdp.ensureAttached(tabId);
+  const { control: connection } = await cdp.ensureAttached(tabId);
   const outputs = [];
   let closed = false;
 
   for (let i = 0; i < steps.length; i++) {
+    await cdp.ensureOverlay(tabId);
+    cdp.checkControl(tabId, connection);
     const step = steps[i] || {};
     const op = String(step.op || step.action || "").toLowerCase();
     if (deadlineAt != null && Date.now() >= deadlineAt) {
@@ -567,10 +612,10 @@ export async function runTransaction(
     }
     const tabBefore = await chrome.tabs.get(tabId).catch(() => null);
     const prevUrl = tabBefore?.url || "";
+    cdp.checkControl(tabId, connection);
 
     if (op === "goto" || op === "navigate") {
-      await chrome.tabs.update(tabId, { url: step.url });
-      await waitForInteractive(tabId, clampTimeout(step.timeoutMs || 10_000), step.url || "");
+      await navigate(tabId, step.url, clampTimeout(step.timeoutMs || 10_000));
       continue;
     }
 
@@ -647,7 +692,7 @@ export async function runTransaction(
 
     if (op === "close") {
       await cdp.detach(tabId);
-      await chrome.tabs.remove(tabId).catch(() => {});
+      await chrome.tabs.remove(tabId);
       closed = true;
       break;
     }
@@ -656,113 +701,75 @@ export async function runTransaction(
       const kind = op === "set" ? "fill" : op;
       const target = step.target;
 
-      // Numeric backendNodeId shortcut (if host already translated an ElementID)
-      if (typeof step.backendNodeId === "number") {
-        if (op === "click") {
-          await cdp.click(tabId, {
-            backendNodeId: step.backendNodeId,
-            button: step.button || "left",
-            count: step.count || 1,
-            modifiers: step.modifiers || [],
-            nameTag,
-          });
-        } else if (kind === "fill") {
-          await cdp.setValue(tabId, { backendNodeId: step.backendNodeId, text: String(step.value ?? step.text ?? ""), nameTag });
-          if (step.enter) {
-            await cdp.pressKeys(tabId, [{ modifiers: [], key: "Return" }]);
-          }
-        } else if (op === "check" || op === "uncheck") {
-          await cdp.click(tabId, { backendNodeId: step.backendNodeId, button: "left", count: 1, modifiers: [], nameTag });
-        } else if (op === "upload") {
-          await cdp.uploadFiles(tabId, { backendNodeId: step.backendNodeId, files: step.files || [], nameTag });
-        }
-        await waitReactiveSettle(tabId, prevUrl);
-        continue;
-      }
-
-      // Coordinate pair shortcut `[x, y]`
-      if (Array.isArray(target) && target.length === 2 && typeof target[0] === "number" && typeof target[1] === "number") {
-        if (op === "click") {
-          await cdp.click(tabId, { x: target[0], y: target[1], button: step.button || "left", count: step.count || 1, nameTag });
-        } else if (op === "upload") {
-          await cdp.uploadFiles(tabId, { x: target[0], y: target[1], files: step.files || [], nameTag });
-        }
-        await waitReactiveSettle(tabId, prevUrl);
-        continue;
-      }
-
-      const resolved = await resolveSemanticInPage(tabId, {
-        kind,
-        target,
-        timeoutMs: clampTimeout(step.timeoutMs ?? 3500),
-      });
-
-      if (resolved?.ambiguous) {
-        return {
-          ok: false,
-          ambiguous: true,
-          failedStep: i,
-          op,
+      const point = Array.isArray(target) && target.length === 2 && target.every(Number.isFinite);
+      if (point && op !== "click" && op !== "upload") throw new Error("Use an element or label for this action.");
+      let backendNodeId = step.backendNodeId;
+      if (!point && backendNodeId == null) {
+        if (step.elementId != null) throw new Error("This element is no longer available. Read the tab.");
+        const resolved = await resolveSemanticInPage(tabId, {
+          kind,
           target,
-          candidates: resolved.candidates,
-          outputs,
-          durationMs: Date.now() - startedAt,
-          tabId,
-          closed: false,
-        };
+          timeoutMs: clampTimeout(step.timeoutMs ?? 3500),
+        });
+
+        if (resolved?.ambiguous) {
+          return {
+            ok: false,
+            ambiguous: true,
+            reason: "Several controls match. Specify a row, role or index before continuing.",
+            failedStep: i,
+            op,
+            target,
+            candidates: resolved.candidates,
+            outputs,
+            durationMs: Date.now() - startedAt,
+            tabId,
+            closed: false,
+          };
+        }
+
+        if (!resolved?.found) {
+          return {
+            ok: false,
+            notFound: true,
+            failedStep: i,
+            op,
+            target,
+            reason: resolved?.reason || `Could not find target for ${op}`,
+            outputs,
+            durationMs: Date.now() - startedAt,
+            tabId,
+            closed: false,
+          };
+        }
+
+        backendNodeId = await resolveNonceToBackendNodeId(tabId, resolved.nonce);
+        if (backendNodeId == null) throw new Error("The control moved. Read the tab before continuing.");
       }
-
-      if (!resolved?.found) {
-        return {
-          ok: false,
-          notFound: true,
-          failedStep: i,
-          op,
-          target,
-          reason: resolved?.reason || `Could not find target for ${op}`,
-          outputs,
-          durationMs: Date.now() - startedAt,
-          tabId,
-          closed: false,
-        };
+      cdp.checkControl(tabId, connection);
+      if (deadlineAt != null && Date.now() >= deadlineAt) {
+        throw new DOMException("The command expired while locating the control. Read the tab.", "TimeoutError");
       }
-
-      const backendNodeId = await resolveNonceToBackendNodeId(tabId, resolved.nonce);
-
+      const location = point ? { x: target[0], y: target[1] } : { backendNodeId };
       if (op === "check" || op === "uncheck") {
-        const wantChecked = op === "check";
-        if (Boolean(resolved.checked) !== wantChecked) {
-          await cdp.click(tabId, backendNodeId != null ? { backendNodeId, nameTag } : { x: resolved.x, y: resolved.y, nameTag });
-          await waitReactiveSettle(tabId, prevUrl);
-        }
-      } else if (op === "click") {
-        await cdp.click(
-          tabId,
-          backendNodeId != null
-            ? { backendNodeId, button: step.button || "left", count: step.count || 1, modifiers: step.modifiers || [], nameTag }
-            : { x: resolved.x, y: resolved.y, button: step.button || "left", count: step.count || 1, modifiers: step.modifiers || [], nameTag }
-        );
-        await waitReactiveSettle(tabId, prevUrl);
+        await setChecked(tabId, backendNodeId, op === "check", nameTag, prevUrl, connection);
+        continue;
+      }
+      if (op === "click") {
+        await cdp.click(tabId, {
+          ...location, button: step.button || "left", count: step.count || 1, modifiers: step.modifiers || [], nameTag,
+        });
       } else if (kind === "fill") {
-        const textVal = String(step.value ?? step.text ?? "");
-        if (backendNodeId != null) {
-          await cdp.setValue(tabId, { backendNodeId, text: textVal, nameTag });
-        } else {
-          await cdp.click(tabId, { x: resolved.x, y: resolved.y, nameTag });
-          await cdp.insertText(tabId, textVal);
-        }
+        await cdp.setValue(tabId, { backendNodeId, text: String(step.value ?? step.text ?? ""), nameTag });
         if (step.enter) {
+          cdp.checkControl(tabId, connection);
           await cdp.pressKeys(tabId, [{ key: "Return", modifiers: [] }]);
         }
-        await waitReactiveSettle(tabId, prevUrl);
-      } else if (op === "upload") {
+      } else {
         const files = Array.isArray(step.files) ? step.files : step.file ? [step.file] : [];
-        await cdp.uploadFiles(
-          tabId,
-          backendNodeId != null ? { backendNodeId, files, nameTag } : { x: resolved.x, y: resolved.y, files, nameTag }
-        );
-        await waitReactiveSettle(tabId, prevUrl);
+        await cdp.uploadFiles(tabId, { ...location, files, nameTag });
       }
+      await waitReactiveSettle(tabId, prevUrl);
       continue;
     }
 
@@ -782,17 +789,19 @@ export async function runTransaction(
   let finalUrl = "";
   let finalState = null;
   if (!closed) {
-    const tabMeta = await chrome.tabs.get(tabId).catch(() => ({ title: "", url: "" }));
+    cdp.checkControl(tabId, connection);
+    const tabMeta = await chrome.tabs.get(tabId);
     finalTitle = tabMeta.title || "";
     finalUrl = tabMeta.url || "";
     if (!closeAfter && outputs.length === 0) {
-      finalState = await cdp.readState(tabId, tabMeta, { compact: true }).catch(() => null);
+      finalState = await cdp.readState(tabId, tabMeta, { compact: true });
     }
   }
 
   if (closeAfter && !closed) {
+    cdp.checkControl(tabId, connection);
     await cdp.detach(tabId);
-    await chrome.tabs.remove(tabId).catch(() => {});
+    await chrome.tabs.remove(tabId);
     closed = true;
   }
 

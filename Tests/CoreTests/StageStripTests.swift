@@ -95,6 +95,21 @@ struct StageStripTests {
             #expect(typed.problem?.type == .windowInStageManagerStrip)
             #expect(key.problem?.type == .windowInStageManagerStrip)
             #expect(await engine.inputs.isEmpty)
+            let pasted = await run("paste hi", .paste(text: "hi"), engine, sessions, placement: placement)
+            #expect(pasted.problem == nil)
+            #expect(await engine.inputs == [.insert("hi")])
+            let save = KeyChord(modifiers: [.command], key: .character("s"))
+            let saved = await run("key super+s", .key(chords: [save]), engine, sessions, placement: placement)
+            #expect(saved.problem == nil)
+            #expect(await engine.inputs.last == .key(save))
+            await engine.refusingInserts()
+            let refused = await run("paste more", .paste(text: "more"), engine, sessions, placement: placement)
+            #expect(refused.problem?.type == .windowInStageManagerStrip)
+            #expect(await engine.inputs.last != .type("more"))
+            await engine.refusingBackground(.needsForeground)
+            let unavailable = await run("key super+s", .key(chords: [save]), engine, sessions, placement: placement)
+            #expect(unavailable.problem?.type == .needsFront)
+            #expect(unavailable.problem?.effect == Problem.Effect.none)
         }
     }
 }

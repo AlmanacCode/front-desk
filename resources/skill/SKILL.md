@@ -100,10 +100,14 @@ stay consistent.
 When Chrome has the Front Desk extension connected, work directly in real background tabs across
 all signed-in profiles without touching the user's active tab, window, or mouse.
 
-### Fastest path: atomic transactions & parallel tabs (1 call)
+### Browser sequences and parallel tabs
 
-When you know the URL and the goal, send the entire browser workflow in ONE atomic call instead of
-inspecting step by step. Semantic locators match ARIA labels, placeholders, visible text, row-scoped
+When several profiles are connected, use `computer browsers` and select the intended
+profile with `--profile`. Use one call for known steps. Earlier actions can take effect
+even if a later step fails. Read the tab to verify progress before continuing. Never
+repeat an uncertain write. If the person takes over, wait for them to finish first.
+
+Semantic locators match ARIA labels, placeholders, visible text, row-scoped
 checkboxes, and `<input type="file">` automatically, with reactive `MutationObserver` waits and
 automatic on-device OCR fallback:
 
@@ -244,6 +248,10 @@ select the folder if the panel gives you no way to reach or verify it.
   security warnings. Ask the person on screen instead (next section).
 
 ## When you need the person
+
+A Stage Manager thumbnail can reject a command with `[needs_front]` without
+asking the person. Try a different element or menu action. If none can do the
+job, use `computer ask` for the remaining step.
 
 Front Desk never brings an app in front of the person and never types a password. When a step
 needs them (a sign-in, a password field, an input that works only with the app in front), the
