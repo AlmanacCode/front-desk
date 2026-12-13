@@ -361,6 +361,70 @@ close and the other document remained intact. Both close commands reported
 confirmed each closure without a second click. Fix the post-action read
 without making an unrelated window stand in for a closed document.
 
+## Closing documents and protecting drafts, December 13
+
+Claude used only Dev MCP on two disposable Preview manifests. Setup using
+`open -gj` activated Preview once despite the background flags. The fixture
+was hidden again before testing. This cold-start interruption is unresolved.
+
+On the first candidate Claude matched the tracking numbers, read fourth-page
+totals of 350 and 351 and closed the lower-count file in 15.004 s. The other
+window remained on page one. On the cleanup candidate it checked and closed
+the remaining file in 10.197 s. The close receipts named the correct documents.
+A deliberate read on the retired handle returned `window_not_open`. Each
+trace contained one click. Separate AX observations and file hashes confirmed
+the closures and unchanged files. No activation, panel, keyboard exception
+or takeover request was observed during the tasks (49 doctor samples plus
+a 20 ms keyboard monitor). Sampled Dev peaks were 96.8 and 70.9 MiB.
+
+In a separate sustained MCP run, 3,000 alternating hidden-window reads
+returned the correct title and total. Median latency was 71.4 ms, p95
+99.9 ms. Sampled Dev footprint peaked at 81.6 MiB. This did not measure
+physical typing, cold start or savings from releasing a closed document.
+
+In an isolated Chrome for Testing profile, a background close with a
+beforeunload handler activated the draft tab and hit the 29 s caller deadline.
+Waiting for the dialog and dismissing it still switched tabs. The extension
+now checks for a handler in activated page contexts before explicit departures.
+A handler can be passive, so a refusal indicates possible unsaved work.
+Out-of-process child frames and page-initiated navigation remain unqualified.
+
+On the browser candidate we tested a blocked close, ordinary close, owner input
+before and during the check, a clean close in a sequence, reload, navigation,
+history, explicit and automatic sequence closes, parallel close, a fresh
+unactivated page and an activated child editor. All 13 cases passed in
+separate disposable profiles. The mid-check test held the inspection reply
+until simulated owner input arrived. An additional fill then refused close in
+one MCP call preserved the memo and named the prior sequence in the failure
+report. The normal state output still shows the value of the test field.
+
+The 15-minute Chrome for Testing endurance run used three scripted MCP
+clients in one profile, with other short tests in separate profiles. All
+3,000 transactions matched the requested memo and checkbox, with median
+88.9 ms. The simulated owner received all 1,000 characters with no tab
+switches. For the 144 complete samples with ten Dev processes including
+three active workers, combined worker footprint rose from 29.3 to 37.5 MiB,
+and total Dev footprint peaked at 133.0 MiB. This excludes Chrome and the
+model clients. This run used the earlier candidate and started before the
+new departure checks. It does not establish a long-term memory plateau.
+
+Ten Claude runs compared identical-looking invoice tabs in temporary
+profiles (five with the new extension and earlier host, three with the
+updated host and two after refining the interrupted close report). All preserved the pending memo and checkbox, removed only the
+archive and left all 766 simulated owner characters intact. No owner tab
+switch occurred. Each trace contained two close calls. The last nine
+also verified the saved archive value before removal via an independent
+page observer. Median model-inclusive runtime was 12.75 s.
+
+The final host also passed six direct checks covering interrupted, protected,
+ordinary and parallel closes. A pre-dispatch owner interruption reported
+no dispatch. A sequence with possible previous edits still reported an
+uncertain outcome.
+
+Two separate Claude dispatch-board runs verified the ink on a signature
+pad, a hover menu receipt, an HTML drag and drop, unchanged owner input
+and no tab switch. Both runs used a local test site in a temporary profile.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.

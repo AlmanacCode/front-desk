@@ -4,6 +4,7 @@
 import Foundation
 import Testing
 import Wire
+import os
 
 @testable import Core
 
@@ -26,6 +27,78 @@ struct CallTests {
     }
 
     private func line(_ text: String, _ command: Command) -> BatchLine { BatchLine(text: text, command: command) }
+
+    @Test func browserEditsSurviveARefusedCloseInTheActionReport() async throws {
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let script = call([], engine: ScriptedEngine(), sessions: sessions)
+        var run = try await script.open().get()
+        let refusal = Problem(.appChanged, detail: "Leave the draft open.")
+        run.recordBrowserAction(.state(tabID: 9, full: true, screenshot: false), problem: nil)
+        run.recordBrowserAction(.type(tabID: 9, text: "private draft"), problem: nil)
+        run.recordBrowserAction(.close(tabID: 9), problem: refusal)
+        let failure = ScriptFailure(cause: .problem(problem: refusal), line: 3, source: nil)
+        let reply = await script.close(&run, outcome: .finished(ScriptEnding(failure: failure)), note: nil)
+        #expect(reply.problem?.effect == .partial)
+        #expect(reply.ran == ["enter text"])
+        #expect(!reply.output.contains("private draft"))
+        #expect(!reply.output.contains("No action ran"))
+    }
+
+    @Test(arguments: [true, false], [true, false, nil] as [Bool?])
+    func boundClosureNeedsWindowServerConfirmation(observeImmediately: Bool, exists: Bool?) async throws {
+        let engine = ScriptedEngine()
+        let sessions = Sessions(stops: StopSwitch(file: nil, now: .now), protection: ProtectedApps(ownBundleIDs: []))
+        let sibling = Window(pid: 7, number: 71, title: "Sibling")
+        await engine.listingAlso([WindowListing(window: sibling, zIndex: 2, onScreen: true)])
+        let visible = OSAllocatedUnfairLock<Bool?>(initialState: true)
+        var mac = MacAccess.calm()
+        mac.windowExists = { window in window.number == 70 ? visible.withLock { $0 } : true }
+        let script = call([], engine: engine, sessions: sessions, mac: mac)
+        var run = try await script.open().get()
+        let choose = ScriptCall(app: nil, operation: .command(command: .app(name: "Notes"), emit: false))
+        guard case .done(.app(let app), _) = await script.serve(choose, &run) else {
+            Issue.record("Could not select Notes")
+            return
+        }
+        let bind = ScriptCall(app: app, operation: .command(command: .window(title: "Notes"), emit: true))
+        _ = await script.serve(bind, &run)
+        let handle = ScriptApp(pid: app.pid, name: app.name, bundleId: app.bundleId, windowNumber: 70)
+        let window = engine.window
+        #expect(await sessions.holder(of: window) != nil)
+        #expect(run.state.element(ElementID(2)) != nil)
+        await engine.closingDuringNextInput()
+        await engine.during { visible.withLock { $0 = exists } }
+        if observeImmediately { await engine.failing(at: 0, with: .effectUnverified) }
+        let click = ScriptCall(
+            app: handle,
+            operation: .command(command: .click(target: .element(id: ElementID(2)), options: Click()), emit: true))
+        let result = await script.serve(click, &run)
+        let reply = await script.close(&run, outcome: .finished(ScriptEnding()), note: nil)
+        #expect(await engine.inputs.count == 1)
+        #expect(!reply.output.contains("Sibling"))
+        #expect((await sessions.holder(of: window) == nil) == (exists == false))
+        #expect((run.state.revisions[window] == nil) == (exists == false))
+        if exists == false {
+            #expect(run.state.baselines[window] == nil)
+            #expect(!run.state.issuedIn.values.contains(window))
+            #expect(!run.state.scriptWindows.contains(window))
+            var again = try await script.open().get()
+            guard case .failed(let refusal) = await script.serve(click, &again) else {
+                Issue.record("Stale handle accepted an action")
+                return
+            }
+            #expect(refusal.type == .windowNotOpen)
+            #expect(await engine.inputs.count == 1)
+            await script.handBack(&again)
+            if case .failed(let problem) = result { Issue.record("Closure refused: \(problem)") }
+            #expect(reply.problem == nil)
+            #expect(reply.output.contains("Window \"Notes\" in Notes is closed."))
+        } else if case .failed(let problem) = result {
+            #expect(problem.type == .appNotResponding)
+        } else {
+            #expect(reply.problem != nil)
+        }
+    }
 
     @Test func documentHandlesKeepTheirOwnMenusAndRefuseSiblingElements() async throws {
         let engine = ScriptedEngine()

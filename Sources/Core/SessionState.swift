@@ -84,6 +84,19 @@ public struct SessionState: Sendable {
         }
     }
 
+    /// A closed document can have thousands of elements. Keep the ID counter monotonic,
+    /// but release its text, locators and old IDs as soon as closure is confirmed.
+    mutating func forget(_ window: Window) {
+        revisions[window] = nil
+        baselines[window] = nil
+        lastWindowOutput[window] = nil
+        scriptWindows.remove(window)
+        for (id, owner) in issuedIn where owner == window {
+            issuedIn[id] = nil
+            seen.remove(id)
+        }
+    }
+
     /// Records a revision as the window's newest.
     public mutating func store(_ revision: Revision) {
         revisions[revision.window] = revision

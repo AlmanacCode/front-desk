@@ -221,6 +221,11 @@ extension Call {
             if mac.windowExists(window) != false {
                 throw EngineError.appUnavailable
             }
+            if bound {
+                run.state.forget(window)
+                await sessions.releaseWindow(window, in: focus.app, for: session)
+                throw CallError.documentClosed
+            }
             if staysInWindow {
                 throw EngineError.refused(.windowGone)
             }

@@ -558,9 +558,13 @@ public actor Sessions {
         decline(id, at: now)
         handedBack[window] = nil
         records[ask.session]?.kept.insert(window)
-        records[ask.session]?.users[Hold(app: ask.app.pid, window: window)] = nil
-        if records[ask.session]?.users.keys.contains(where: { $0.app == ask.app.pid }) != true {
-            release(ask.session, only: [ask.app.pid])
+        releaseWindow(window, in: ask.app, for: ask.session)
+    }
+
+    func releaseWindow(_ window: Window, in app: App, for session: SessionKey) {
+        records[session]?.users[Hold(app: app.pid, window: window)] = nil
+        if records[session]?.users.keys.contains(where: { $0.app == app.pid }) != true {
+            release(session, only: [app.pid])
         } else {
             publishWorking()
         }
@@ -586,13 +590,5 @@ public actor Sessions {
 
     func agentName(of session: SessionKey) -> String? {
         records[session]?.agent.name
-    }
-}
-
-extension SessionError {
-    /// The app a refusal names, for Recently.
-    var appName: String? {
-        if case .appProtected(let app) = self { return app }
-        return nil
     }
 }

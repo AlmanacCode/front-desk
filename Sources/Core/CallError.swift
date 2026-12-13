@@ -17,10 +17,10 @@ public enum CallError: Error, Sendable, Equatable {
     case appNotChosen
     case appQuit(app: String)
     case windowNotOpen(app: String)
+    case documentClosed
     case windowNotFound(app: String, title: String, titles: [String])
     case elementGone(id: ElementID, app: String, line: Int?)
-    /// The ID was shown before Front Desk restarted, or before the conversation's record was
-    /// dropped after a long quiet spell: which window it named is no longer known.
+    /// The ID outlived its window or session record. Never assign it to a new control.
     case elementForgotten(id: ElementID, line: Int?)
     /// A sheet attached to the element's window covers it. `sheet` is the sheet's name, when it has one.
     case elementCovered(id: ElementID, app: String, sheet: String?, line: Int?)
@@ -113,6 +113,11 @@ public enum CallError: Error, Sendable, Equatable {
                 detail: "Your input reached \(app), but \(app) did not answer the read after it, so its state is not "
                     + "shown. Run `computer state` when it responds, and check it before you repeat the input.",
                 effect: .applied, category: .unavailable)
+        case .documentClosed:
+            Problem(
+                .windowNotOpen,
+                detail: "That document window is closed. Use a different handle or select another open window by title."
+            )
         case .windowNotOpen(let app):
             Problem(
                 .windowNotOpen,
@@ -134,8 +139,8 @@ public enum CallError: Error, Sendable, Equatable {
         case .elementForgotten(let id, let line):
             Problem(
                 .elementGone,
-                detail: "Element \(id) comes from an output Front Desk no longer has (it restarted, or this "
-                    + "conversation was quiet for over half an hour), so \(Self.what(line)) did not run. Run "
+                detail:
+                    "Element \(id) comes from an output Front Desk no longer has, so \(Self.what(line)) did not run. Run "
                     + "`computer app <name>` and use the new IDs.")
         case .behindDialog(let app, let line):
             Problem(

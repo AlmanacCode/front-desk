@@ -262,6 +262,18 @@ extension BrowserDesk {
         case .failure(let problem):
             return BrowserReply(output: "", problem: problem)
         case .success(let value):
+            if case .array(let results) = value["results"],
+                let blocked = results.first(where: { $0["errorName"]?.stringValue == "UnsavedChangesError" }),
+                let tab = intField(blocked, "tabId")
+            {
+                return BrowserReply(
+                    output: renderJSON(value),
+                    problem: Problem(
+                        .appChanged,
+                        detail:
+                            "Tab \(tab) may have unsaved changes. Leave it open and check the other tabs before continuing.",
+                        effect: .partial), data: value)
+            }
             let problem =
                 boolField(value, "ok")
                 ? nil

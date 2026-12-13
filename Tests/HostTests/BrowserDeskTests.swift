@@ -62,6 +62,17 @@ struct BrowserDeskTests {
                     else { continue }
                     let result: JSONValue
                     switch method {
+                    case "tabs.close", "tab.tx":
+                        let blocked = JSONValue.object([
+                            "id": .number(id), "errorName": .string("UnsavedChangesError"),
+                            "error": .string("Leave this tab open."),
+                        ])
+                        do {
+                            _ = extEnd.writeAll(try WireCoding.encodeLine(blocked))
+                        } catch {
+                            Issue.record("Could not send the departure refusal")
+                        }
+                        continue
                     case "tabs.list":
                         result = .object([
                             "tabs": .array([
@@ -155,6 +166,17 @@ struct BrowserDeskTests {
             session: session, agent: agent)
         #expect(clicked.problem == nil)
         #expect(clicked.output.contains("~ 100000 menuitem \"File (open)\""))
+
+        let close = await desk.run(.close(tabID: nil), session: session, agent: agent)
+        #expect(close.problem?.type == .appChanged)
+        #expect(close.problem?.effect == Problem.Effect.none)
+        let batch = await desk.run(
+            .transaction(
+                tabID: nil, profile: nil, url: nil, foreground: false, closeAfter: true,
+                stepsJSON: #"[{"op":"fill","target":"Name","value":"Draft"}]"#),
+            session: session, agent: agent)
+        #expect(batch.problem?.type == .appChanged)
+        #expect(batch.problem?.effect == .unknown)
 
         // 6. Stop switch blocks subsequent actions
         _ = stops.stop(session, at: .now)

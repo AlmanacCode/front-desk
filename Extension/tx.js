@@ -35,9 +35,11 @@ export async function openForDownload(tabId, url) {
 // A ready document from before the request must never authorize the next step.
 export async function navigate(tabId, url, timeoutMs) {
   const until = Date.now() + timeoutMs;
-  await cdp.ensureAttached(tabId);
+  const { control } = await cdp.ensureAttached(tabId);
+  await cdp.checkDeparture(tabId, control);
   const remaining = until - Date.now();
   if (remaining <= 0) throw new DOMException("No time left to navigate. Read the tab before continuing.", "TimeoutError");
+  cdp.checkControl(tabId, control);
   const result = await cdp.cdp(tabId, "Page.navigate", { url }, remaining);
   if (result.errorText || result.isDownload) {
     throw new Error("Navigation did not open a page. Check the tab and downloads before continuing.");
@@ -46,18 +48,19 @@ export async function navigate(tabId, url, timeoutMs) {
 }
 
 export async function navigateHistory(tabId, offset) {
-  await cdp.ensureAttached(tabId);
+  const { control } = await cdp.ensureAttached(tabId);
+  await cdp.checkDeparture(tabId, control);
   if (offset === 0) {
     const { frameTree } = await cdp.cdp(tabId, "Page.getFrameTree");
     const previousLoader = frameTree.frame.loaderId;
-    cdp.checkControl(tabId);
+    cdp.checkControl(tabId, control);
     await cdp.cdp(tabId, "Page.reload", { loaderId: previousLoader });
     return waitForInteractive(tabId, 10_000, "", { previousLoader });
   }
   const { entries, currentIndex } = await cdp.cdp(tabId, "Page.getNavigationHistory");
   const entry = entries[currentIndex + offset];
   if (!entry) throw new Error("There is no page in that direction.");
-  cdp.checkControl(tabId);
+  cdp.checkControl(tabId, control);
   await cdp.cdp(tabId, "Page.navigateToHistoryEntry", { entryId: entry.id });
   return waitForInteractive(tabId, 8000, entry.url, { historyId: entry.id });
 }
@@ -719,8 +722,7 @@ export async function runTransaction(
     }
 
     if (op === "close") {
-      await cdp.detach(tabId);
-      await chrome.tabs.remove(tabId);
+      await cdp.closeTab(tabId, connection);
       closed = true;
       break;
     }
@@ -853,9 +855,7 @@ export async function runTransaction(
   }
 
   if (closeAfter && !closed) {
-    cdp.checkControl(tabId, connection);
-    await cdp.detach(tabId);
-    await chrome.tabs.remove(tabId);
+    await cdp.closeTab(tabId, connection);
     closed = true;
   }
 

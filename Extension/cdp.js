@@ -28,6 +28,18 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (tabId == null) return;
   const info = ATTACHED.get(tabId);
 
+  // A document editor can live in a child frame. Only page worlds in this
+  // debugger session can be addressed by these execution context IDs.
+  if (info && !source.sessionId) {
+    if (method === "Runtime.executionContextCreated" && params.context.auxData?.isDefault) {
+      info.worlds.set(params.context.id, params.context.uniqueId);
+    } else if (method === "Runtime.executionContextDestroyed") {
+      info.worlds.delete(params.executionContextId);
+    } else if (method === "Runtime.executionContextsCleared") {
+      info.worlds.clear();
+    }
+  }
+
   if (method === "Page.frameNavigated" && info && !params.frame.parentId) {
     info.overlayInjected = false;
     ensureOverlay(tabId).catch(() => {});
@@ -67,10 +79,10 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
         at: Date.now(),
       };
     }
-    // Never let a JS alert/confirm/beforeunload freeze background automation.
-    const accept = params.type === "beforeunload";
+    // Never accept a request to discard unsaved work, even if a handler was
+    // installed after the departure check or navigation came from a page click.
     chrome.debugger
-      .sendCommand(source, "Page.handleJavaScriptDialog", { accept })
+      .sendCommand(source, "Page.handleJavaScriptDialog", { accept: false })
       .catch(() => {});
   } else if (method === "Page.frameNavigated" && params?.frame && !params.frame.parentId) {
     if (info) info.overlayInjected = false;
@@ -206,7 +218,7 @@ export async function ensureAttached(tabId) {
       throw err;
     }
   }
-  const info = { presses: [], control: Symbol(), yielded: null, liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [] };
+  const info = { worlds: new Map(), presses: [], control: Symbol(), yielded: null, liveStream: false, lastDialog: null, overlayInjected: false, networkLog: [] };
   ATTACHED.set(tabId, info);
 
   await Promise.allSettled([
@@ -220,6 +232,49 @@ export async function ensureAttached(tabId) {
     cdp(tabId, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, 3000),
   ]);
   return info;
+}
+
+// Chrome can activate the tab before a beforeunload dialog reaches the debugger.
+// Inspect registered listeners without calling page handlers or discarding edits.
+// A page without sticky activation cannot show that dialog.
+export async function checkDeparture(tabId, connection) {
+  checkControl(tabId, connection);
+  const worlds = [...ATTACHED.get(tabId).worlds.values()];
+  if (!worlds.length) worlds.push(undefined);
+  await Promise.all(worlds.map(world => checkPage(tabId, world)));
+  checkControl(tabId, connection);
+}
+
+async function checkPage(tabId, uniqueContextId) {
+  const { result, exceptionDetails } = await cdp(tabId, "Runtime.evaluate", {
+    uniqueContextId,
+    expression: "navigator.userActivation?.hasBeenActive === false ? null : window",
+  });
+  if (exceptionDetails || (!result?.objectId && result?.subtype !== "null")) {
+    throw new Error("Could not check the page for unsaved work. Leave the tab open.");
+  }
+  if (result.objectId) {
+    try {
+      const { listeners } = await cdp(tabId, "DOMDebugger.getEventListeners", { objectId: result.objectId });
+      if (listeners.some(listener => listener.type === "beforeunload")) {
+        throw new DOMException(
+          "This page may have unsaved changes. Leave it open or save the work on the page first.",
+          "UnsavedChangesError"
+        );
+      }
+    } finally {
+      await releaseObject(tabId, result.objectId);
+    }
+  }
+}
+
+export async function closeTab(tabId, connection) {
+  const info = await ensureAttached(tabId);
+  const expected = connection ?? info.control;
+  await checkDeparture(tabId, expected);
+  // Keep observing owner input until the removal itself. Chrome detaches on close.
+  checkControl(tabId, expected);
+  await chrome.tabs.remove(tabId);
 }
 
 export async function detach(tabId) {

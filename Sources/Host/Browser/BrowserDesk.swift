@@ -242,10 +242,17 @@ actor BrowserDesk {
                     switch dict["errorName"]?.stringValue {
                     case "TimeoutError": .deadlineReached
                     case "AbortError": .userActing
+                    case "UnsavedChangesError": .appChanged
                     default: .internalError
                     }
-                entry.continuation.resume(
-                    returning: .failure(Problem(type, detail: message, effect: Self.interruptedEffect(entry.method))))
+                // A guarded departure never started. A transaction can already have
+                // edited the page before reaching that same check.
+                let blocked =
+                    (type == .userActing && entry.method == "tabs.close")
+                    || (type == .appChanged
+                        && ["tabs.close", "tab.goto", "tab.reload", "tab.back", "tab.forward"].contains(entry.method))
+                let effect: Problem.Effect = blocked ? .none : Self.interruptedEffect(entry.method)
+                entry.continuation.resume(returning: .failure(Problem(type, detail: message, effect: effect)))
             } else if let result = dict["result"] {
                 entry.continuation.resume(returning: .success(result))
             } else {
@@ -543,17 +550,6 @@ actor BrowserDesk {
             lines.append("- \(old.id.rawValue) \(old.role) \"\(old.title)\"")
         }
         return lines
-    }
-
-    func checkYielded(_ state: SessionTabState) -> BrowserReply? {
-        guard state.userActed else { return nil }
-        return BrowserReply(
-            output: "",
-            problem: Problem(
-                .userActing,
-                detail:
-                    "The person interacted with tab \(state.tabID). Wait for them, then read `computer tab state` before acting again."
-            ))
     }
 
     func noTabSelected() -> BrowserReply {

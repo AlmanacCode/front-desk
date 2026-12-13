@@ -278,6 +278,22 @@ def exercise(ctx, folder, url, args):
         page.evaluate("location.href") == url + "/invoice"
         and field.input_value() == "Trip"
     )
+    # Chrome activates a background tab before showing its discard dialog.
+    # An agent must be able to leave the draft intact and continue elsewhere.
+    page.evaluate("""() => {
+        window.onbeforeunload = e => { e.preventDefault(); e.returnValue = true; };
+    }""")
+    for args_to_try in [
+        ["close"],
+        ["run", json.dumps([dict(op="close")])],
+        ["goto", url + "/board"],
+        ["reload"],
+        ["back"],
+    ]:
+        cli(*prefix, *args_to_try, failure="unsaved changes")
+        check_active("guarded " + args_to_try[0])
+        assert page.url == url + "/invoice" and field.input_value() == "Trip"
+    page.evaluate("window.onbeforeunload = null")
     assert worker.evaluate(active) == original
     for command, path in [
         ("back", "/login"),

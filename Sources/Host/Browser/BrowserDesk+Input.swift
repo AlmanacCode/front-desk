@@ -6,6 +6,17 @@ import Foundation
 import Wire
 
 extension BrowserDesk {
+    func checkYielded(_ state: SessionTabState) -> BrowserReply? {
+        guard state.userActed else { return nil }
+        return BrowserReply(
+            output: "",
+            problem: Problem(
+                .userActing,
+                detail:
+                    "The person interacted with tab \(state.tabID). Wait for them, then read `computer tab state` before acting again."
+            ))
+    }
+
     func handleClick(
         tabID: Int?,
         target: Target,

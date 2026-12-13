@@ -201,8 +201,17 @@ extension Call {
             run.script.boundWindow = bound
             run.state.current = focus
             do {
+                if let bound, !run.state.scriptWindows.contains(bound) { throw CallError.documentClosed }
                 let exact = problem?.type == .outcomeUnknown && focus == failedFocus?.focus
                 tail.append(try await printState(&run, full: false, exactWindow: exact))
+            } catch CallError.documentClosed {
+                // Only an implicit observation can report closure. Explicit reads on a stale
+                // handle still fail, and any previous action failure remains in force.
+                if let bound {
+                    tail.append(
+                        "Window \"\(ElementText.clean(bound.title))\" in \(ElementText.clean(focus.app.name)) is closed."
+                    )
+                }
             } catch {
                 Log.sessions.error(
                     "Could not read the state after code: \(String(describing: error), privacy: .private)")
@@ -253,7 +262,7 @@ extension Call {
         var focus = known
         if let number = app.windowNumber {
             let key = Window(pid: app.pid, number: number, title: nil)
-            guard let index = run.state.scriptWindows.firstIndex(of: key) else { throw CallError.appNotChosen }
+            guard let index = run.state.scriptWindows.firstIndex(of: key) else { throw CallError.documentClosed }
             let window = run.state.revisions[key]?.window ?? run.state.scriptWindows[index]
             run.script.boundWindow = window
             focus = SessionState.Focus(app: known.app, window: window)

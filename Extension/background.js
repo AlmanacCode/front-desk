@@ -269,7 +269,6 @@ async function dispatch(method, params) {
         tasks.map(async (item, index) => {
           let tabId = item.tabId ?? null;
           let opened = false;
-          let closed = false;
           try {
             if (tabId == null) {
               const url = item.url || "about:blank";
@@ -292,15 +291,12 @@ async function dispatch(method, params) {
               closeAfter: item.close ?? opened,
               deadlineAt,
             });
-            closed = Boolean(res.closed);
             return { index, url: item.url || res.url, ...res };
           } catch (err) {
-            return { index, url: item.url || "", ok: false, reason: String(err?.message || err) };
-          } finally {
-            if (opened && tabId != null && item.close !== false && !closed && cdp.hasControl(tabId)) {
-              await cdp.detach(tabId).catch(() => {});
-              await chrome.tabs.remove(tabId).catch(() => {});
-            }
+            // A failed task can have edited the page or already attempted to close it.
+            // Keep its tab ID for inspection. Never issue a second close in cleanup.
+            return { index, tabId, url: item.url || "", ok: false,
+              errorName: err?.name, reason: String(err?.message || err) };
           }
         })
       );
@@ -340,8 +336,7 @@ async function dispatch(method, params) {
     }
 
     case "tabs.close":
-      await cdp.detach(params.tabId);
-      await chrome.tabs.remove(params.tabId);
+      await cdp.closeTab(params.tabId);
       return { ok: true };
 
     case "tab.attach":

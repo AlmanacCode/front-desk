@@ -100,6 +100,8 @@ actor ScriptedEngine: Engine {
 
     /// Whether Notes's own window was closed (the user closed it): it is no longer listed, and
     /// reading it is refused as a closed window is.
+    private var closesOnInput = false
+    func closingDuringNextInput() { closesOnInput = true }
     var mainClosed = false
     var mainUnlisted = false
 
@@ -195,6 +197,7 @@ actor ScriptedEngine: Engine {
     ) async throws(EngineError) {
         if ended.contains(nameTag) { throw .refused(.sessionEnded) }
         if quit { throw .refused(.appGone) }
+        if closesOnInput { mainClosed = true }
         if quitsOnNextInput {
             quitsOnNextInput = false
             quit = true

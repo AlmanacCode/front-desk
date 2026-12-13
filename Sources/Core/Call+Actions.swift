@@ -319,6 +319,10 @@ extension Call {
             let after: Revision?
             do {
                 (_, after) = try await look(&run, exactWindow: false)
+            } catch CallError.documentClosed {
+                // look checked the window server too. The script's final observation names
+                // the closed document. Never reuse the before-image for a subsequent click.
+                return
             } catch {
                 if await stoppedMeanwhile(error) { throw SessionError.stoppedAfterRunning }
                 throw CallError.unreadAfterInput(app: focus.app.name)

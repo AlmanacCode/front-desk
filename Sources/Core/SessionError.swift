@@ -136,3 +136,11 @@ public enum InputError: Error, Sendable, Equatable {
         }
     }
 }
+
+extension SessionError {
+    /// The app a refusal names, for Recently.
+    var appName: String? {
+        if case .appProtected(let app) = self { return app }
+        return nil
+    }
+}
