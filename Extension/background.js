@@ -74,20 +74,26 @@ cdp.setCallbacks({
 });
 
 async function sendHello() {
-  const [id, fileAccess, tabs] = await Promise.all([
+  const [id, fileAccess, tabs, settings] = await Promise.all([
     getInstanceId(),
     chrome.extension.isAllowedFileSchemeAccess().catch(() => false),
     listTabs(),
+    chrome.storage.local.get("profileLabel"),
   ]);
   send({
     event: "hello",
     instanceId: id,
+    profile: settings.profileLabel || "",
     extensionId: chrome.runtime.id,
     version: chrome.runtime.getManifest().version,
     fileAccessAllowed: Boolean(fileAccess),
     tabs,
   });
 }
+
+chrome.storage.local.onChanged.addListener((changes) => {
+  if (changes.profileLabel && port) sendHello().catch(scheduleReconnect);
+});
 
 function connectNative() {
   if (port) return;

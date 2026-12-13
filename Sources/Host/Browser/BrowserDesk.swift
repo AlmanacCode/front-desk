@@ -83,12 +83,12 @@ actor BrowserDesk {
         let descriptor: Descriptor
         var browser: String = "Chrome"
         var profile: String = "Default"
-        var directory: String = "Default"
+        var instanceID: String?
         var fileAccessAllowed = false
         var tabs: [BrowserTabInfo] = []
 
         var slug: String {
-            "\(browser.lowercased()):\(directory)"
+            "\(browser.lowercased()):\(instanceID ?? key)"
         }
 
         init(key: String, descriptor: Descriptor) {
@@ -175,7 +175,7 @@ actor BrowserDesk {
 
     /// Snapshot of all connected browser profiles for `computer browsers` and `computer doctor`.
     func connectedProfiles() -> [BrowserProfileInfo] {
-        links.values.map { link in
+        links.values.filter { $0.instanceID != nil }.map { link in
             BrowserProfileInfo(
                 id: link.key,
                 browser: link.browser,
@@ -255,8 +255,12 @@ actor BrowserDesk {
         case "hello":
             guard let link = links[profileKey] else { return }
             if case .string(let browser) = dict["browser"], !browser.isEmpty { link.browser = browser }
-            if case .string(let profile) = dict["profile"], !profile.isEmpty { link.profile = profile }
-            if case .string(let dir) = dict["profileDirectory"], !dir.isEmpty { link.directory = dir }
+            let id = (UUID(uuidString: stringField(decoded, "instanceId"))?.uuidString ?? link.key).lowercased()
+            guard link.instanceID == nil || link.instanceID == id else { return }
+            link.instanceID = id
+            let label = String(stringField(decoded, "profile").prefix(40)).trimmingCharacters(
+                in: .whitespacesAndNewlines)
+            link.profile = label.isEmpty || label.contains(":") ? "Profile \(id.prefix(8))" : ElementText.clean(label)
             if case .bool(let allowed) = dict["fileAccessAllowed"] { link.fileAccessAllowed = allowed }
             updateTabs(for: profileKey, from: decoded)
             Log.ui.info(
@@ -421,18 +425,14 @@ actor BrowserDesk {
     }
 
     func matchingProfileKeys(filter: String?) -> [String] {
-        guard let filter, !filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return Array(links.keys)
-        }
+        let connected = links.values.filter { $0.instanceID != nil }
+        guard let filter else { return connected.map(\.key) }
         let needle = filter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let exact = links.values.filter {
-            $0.slug.lowercased() == needle || $0.directory.lowercased() == needle
-                || $0.profile.lowercased() == needle || $0.key.lowercased() == needle
-        }
-        if !exact.isEmpty { return exact.map(\.key) }
-        return links.values.filter {
-            $0.slug.lowercased().contains(needle) || $0.directory.lowercased().contains(needle)
-                || $0.profile.lowercased().contains(needle) || $0.browser.lowercased().contains(needle)
+        guard !needle.isEmpty else { return [] }
+        // A stale selector must never resolve to a different account by substring.
+        return connected.filter {
+            $0.slug.lowercased() == needle || $0.key.lowercased() == needle
+                || $0.profile.lowercased() == needle || $0.browser.lowercased() == needle
         }.map(\.key)
     }
 
@@ -446,7 +446,7 @@ actor BrowserDesk {
             output: "",
             problem: Problem(
                 .appNotFound,
-                detail: "Choose one connected profile. Run `computer browsers` and use its full name with --profile."))
+                detail: "Choose one connected profile. Run `computer browsers` and use its ID with --profile."))
     }
 
     func updateTabs(for profileKey: String, from value: JSONValue) {

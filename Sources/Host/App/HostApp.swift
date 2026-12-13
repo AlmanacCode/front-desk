@@ -428,7 +428,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
 
     private func startBrowserDesk() {
         let bridge = Bundle.main.bundleURL.appending(path: "Contents/Helpers/\(BrowserIdentity.bridgeExecutableName)")
-        let registered = BrowserManifests.register(bridgeExecutable: bridge)
+        let registered = BrowserManifests.register(
+            bridgeExecutable: bridge, development: paths.bundleID.hasSuffix(".dev"))
         if !registered.isEmpty {
             Log.ui.info(
                 "Registered browser native host for: \(registered.joined(separator: ", "), privacy: .public)")

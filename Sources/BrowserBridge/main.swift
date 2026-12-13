@@ -9,13 +9,13 @@ import Wire
 ///
 /// Chrome speaks 4-byte little-endian length-prefixed JSON on stdin/stdout; `Front Desk.app`
 /// speaks newline-delimited JSON on `browser.sock`. This process connects the two, injecting the
-/// discovered browser family and profile name so `Front Desk.app` knows every open profile.
+/// browser family. The extension supplies the profile identity in its hello.
 enum BrowserBridgeMain {
     private static let maximumNativeFrameBytes = 16 * 1024 * 1024
 
     static func run() {
         signal(SIGPIPE, SIG_IGN)
-        let identity = BrowserProfileDiscovery.detect()
+        let browser = BrowserProfileDiscovery.browser()
         let home = FileManager.default.homeDirectoryForCurrentUser
         let candidates = socketCandidates(home: home)
 
@@ -59,7 +59,7 @@ enum BrowserBridgeMain {
                 guard let frame = readNativeFrame(fd: STDIN_FILENO) else {
                     break
                 }
-                let line = wrapChromeFrame(frame, identity: identity)
+                let line = wrapChromeFrame(frame, browser: browser)
                 if isHelloFrame(frame) { cachedHello = line }
                 if hostFD < 0 { hostFD = connectToHost(candidates: candidates) }
                 if hostFD >= 0 {
@@ -136,7 +136,7 @@ enum BrowserBridgeMain {
         return -1
     }
 
-    private static func wrapChromeFrame(_ frame: Data, identity: BrowserProfileDiscovery.Identity) -> Data {
+    private static func wrapChromeFrame(_ frame: Data, browser: String) -> Data {
         do {
             let decoded = try WireCoding.decode(JSONValue.self, from: frame)
             guard case .object(var dict) = decoded else {
@@ -144,9 +144,7 @@ enum BrowserBridgeMain {
                 line.append(0x0A)
                 return line
             }
-            dict["browser"] = .string(identity.browser)
-            dict["profile"] = .string(identity.profile)
-            dict["profileDirectory"] = .string(identity.directory)
+            dict["browser"] = .string(browser)
             return try WireCoding.encodeLine(JSONValue.object(dict))
         } catch {
             var line = frame

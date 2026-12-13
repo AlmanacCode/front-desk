@@ -52,7 +52,9 @@ struct BrowserSetupView: View {
     }
 
     private var subtitle: String {
-        if setup.browserConnected { return "Agents work in background tabs, never the one you’re in." }
+        if setup.browserConnected {
+            return "Agents can work in background tabs. Click the extension in each profile to name it."
+        }
         if opened { return "\(target.extensionsURL) is copied. Paste it if \(target.name) didn’t open it." }
         return "Add \(setup.appName) to \(target.name) so agents can work in background tabs."
     }

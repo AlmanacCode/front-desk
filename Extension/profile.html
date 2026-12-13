@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Front Desk</title>
+<style>
+  :root { color-scheme: light dark; font: 14px system-ui; }
+  body { width: 270px; margin: 18px; }
+  header { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 16px; }
+  p { opacity: .8; line-height: 1.45; }
+  label { font-weight: 550; }
+  input, button { font: inherit; padding: 8px 10px; border-radius: 8px; }
+  input { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 12px; border: 1px solid GrayText; }
+  button { background: #bb205f; color: white; border: none; font-weight: 550; cursor: pointer; }
+  output { margin-left: 8px; }
+</style>
+<header><img src="images/icon32.png" width="24" height="24" alt="">Front Desk</header>
+<p>Give this browser profile a name so agents can tell your accounts apart.</p>
+<form>
+  <label for="label">Profile name</label>
+  <input id="label" maxlength="40" pattern="[^:]*" title="Choose a name without a colon" placeholder="Work or Personal" disabled>
+  <button disabled>Save</button>
+  <output aria-live="polite"></output>
+</form>
+<script src="profile.js"></script>
+</html>

@@ -43,6 +43,7 @@ enum BrowserManifests {
     @discardableResult
     static func register(
         bridgeExecutable: URL,
+        development: Bool,
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [String] {
         let bridgePath = bridgeExecutable.path(percentEncoded: false)
@@ -78,7 +79,10 @@ enum BrowserManifests {
                 try fm.createDirectory(at: hostsDir, withIntermediateDirectories: true)
                 let existing = fm.contents(atPath: fileURL.path(percentEncoded: false))
                 if existing != payload {
-                    try payload.write(to: fileURL, options: .atomic)
+                    // Both builds share a native host name. Starting Dev must never redirect
+                    // an installed extension away from the release, even during a launch race.
+                    if development && existing != nil { continue }
+                    try payload.write(to: fileURL, options: development ? .withoutOverwriting : .atomic)
                 }
                 installed.append(browser.name)
             } catch {

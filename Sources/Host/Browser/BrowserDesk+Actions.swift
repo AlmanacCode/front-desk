@@ -128,12 +128,14 @@ extension BrowserDesk {
     }
 
     func handleListBrowsers() async -> BrowserReply {
-        for key in Array(links.keys) {
+        for key in matchingProfileKeys(filter: nil) {
             if case .success(let value) = await sendRPC(to: key, method: "tabs.list", params: .object([:])) {
                 updateTabs(for: key, from: value)
             }
         }
-        let orderedLinks = links.values.sorted { ($0.browser, $0.profile) < ($1.browser, $1.profile) }
+        let orderedLinks = links.values.filter { $0.instanceID != nil }.sorted {
+            ($0.browser, $0.profile) < ($1.browser, $1.profile)
+        }
         let lines = orderedLinks.map { link in
             let uploads = link.fileAccessAllowed ? "uploads:ready" : "uploads:enable-file-urls"
             return "\(link.slug)  \(link.browser) — \(link.profile)  (\(link.tabs.count) tabs, \(uploads))"
@@ -145,7 +147,6 @@ extension BrowserDesk {
                     "key": .string(link.key),
                     "browser": .string(link.browser),
                     "profile": .string(link.profile),
-                    "profileDirectory": .string(link.directory),
                     "fileAccessAllowed": .bool(link.fileAccessAllowed),
                     "tabCount": .number(Double(link.tabs.count)),
                 ])

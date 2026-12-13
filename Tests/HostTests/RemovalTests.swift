@@ -87,8 +87,17 @@ struct RemovalTests {
         try Data("#!/bin/sh\n".utf8).write(to: bridge)
         try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bridge.path)
 
-        let registered = BrowserManifests.register(bridgeExecutable: bridge, home: home)
+        let dev = home.appending(path: "dev-bridge")
+        try files.copyItem(at: bridge, to: dev)
+        #expect(BrowserManifests.register(bridgeExecutable: dev, development: true, home: home).count == 2)
+        let registered = BrowserManifests.register(bridgeExecutable: bridge, development: false, home: home)
         #expect(Set(registered) == ["Chrome", "Brave"])
+
+        #expect(BrowserManifests.register(bridgeExecutable: dev, development: true, home: home).isEmpty)
+        let chromeManifest = chromeDir.appending(
+            path: "NativeMessagingHosts/com.usealmanac.frontdesk.browser.json")
+        _ = BrowserManifests.unregister(bridgeExecutable: dev, home: home)
+        #expect(files.fileExists(atPath: chromeManifest.path))
 
         // Point Brave's manifest at a different app copy: unregister must leave it alone.
         let braveManifest = braveDir.appending(
@@ -101,8 +110,6 @@ struct RemovalTests {
 
         let left = BrowserManifests.unregister(bridgeExecutable: bridge, home: home)
         #expect(left.isEmpty)
-        let chromeManifest = chromeDir.appending(
-            path: "NativeMessagingHosts/com.usealmanac.frontdesk.browser.json")
         #expect(!files.fileExists(atPath: chromeManifest.path))
         #expect(files.fileExists(atPath: braveManifest.path))
     }

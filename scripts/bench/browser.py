@@ -32,7 +32,7 @@ class Site(BaseHTTPRequestHandler):
             self.send_header(
                 "Set-Cookie", "bench=allowed; HttpOnly; SameSite=Strict; Path=/"
             )
-            body = b"<title>Profile active</title><a href='/invoice'>View invoice</a>"
+            body = b"<title>Profile active</title><a href='/invoice'>View invoice</a><input aria-label='Draft'>"
         elif "bench=allowed" not in self.headers.get("Cookie", ""):
             self.send_error(403)
             return
@@ -53,7 +53,7 @@ class Site(BaseHTTPRequestHandler):
             if self.path == "/slow":
                 time.sleep(0.8)
             self.send_response(200)
-            body = b"""<title>Invoice</title><a href="/download" download>Download invoice</a>
+            body = b"""<title>Invoice</title><h1>Invoice FD-271</h1><a href="/download" download>Download invoice</a>
             <button onclick="this.remove()">Duplicate</button><button onclick="this.remove()">Duplicate</button>
             <label>Receipt <input type=file onchange="this.files[0].text().then(t=>document.querySelector('output').textContent=t)"></label>
             <output></output><label>Memo <input type=text></label>
@@ -120,6 +120,32 @@ def exercise(ctx, folder, url):
     assert f"Tab {tab}:" in result
     check_active("new")
     prefix = ["tab", str(tab)]
+    # Navigate by the visible link as well as by URL. Keep typing into the original
+    # tab while the agent works in a second one in the same profile.
+    draft = owner.get_by_label("Draft")
+    draft.focus()
+    invoice = [
+        dict(op="click", target="View invoice"),
+        dict(op="wait", text="FD-271"),
+        dict(op="fill", target="Memo", value="Trip"),
+        dict(op="click", target="Save memo"),
+        dict(op="read", what="text"),
+    ]
+    with subprocess.Popen(
+        [CLI, *prefix, "run", json.dumps(invoice)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        owner.keyboard.type("Keep my draft", delay=15)
+        output, error = proc.communicate(timeout=10)
+        assert not proc.returncode and "Saved" in output, error
+    field = page.get_by_label("Memo")
+    assert field.input_value() == "Trip" and draft.input_value() == "Keep my draft"
+    assert page.evaluate("location.href") == url + "/invoice"
+    check_active("owner typing")
+    cli(*prefix, "back")
+    assert page.evaluate("location.href") == url + "/login"
     steps = [
         dict(op="goto", url=url + "/redirect"),
         dict(op="fill", target="Memo", value="Trip"),
@@ -128,7 +154,6 @@ def exercise(ctx, folder, url):
         dict(op="read", what="text"),
     ]
     assert "Saved" in cli(*prefix, "run", json.dumps(steps))
-    field = page.get_by_label("Memo")
     assert (
         page.evaluate("location.href") == url + "/invoice"
         and field.input_value() == "Trip"
@@ -223,7 +248,70 @@ def exercise(ctx, folder, url):
         ),
     )
     assert field.input_value() == "continued" and owner.url == url + "/login"
+    assert draft.input_value() == "Keep my draft"
     cli("end")
+
+
+def exercise_profiles(launch, extension_id, url):
+    def identify(ctx, marker, rename):
+        owner = ctx.pages[0]
+        owner.goto(url + "/login#" + marker)
+        popup = ctx.new_page()
+        popup.goto(f"chrome-extension://{extension_id}/profile.html")
+        field = popup.get_by_label("Profile name")
+        if rename:
+            field.fill("Work")
+            popup.get_by_role("button", name="Save").click()
+            popup.get_by_text("Saved", exact=True).wait_for()
+        else:
+            assert field.input_value() == "Work"
+        popup.close()
+        for _ in range(50):
+            result = subprocess.run(
+                [CLI, "browsers"], capture_output=True, text=True, timeout=5
+            )
+            for line in result.stdout.splitlines():
+                if " — Work  " not in line:
+                    continue
+                key = line.split("  ")[0]
+                tabs = cli("tabs", "--profile", key)
+                if owner.url in tabs:
+                    assert tabs.count(url + "/login#") == 1
+                    return key
+            time.sleep(0.05)
+        raise RuntimeError("Profile label or account routing did not update")
+
+    with launch("work") as first, launch("personal") as second:
+        a = identify(first, "one", True)
+        b = identify(second, "two", True)
+        assert a != b
+        for flags in ([], ["--profile", "Work"], ["--profile", a[:-1]]):
+            cli(
+                "tab",
+                "new",
+                url + "/login",
+                *flags,
+                failure="Choose one connected profile",
+            )
+        assert len(first.pages) == len(second.pages) == 1
+        for ctx, other, key in [(first, second, a), (second, first, b)]:
+            with ctx.expect_page():
+                cli("tab", "new", url + "/login", "--profile", key)
+            assert len(other.pages) == 1
+            cli("tab", "close")
+        cli("end")
+    with launch("personal") as restarted:
+        assert identify(restarted, "two", False) == b
+        cli(
+            "tab",
+            "new",
+            url + "/login",
+            "--profile",
+            a,
+            failure="Choose one connected profile",
+        )
+        assert len(restarted.pages) == 1
+        cli("end")
 
 
 def main():
@@ -239,31 +327,38 @@ def main():
         sync_playwright() as pw,
     ):
         folder = Path(tmp)
-        host = folder / "NativeMessagingHosts" / (name + ".json")
-        host.parent.mkdir()
-        host.write_text(
-            json.dumps(
-                dict(
-                    name=name,
-                    description="Front Desk test",
-                    type="stdio",
-                    path=str(HELPERS / "front-desk-browser-bridge"),
-                    allowed_origins=[f"chrome-extension://{extension_id}/"],
+
+        def launch(profile):
+            home = folder / profile
+            host = home / "NativeMessagingHosts" / (name + ".json")
+            host.parent.mkdir(parents=True, exist_ok=True)
+            host.write_text(
+                json.dumps(
+                    dict(
+                        name=name,
+                        description="Front Desk test",
+                        type="stdio",
+                        path=str(HELPERS / "front-desk-browser-bridge"),
+                        allowed_origins=[f"chrome-extension://{extension_id}/"],
+                    )
                 )
             )
-        )
+            ctx = pw.chromium.launch_persistent_context(
+                str(home),
+                channel="chromium",
+                headless=True,
+                args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}"],
+            )
+            ctx.set_default_timeout(5000)
+            return ctx
+
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        ctx = pw.chromium.launch_persistent_context(
-            tmp,
-            channel="chromium",
-            headless=True,
-            args=[f"--disable-extensions-except={EXT}", f"--load-extension={EXT}"],
-        )
-        ctx.set_default_timeout(5000)
+        url = f"http://127.0.0.1:{server.server_port}"
         try:
-            exercise(ctx, folder, f"http://127.0.0.1:{server.server_port}")
+            with launch("primary") as ctx:
+                exercise(ctx, folder, url)
+            exercise_profiles(launch, extension_id, url)
         finally:
-            ctx.close()
             server.shutdown()
     print("Passed")
 
