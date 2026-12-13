@@ -155,7 +155,8 @@ struct ClientConnection: Sendable {
             }
             var call = scriptCall(caller, session: request.session, shell: request.shell, deadline: request.deadline)
             if let path = request.pdf {
-                let attachment = PDFAttachment(path: path, files: call.files)
+                let attachment = PDFAttachment(
+                    path: path, files: call.files, output: request.pdfOutput, beforeSave: call.checkPDFSave)
                 call.pdf = { try await attachment.process($0) }
             }
             let reply = await scripts.evaluate(request.code, call: call)

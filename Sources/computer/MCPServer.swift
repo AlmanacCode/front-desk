@@ -7,12 +7,12 @@ import Wire
 
 /// Stdio only. The host owns the runner and safety checks, as it does for the shell command.
 struct MCPServer {
-    let evaluate: (String, Deadline, String?) async -> Result<RunReply, Problem>
+    let evaluate: (String, Deadline, String?, String?) async -> Result<RunReply, Problem>
     let forget: (Deadline) async -> Result<ForgetReply, Problem>
     private var initialized = false
 
     init(
-        evaluate: @escaping (String, Deadline, String?) async -> Result<RunReply, Problem>,
+        evaluate: @escaping (String, Deadline, String?, String?) async -> Result<RunReply, Problem>,
         forget: @escaping (Deadline) async -> Result<ForgetReply, Problem>
     ) {
         self.evaluate = evaluate
@@ -112,17 +112,28 @@ struct MCPServer {
             guard let code = args["code"]?.stringValue,
                 !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                 code.count <= EvaluateRequest.maximumCodeCharacters,
-                args.keys.allSatisfy({ ["code", "title", "timeout_ms", "pdf"].contains($0) }),
+                args.keys.allSatisfy({ ["code", "title", "timeout_ms", "pdf", "pdfOutput"].contains($0) }),
                 args["pdf"] == nil || args["pdf"]?.stringValue?.hasPrefix("/") == true,
                 args["title"] == nil || args["title"]?.stringValue != nil
             else { return .invalidParams(id) }
+            if args["pdfOutput"] != nil,
+                args["pdf"] == nil || args["pdfOutput"]?.stringValue?.hasPrefix("/") != true
+            {
+                return .tool(
+                    id,
+                    problem: Problem(
+                        .invalidCommand,
+                        detail:
+                            "No code ran. Pass pdf and pdfOutput as absolute path strings. Put ifMatch inside computer.pdf({pages:'all',export:true,ifMatch:hash}) in code."
+                    ))
+            }
             let milliseconds = args["timeout_ms"]?.numberValue ?? Double(Timing.mcpDefaultMilliseconds)
             guard args["timeout_ms"] == nil || args["timeout_ms"]?.numberValue != nil,
                 milliseconds.rounded() == milliseconds, milliseconds >= 1,
                 milliseconds <= Double(Timing.mcpMaximumMilliseconds)
             else { return .invalidParams(id) }
             let deadline = Deadline(fromNow: .milliseconds(Int(milliseconds)))
-            switch await evaluate(code, deadline, args["pdf"]?.stringValue) {
+            switch await evaluate(code, deadline, args["pdf"]?.stringValue, args["pdfOutput"]?.stringValue) {
             case .success(let reply):
                 return .tool(id, text: reply.output, images: reply.images?.map(\.jpeg) ?? [], problem: reply.problem)
             case .failure(let problem):

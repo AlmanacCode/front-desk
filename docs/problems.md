@@ -40,6 +40,8 @@ improve, the types are [public API](public-api.md).
 | <a id="user_stopped"></a>`user_stopped` | The user stopped you | `needs_auth` | 81 |
 | <a id="user_acting"></a>`user_acting` | The user is using the app | `transient` | 75 |
 | <a id="app_changed"></a>`app_changed` | The app changed since your last output | `conflict` | 80 |
+| <a id="file_changed"></a>`file_changed` | The file has changed | `conflict` | 80 |
+| <a id="file_exists"></a>`file_exists` | A file already exists there | `conflict` | 80 |
 | <a id="window_in_use"></a>`window_in_use` | Another agent is using the window | `conflict` | 80 |
 | <a id="app_protected"></a>`app_protected` | Agents are kept out of the app | `invalid` | 64 |
 | <a id="input_blocked"></a>`input_blocked` | Typing is blocked | `needs_auth` | 77 |

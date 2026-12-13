@@ -18,7 +18,7 @@ struct Invocation: Equatable {
         /// One command from the arguments, or a batch from stdin.
         case run([BatchLine])
         /// `js <code>`, or `js` with the code on stdin.
-        case evaluate(String, pdf: String? = nil)
+        case evaluate(String, pdf: String? = nil, pdfOutput: String? = nil)
         /// `js --reset`.
         case forget
         /// `browsers`, `tabs`, or `tab ...`.
@@ -104,12 +104,22 @@ struct Invocation: Equatable {
         if words == ["--reset"] { return .success(.forget) }
         var words = words
         var pdf: String?
-        if words.first == "--pdf" {
+        var pdfOutput: String?
+        while let flag = words.first, flag == "--pdf" || flag == "--pdf-output" {
             guard words.count >= 2, words[1].hasPrefix("/") else {
                 return .failure(CommandParser.invalid("Use computer js --pdf /absolute/file.pdf 'computer.pdf()'."))
             }
-            pdf = words[1]
+            if flag == "--pdf", pdf == nil {
+                pdf = words[1]
+            } else if flag == "--pdf-output", pdfOutput == nil {
+                pdfOutput = words[1]
+            } else {
+                return .failure(CommandParser.invalid("Supply only one input and one output PDF per call."))
+            }
             words.removeFirst(2)
+        }
+        guard pdfOutput == nil || pdf != nil else {
+            return .failure(CommandParser.invalid("Attach a PDF with --pdf before saving a copy."))
         }
         let code = words.isEmpty ? stdin : words.joined(separator: " ")
         guard let code, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -125,6 +135,6 @@ struct Invocation: Equatable {
                         + "`computer js` takes, so nothing ran. Split it into several calls; your variables carry over."
                 ))
         }
-        return .success(.evaluate(code, pdf: pdf))
+        return .success(.evaluate(code, pdf: pdf, pdfOutput: pdfOutput))
     }
 }

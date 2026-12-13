@@ -46,7 +46,7 @@ can follow a real action, so inspect the app before repeating the action.
 
 Variables and app bindings persist in the conversation (or in the stdio
 connection when the client exports no conversation ID). `js_reset` clears the
-variables. `js` accepts `code`, an optional `title`, an optional `pdf` path and an optional `timeout_ms`
+variables. `js` accepts `code`, an optional `title`, optional `pdf` and `pdfOutput` paths and an optional `timeout_ms`
 (30 seconds by default, at most 55 seconds).
 
 Code mode exposes compatibility aliases such as `getAXState` and `getScreenshot`.
@@ -82,16 +82,29 @@ Use a regular local, unencrypted PDF of at most 32 MiB. The path is not a JavaSc
 
 ```sh
 computer js --pdf "/tmp/Invoice.pdf" 'computer.pdf()'
-computer js --pdf "/tmp/Invoice.pdf" 'computer.pdf({pages:[3,1],rotations:[90,0],export:true}).path'
+computer js --pdf "/tmp/Invoice.pdf" --pdf-output "/tmp/Packet.pdf" 'computer.pdf({pages:[3,1],rotations:[90,0],export:true})'
 ```
+
+For a lasting copy, supply the exact new path with `pdfOutput` alongside `pdf` (CLI
+`--pdf-output` alongside `--pdf`). The enclosing folder must already exist on a writable local
+volume outside the session cache. Use a visible .pdf filename and no symlinks. One successful
+`export:true` writes the file and returns `temporary:false`. A read alone never saves a file.
+Without a destination the copy is temporary. The host never picks another name or replaces a
+file. On `file_exists` or an uncertain result, inspect the destination before doing anything else.
+
+Every read returns the source `sha256`. Pass it as `ifMatch` when exporting on a later call.
+If the newly attached bytes differ, `file_changed` stops the operation before a write.
+Export returns the **output** `sha256`. Reattach that path and compare hashes before an
+authorized upload. To copy the original unchanged, use `{pages:"all",export:true}`. This
+preserves the entire file, even when the initial read only listed 12 pages.
 
 - `computer.pdf()` and `cua.pdf()` return the source `pageCount`, the first 12 `pages` and a
   `nextPage` number when more remain. A page has `page` (one-based source number), `rotation`,
   `text` and `truncated`. Text is limited to 12,000 UTF-8 bytes per page and 100,000 per request.
 - Select 1–100 source numbers with `pages`. Order and repetitions matter. `export:true` requires
-  explicit pages and adds `path` and `temporary:true`. Optional `rotations` are relative clockwise
+  explicit pages and adds `path` and `temporary`. Optional `rotations` are relative clockwise
   turns in multiples of 90 degrees, one per exported page. Returned rotations include those turns.
-  Page copying does not guarantee preservation of document-level forms, outlines or signatures.
+  Rebuilding pages does not guarantee preservation of document-level forms, outlines or signatures.
 - For a scanned page use `{pages:[2],scan:true}` alone. It emits one JPEG and returns `imagePath`
   and `ocr:true`. Verify recognized text against the image before relying on it.
 - Generated files share a 32 MiB allowance per evaluation. Temporary paths expire on host restart

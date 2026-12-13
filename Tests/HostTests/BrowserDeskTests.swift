@@ -11,6 +11,29 @@ import Wire
 
 @Suite("BrowserDesk")
 struct BrowserDeskTests {
+    @Test func fileUploadsPreserveOrderAndRejectTheWholeInvalidSelection() throws {
+        let path = URL(filePath: #filePath)
+        let sibling = path.deletingLastPathComponent().appending(path: "PDFAttachmentTests.swift")
+        let first = JSONValue.string(path.path)
+        let second = JSONValue.string(sibling.path)
+        for field in ["file", "files"] {
+            var step = [field: first]
+            try BrowserUpload.normalize(&step)
+            #expect(step == ["files": .array([first])])
+        }
+        var ordered: [String: JSONValue] = ["files": .array([second, first])]
+        try BrowserUpload.normalize(&ordered)
+        #expect(ordered["files"] == .array([second, first]))
+        let bad: [[String: JSONValue]] = [
+            [:], ["files": .array([])], ["files": .array([first, .null])],
+            ["files": .string("relative.pdf")], ["file": first, "files": second],
+            ["file": .string(path.deletingLastPathComponent().path)],
+        ]
+        for var step in bad {
+            #expect(throws: BrowserUpload.invalid) { try BrowserUpload.normalize(&step) }
+        }
+    }
+
     @Test("discovers profile, opens background tab, diffs elements, enforces protected domains and Stop")
     func endToEndBrowserProtocol() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "fd-browser-test-\(UUID().uuidString)")

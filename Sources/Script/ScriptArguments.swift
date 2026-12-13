@@ -20,11 +20,11 @@ enum ScriptArguments {
             }
             switch method {
             case "pdf":
-                return parsed.options(0, ["pages", "rotations", "export", "scan"]).flatMap { options in
+                return parsed.options(0, ["pages", "rotations", "export", "scan", "ifMatch"]).flatMap { options in
                     guard let request = PDFOptions(options) else {
                         return .failure(
                             invalid(
-                                "Use computer.pdf({pages:[3,1], export:true, rotations:[90,0]}). For OCR use {pages:[1],scan:true} alone. Specify 1–100 page numbers and one optional rotation per page in 90° steps for export."
+                                "Use computer.pdf({pages:[3,1], export:true, rotations:[90,0]}). For OCR use {pages:[1],scan:true} alone. Export 1–100 pages with optional 90° turns, or pages:\"all\" unchanged. ifMatch takes a SHA-256 hash."
                             ))
                     }
                     return .success(.pdf(request))

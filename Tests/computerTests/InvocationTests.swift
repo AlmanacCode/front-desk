@@ -15,6 +15,14 @@ struct InvocationTests {
         let stdin = try Invocation.parse(["js", "--pdf", path], batch: code).get()
         #expect(inline.command == .evaluate(code, pdf: path))
         #expect(inline == stdin)
+        let output = "/tmp/Final #1.pdf"
+        let save = try Invocation.parse(["js", "--pdf", path, "--pdf-output", output], batch: code).get()
+        #expect(save.command == .evaluate(code, pdf: path, pdfOutput: output))
+        #expect(throws: Problem.self) { try Invocation.parse(["js", "--pdf-output", output, code]).get() }
+        #expect(throws: Problem.self) {
+            try Invocation.parse(["js", "--pdf", path, "--pdf-output", "new.pdf", code]).get()
+        }
+        #expect(throws: Problem.self) { try Invocation.parse(["js", "--pdf", path, "--pdf", output, code]).get() }
         #expect(throws: Problem.self) { try Invocation.parse(["js", "--pdf", "relative.pdf", code]).get() }
     }
 

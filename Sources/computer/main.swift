@@ -19,7 +19,11 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 let names = arguments.filter { !$0.hasPrefix("-") }
 let asksForHelp = arguments.contains("--help") || arguments.contains("-h")
 let jsArguments = arguments.drop(while: { $0 == "--json" })
-let readsPDFCode = jsArguments.count == 3 && jsArguments.prefix(2).elementsEqual(["js", "--pdf"])
+let readsPDFCode =
+    jsArguments.first == "js" && (jsArguments.count == 3 || jsArguments.count == 5)
+    && stride(from: 1, to: jsArguments.count, by: 2).allSatisfy {
+        ["--pdf", "--pdf-output"].contains(jsArguments[jsArguments.startIndex + $0])
+    }
 let readsStdin = !asksForHelp && (names.isEmpty || readsPDFCode || (names == ["js"] && !arguments.contains("--reset")))
 let batch: String? =
     readsStdin && isatty(STDIN_FILENO) == 0
@@ -48,8 +52,10 @@ case .success(let invocation):
     case .run(let lines):
         let budget = Timing.waitBudget(lines).map { Deadline(fromNow: $0) } ?? deadline
         exit(await Run(output: output, shell: shell, deadline: budget, session: session, lines: lines).run())
-    case .evaluate(let code, let pdf):
-        exit(await Script(output: output, shell: shell, session: session).evaluate(code, deadline: deadline, pdf: pdf))
+    case .evaluate(let code, let pdf, let pdfOutput):
+        exit(
+            await Script(output: output, shell: shell, session: session).evaluate(
+                code, deadline: deadline, pdf: pdf, pdfOutput: pdfOutput))
     case .mcp:
         exit(await MCPServer.run(shell: shell, session: session))
     case .forget:

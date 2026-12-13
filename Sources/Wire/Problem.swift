@@ -105,6 +105,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case diskFull = "disk_full"
     case versionMismatch = "version_mismatch"
     case sandboxBlocked = "sandbox_blocked"
+    case fileChanged = "file_changed"
+    case fileExists = "file_exists"
     case invalidCommand = "invalid_command"
     case userStopped = "user_stopped"
     case userActing = "user_acting"
@@ -155,6 +157,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .diskFull: "There is not enough disk space"
         case .versionMismatch: "Front Desk needs to restart"
         case .sandboxBlocked: "The shell's sandbox blocked the connection"
+        case .fileChanged: "The file has changed"
+        case .fileExists: "A file already exists there"
         case .invalidCommand: "The command is not valid"
         case .userStopped: "The user stopped you"
         case .userActing: "The user is using the app"
@@ -214,7 +218,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
             .invalid
         case .scriptError, .scriptReset: .invalid
         case .userActing, .deadlineReached, .setupInProgress, .computerUpdating, .waitingForPerson: .transient
-        case .appChanged, .windowInUse, .elementGone, .elementCovered, .screenshotStale: .conflict
+        case .fileChanged, .fileExists, .appChanged, .windowInUse, .elementGone, .elementCovered, .screenshotStale:
+            .conflict
         case .outcomeUnknown, .internalError, .keyboardReturned: .outcomeUnknown
         }
     }

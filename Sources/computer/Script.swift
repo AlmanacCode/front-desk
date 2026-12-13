@@ -19,8 +19,8 @@ final class Script {
         self.session = session
     }
 
-    func evaluate(_ code: String, deadline: Deadline, pdf: String?) async -> Int32 {
-        switch await evaluateReply(code, deadline: deadline, pdf: pdf) {
+    func evaluate(_ code: String, deadline: Deadline, pdf: String?, pdfOutput: String?) async -> Int32 {
+        switch await evaluateReply(code, deadline: deadline, pdf: pdf, pdfOutput: pdfOutput) {
         case .failure(let problem): return output.fail(problem)
         case .success(let reply): return Run.show(reply, output)
         }
@@ -35,9 +35,12 @@ final class Script {
         }
     }
 
-    func evaluateReply(_ code: String, deadline: Deadline, pdf: String?) async -> Result<RunReply, Problem> {
+    func evaluateReply(
+        _ code: String, deadline: Deadline, pdf: String?, pdfOutput: String?
+    ) async -> Result<RunReply, Problem> {
         let request = EvaluateRequest(
-            session: session, shell: shell, deadline: deadline.earlier(by: Timing.replyGrace), code: code, pdf: pdf)
+            session: session, shell: shell, deadline: deadline.earlier(by: Timing.replyGrace), code: code, pdf: pdf,
+            pdfOutput: pdfOutput)
         return await call(.evaluate(request), expecting: RunReply.self, deadline: deadline)
     }
 

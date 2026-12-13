@@ -56,7 +56,13 @@ enum MCPTools {
                 "pdf": .object([
                     "type": .string("string"),
                     "description": .string(
-                        "Absolute local PDF path attached for this call. computer.pdf() reads the first 12 saved pages without opening Preview. Use {pages:[2],scan:true} for an image and on-device OCR of one page. computer.pdf({pages:[3,1], rotations:[90,0], export:true}) creates a temporary session copy and returns its path."
+                        "Absolute local PDF path attached for this call. computer.pdf() reads the first 12 saved pages without opening Preview. Use {pages:[2],scan:true} for an image and on-device OCR of one page. Use computer.pdf({pages:[3,1],rotations:[90,0],export:true}) for selected pages. For an exact copy use computer.pdf({pages:'all',export:true,ifMatch:prior.sha256}) in code. ifMatch is optional and rejects a changed source."
+                    ),
+                ]),
+                "pdfOutput": .object([
+                    "type": .string("string"),
+                    "description": .string(
+                        "Only an absolute path string such as /tmp/Final.pdf. With pdf attached and export:true in code, saves one new file in an existing local folder. Omit for temporary copies. Never overwrites. On file_exists inspect the existing file. Reattach the returned path to verify sha256."
                     ),
                 ]),
                 "title": .object(["type": .string("string"), "description": .string("Short description of the step.")]),

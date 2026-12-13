@@ -481,6 +481,85 @@ keyboard exceptions. CLI arguments and stdin both read the requested
 pages. A separate warm MCP client made 90 verified three-page copies with
 a 3.48 ms median and 4.91 ms p95, excluding independent verification.
 
+## Permanent copies and browser attachments, December 13
+
+Signed local Dev builds only. Disposable files, a temporary headless Chromium
+profile, local invoice forms and a synthetic owner draft were used throughout.
+No personal site, real submission or public deployment was involved.
+
+With the first candidate, three independent MCP clients raced to save different
+packets at one new path, 100 times. Each race produced exactly one winner and
+two file_exists conflicts. The first observed bytes before all requests returned
+matched the final copy in 100/100 races. A separate reader checked the page
+content, rotations and SHA-256. The existing file, source and symlink targets
+were unchanged. Winner latency was 4.59 ms median and 6.66 ms p95.
+
+Claude Code, with Front Desk MCP js as its only tool, used two seven-page
+manifests with identical basenames and two background invoice forms with
+identical titles. It excluded rejected shipments, sorted by carton count,
+turned the largest load clockwise, saved two Batch.pdf files in different
+folders and reattached both before uploading. Only the archive was reviewed
+and saved. The first run took 23.55 s. Independent checks confirmed totals
+of 1,255 and 1,068, the two exact file selections, unchanged originals and
+neighboring files, one assignment per form, and 142/142 owner characters.
+The focus monitor recorded zero activations and no shared panel events.
+
+Tests caught a directory check that treated /var and /private/var as different
+locations. The final code checks the actual directory relationship. It also
+rejects publishing a staged file if its parent moved, a simulated stop arrived,
+or a competing writer got the name during serialization. A whole-file copy
+preserves the exact input bytes. The optional ifMatch check is against the
+snapshot loaded by this evaluation, not a lock against subsequent edits.
+
+The earlier signed candidate ran for 1,320 seconds with three MCP clients.
+Across 4,329 transactions, 435 permanent exports were independently parsed.
+Median transaction latency was 102.44 ms (p95 108.91 ms), including form edits
+and a PDF operation. The active field received 1,443/1,443 simulated inputs.
+There were no blur events, tab switches, focus requests, app activations or
+keyboard exceptions in 2,454 samples. The 257 complete footprint readings
+with ten Dev processes had first/last twelve-sample medians of 113.1 and
+125.8 MiB, peaking at 126.6 MiB. The three workers accounted for 32.5 and
+39.5 MiB respectively. All three exited on disconnect before the host restart.
+Chromium went from 651.0 to 803.0 MiB separately. This does not establish a
+long-term plateau or isolate the cause of growth.
+
+A separate local form reproduced a silent attachment mismatch. Supplying
+files as a single string in a transaction returned success but the field
+still contained Set 0 (SHA-256 prefix b15169f525ea392f) instead of the requested
+Set 1 (018cade554d36640). The harness originally expected the field to clear.
+Reading its File bytes established that Chromium retained the old file.
+
+After a signed Dev restart, all 102 files whose hashes were recorded before
+restart still matched, as did the page order, contents and rotations of the
+435 additional copies. On the updated host the upload test read the intended
+Set 1 bytes. It also checked ordered multi-file selection and a parallel
+upload. Seven malformed selections were refused without changing the
+original receipt or memo. A separate test typed OWNER in the target tab
+before a direct upload by ID. It returned user_acting, with zero file changes
+and the typed text intact. No desktop input was used.
+
+The updated build also passed the two-manifest Claude trial in 21.40 s,
+including 129/129 simulated owner keystrokes, both exact saved and reattached
+paths, matching uploaded bytes and no activation or shared panel events.
+A further 100 races again had one complete winner each (median 4.61 ms,
+p95 5.39 ms). CLI arguments and stdin both saved copies and reported exit
+80 on collisions. MCP rejected a changed source and a session-cache output.
+The first recovery agent confused the hash option with the output argument.
+The request was rejected before code ran. The tool now explains the exact
+argument placement on that failure.
+
+After clarifying the MCP schema, a fresh Claude session completed the same
+recovery trial with new disposable paths in 24.24 s and ten MCP calls.
+It encountered file_changed and file_exists, inspected the existing packet,
+saved a byte-identical copy of the smaller packet to a new path and reattached
+it. The originals and the occupied destination stayed unchanged. No app
+activation, panel or keyboard exception was observed. Both object and encoded
+object destinations were separately refused before JavaScript evaluation.
+
+These checks verify local file selection, not acceptance by a remote service.
+They do not cover a physical user, network drives, cloud placeholders, native
+Save As panels or Preview thumbnail dragging.
+
 ## Next failures to address
 
 1. Isolate why Preview sometimes keeps the selected thumbnail in place after a drag. Measure residual keyboard transfers during export.

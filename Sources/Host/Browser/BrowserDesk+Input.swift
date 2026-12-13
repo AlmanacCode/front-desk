@@ -187,13 +187,8 @@ extension BrowserDesk {
         guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: nameTag) else {
             return noTabSelected()
         }
-        for path in files {
-            guard FileManager.default.fileExists(atPath: path) else {
-                return BrowserReply(
-                    output: "",
-                    problem: Problem(.invalidCommand, detail: "File not found: \(path). Pass an absolute path."))
-            }
-        }
+        if let yielded = checkYielded(active) { return yielded }
+        do { try BrowserUpload.validate(files) } catch { return BrowserReply(output: "", problem: error) }
         var params: [String: JSONValue] = [
             "tabId": .number(Double(active.tabID)),
             "files": .array(files.map { .string($0) }),

@@ -4,6 +4,16 @@
 import Wire
 
 extension Call {
+    /// Page selection and serialization can outlast the caller. Recheck before publishing a file.
+    public func checkPDFSave() async throws {
+        guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
+        guard connected(), deadline.remaining > Timing.lineReserve else {
+            throw Problem(.deadlineReached, detail: "The call ended before the PDF was saved. Inspect the destination.")
+        }
+        try mac.macState().checkScreen()
+        try await sessions.check(DocumentTarget.viewer, for: session)
+    }
+
     func processPDF(_ options: PDFOptions, _ run: inout Progress) async throws -> ScriptAnswer {
         guard let pdf else {
             throw Problem(

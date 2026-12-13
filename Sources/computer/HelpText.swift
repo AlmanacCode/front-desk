@@ -111,6 +111,8 @@ enum HelpText {
           js --pdf /path/file.pdf 'computer.pdf()'    read saved pages without opening Preview
           js --pdf /path/file.pdf 'computer.pdf({pages:[3,1],rotations:[90,0],export:true})'
                                    export a temporary session copy in that order, turning page 3 clockwise
+          js --pdf /path/input.pdf --pdf-output /path/new.pdf 'computer.pdf({pages:[2,1],export:true})'
+                                   save one new PDF in an existing folder without overwriting
           js --reset               forget your variables (apps and windows stay as they are)
           computer.app(name)       print the window like `app`; return an app
           computer.apps()          return [{name, bundleId, running, windows, protected}]

@@ -200,6 +200,9 @@ extension ScriptArguments {
                 files = [one]
             } else if case .array(let list) = filesArg {
                 files = list.compactMap(\.stringValue)
+                guard !files.isEmpty, files.count == list.count else {
+                    return .failure(browserInvalid("tab.upload needs a nonempty list of file paths."))
+                }
             } else {
                 return .failure(browserInvalid("tab.upload(target, files) needs a file path or array of paths."))
             }

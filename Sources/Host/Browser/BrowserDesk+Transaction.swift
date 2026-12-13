@@ -19,14 +19,14 @@ extension BrowserDesk {
         if let url, let blocked = protection.match(urlString: url) {
             return BrowserReply(output: "", problem: Problem(.appProtected, detail: blocked.reason))
         }
-        let parsedSteps: [JSONValue]
+        var parsedSteps: [JSONValue]
         do {
             parsedSteps = try WireCoding.decode([JSONValue].self, from: Data(stepsJSON.utf8))
         } catch {
             return BrowserReply(
                 output: "", problem: Problem(.invalidCommand, detail: "Transaction steps must be a valid JSON array."))
         }
-        if let violation = validateTransactionSteps(parsedSteps) {
+        if let violation = prepareTransactionSteps(&parsedSteps) {
             return BrowserReply(output: "", problem: violation)
         }
 
@@ -230,7 +230,7 @@ extension BrowserDesk {
         session: SessionKey,
         nameTag: String
     ) async -> BrowserReply {
-        let tasks: [JSONValue]
+        var tasks: [JSONValue]
         do {
             tasks = try WireCoding.decode([JSONValue].self, from: Data(tasksJSON.utf8))
         } catch {
@@ -241,13 +241,17 @@ extension BrowserDesk {
             return BrowserReply(
                 output: "", problem: Problem(.invalidCommand, detail: "Parallel tasks cannot be empty."))
         }
-        for task in tasks {
-            if case .object(let dict) = task {
+        for index in tasks.indices {
+            if case .object(var dict) = tasks[index] {
                 if let url = dict["url"]?.stringValue, let blocked = protection.match(urlString: url) {
                     return BrowserReply(output: "", problem: Problem(.appProtected, detail: blocked.reason))
                 }
-                if case .array(let nested) = dict["steps"], let violation = validateTransactionSteps(nested) {
-                    return BrowserReply(output: "", problem: violation)
+                if case .array(var nested) = dict["steps"] {
+                    if let violation = prepareTransactionSteps(&nested) {
+                        return BrowserReply(output: "", problem: violation)
+                    }
+                    dict["steps"] = .array(nested)
+                    tasks[index] = .object(dict)
                 }
             }
         }
@@ -532,15 +536,15 @@ extension BrowserDesk {
 
     private func stepOp(_ step: JSONValue) -> String {
         guard case .object(let dict) = step else { return String() }
-        if let op = dict["op"]?.stringValue { return op.lowercased() }
+        if let op = dict["op"]?.stringValue, !op.isEmpty { return op.lowercased() }
         if let action = dict["action"]?.stringValue { return action.lowercased() }
         return String()
     }
 
-    private func validateTransactionSteps(_ steps: [JSONValue]) -> Problem? {
-        for step in steps {
-            guard case .object(let obj) = step else { continue }
-            let op = stepOp(step)
+    private func prepareTransactionSteps(_ steps: inout [JSONValue]) -> Problem? {
+        for index in steps.indices {
+            guard case .object(var obj) = steps[index] else { continue }
+            let op = stepOp(steps[index])
             if op == "goto" || op == "navigate" || op == "fetch",
                 let stepURL = obj["url"]?.stringValue,
                 let blocked = protection.match(urlString: stepURL)
@@ -548,17 +552,8 @@ extension BrowserDesk {
                 return Problem(.appProtected, detail: blocked.reason)
             }
             if op == "upload" {
-                var paths: [String] = []
-                if case .array(let arr) = obj["files"] {
-                    paths = arr.compactMap(\.stringValue)
-                } else if let one = obj["files"]?.stringValue ?? obj["file"]?.stringValue {
-                    paths = [one]
-                }
-                for path in paths {
-                    if !FileManager.default.fileExists(atPath: path) {
-                        return Problem(.invalidCommand, detail: "File not found: \(path). Pass an absolute path.")
-                    }
-                }
+                do { try BrowserUpload.normalize(&obj) } catch { return error }
+                steps[index] = .object(obj)
             }
         }
         return nil
