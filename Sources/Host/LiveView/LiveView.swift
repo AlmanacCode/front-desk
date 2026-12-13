@@ -70,7 +70,7 @@ final class LiveView: NSObject {
     }
 
     /// Points the pointer must move before a press on a tile is a drag rather than a click.
-    private static let dragDistance: CGFloat = 4
+    static let dragDistance: CGFloat = 4
     private static let cornerKey = "LiveViewCorner"
 
     init(stop: @escaping (SessionKey) -> Void) {

@@ -10,11 +10,31 @@ import Wire
 /// native macOS window tiles — with zero macOS Screen Recording indicator.
 @MainActor
 final class BrowserLiveDeck {
+    @MainActor
+    struct Press {
+        private var start: CGPoint?
+
+        mutating func down(_ point: CGPoint) { start = point }
+
+        mutating func dragged(_ point: CGPoint) {
+            if let start, hypot(point.x - start.x, point.y - start.y) >= LiveView.dragDistance {
+                self.start = nil
+            }
+        }
+
+        mutating func clicked(at point: CGPoint) -> Bool {
+            dragged(point)
+            defer { start = nil }
+            return start != nil
+        }
+    }
+
     private struct Card {
         let panel: TilePanel
         let view: TileView
         var profileID: String
         var tabID: Int
+        var press = Press()
     }
 
     private let stop: (SessionKey) -> Void
@@ -30,6 +50,10 @@ final class BrowserLiveDeck {
     func show(_ frame: BrowserLiveFrame) {
         guard !hidden.contains(frame.session) else { return }
         if var existing = cards[frame.session] {
+            // The same panel can start showing a different tab mid-gesture.
+            if existing.profileID != frame.profileID || existing.tabID != frame.tabID {
+                existing.press = Press()
+            }
             existing.profileID = frame.profileID
             existing.tabID = frame.tabID
             cards[frame.session] = existing
@@ -40,11 +64,12 @@ final class BrowserLiveDeck {
         let origin = cornerOrigin(for: size, index: cards.count)
         let session = frame.session
         let pointer = TileView.Pointer(
-            down: { _ in },
-            dragged: { _ in },
-            up: { [weak self] _ in
-                // A session can move to a different tab while reusing its panel.
-                guard let self, let card = self.cards[session] else { return }
+            down: { [weak self] point in self?.cards[session]?.press.down(point) },
+            dragged: { [weak self] point in self?.cards[session]?.press.dragged(point) },
+            up: { [weak self] point in
+                guard let self, self.cards[session]?.press.clicked(at: point) == true,
+                    let card = self.cards[session]
+                else { return }
                 self.focus(card.profileID, card.tabID)
             })
         let view = TileView(

@@ -10,6 +10,24 @@ import Testing
 /// stand, and how they move.
 @MainActor
 struct LiveViewTests {
+    @Test func browserTileFocusRequiresAClick() {
+        var press = BrowserLiveDeck.Press()
+        let orphan = press.clicked(at: .zero)
+        #expect(!orphan)
+        press.down(.zero)
+        press.dragged(CGPoint(x: 5, y: 0))
+        let returnedDrag = press.clicked(at: .zero)
+        #expect(!returnedDrag)
+        press.down(.zero)
+        let distantRelease = press.clicked(at: CGPoint(x: 0, y: 5))
+        #expect(!distantRelease)
+        press.down(.zero)
+        let click = press.clicked(at: CGPoint(x: 1, y: 1))
+        #expect(click)
+        let secondRelease = press.clicked(at: .zero)
+        #expect(!secondRelease)
+    }
+
     private let display = CGRect(x: 0, y: 0, width: 1_000, height: 800)
 
     private func window(_ number: Int, _ bounds: CGRect, pid: Int32 = 1, layer: Int = 0) -> ListedWindow {
