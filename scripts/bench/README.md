@@ -12,7 +12,8 @@ python3 scripts/bench/code-mode.py --live --out /tmp/front-desk-bench --repeats 
 
 The script runs all four arms serially. Use `--arm` and `--task` to narrow a run.
 It configures the MCP arm for the subprocess, so the app's Codex toggle can stay
-off. The Codex CLI arm needs access to Front Desk's socket and runs in a temporary
+off. The MCP arm requests automatic review with `--approve-for-me` for that
+noninteractive run. The Codex CLI arm needs access to Front Desk's socket and runs in a temporary
 working directory with the full-access sandbox setting. The Claude CLI arm
 enables Bash and approves the `computer` command.
 
@@ -100,3 +101,35 @@ trial lost the expected active tab. The subsequent runs recorded activation
 events throughout the background portion of each test and saw no switch.
 This is a controlled cookie-gated fixture. The native Codex browser host
 was unavailable for a paired test.
+
+### Follow-up with Chrome for Testing
+
+Native Codex could operate the Chrome for Testing window through macOS
+accessibility. On a separate cookie-gated loopback page, it followed the
+invoice link, entered Trip, saved and read back the page in 1,518 ms across
+two calls. It downloaded a 15-byte receipt and uploaded the same file through
+the macOS picker. The page echoed the expected contents.
+
+With the extension, Dev completed this workflow five times headless and
+five times in a window. The same link, fill, save and read in a single CLI
+transaction took 185 ms median headless and 166 ms median with a window.
+These timings exclude startup, downloads and uploads. The owner tab remained
+selected. Starting the headed browser through Playwright brought its app
+forward for about three seconds. This compares one native accessibility run
+with batched extension runs. It does not measure the Codex browser extension.
+
+The regression test now types a draft on the original tab during a linked
+invoice edit. It also opens two temporary profiles, names both Work using
+the extension popup, verifies exact selection and ambiguous refusal, then
+restarts one to check identity persistence. No real profile is needed.
+Profile IDs come from extension storage. Use the ID printed by
+`computer browsers` instead of a Chrome directory or a partial name.
+Reinstalling the extension can reset the ID. Dev leaves registrations from a
+release install in place, so the test registers Dev inside each temporary
+profile's own browser data directory.
+
+In the Codex 0.177.3 CLI, interactive approval was unavailable during
+`exec`. Two attempted MCP calls were cancelled before reaching the app.
+With automatic review for the run, the agent read Calculator, performed the
+five clicks and verified 42 in 20.919 seconds across two MCP calls including
+model and review time. Independent display verification passed.

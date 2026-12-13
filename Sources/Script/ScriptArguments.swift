@@ -35,6 +35,7 @@ enum ScriptArguments {
         switch method {
         case "state", "getAXState": return state(parsed, codex: method == "getAXState")
         case "find": return parsed.text(0, "words such as \"Save\"").map { .find(words: $0) }
+        case "waitFor": return parsed.text(0, "words such as \"Save\"").map { .waitFor(words: $0) }
         case "elements": return .success(.elements)
         case "windows": return .success(.windows)
         case "capture":

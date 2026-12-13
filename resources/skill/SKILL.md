@@ -143,7 +143,7 @@ or CSS `selector`), `eval`, `fetch` (authenticated in-origin API replay), `asser
 
 ### Direct tab commands
 
-- `computer browsers` lists connected profiles (`chrome:Profile 1`, `chrome:Default`, …).
+- `computer browsers` lists connected profiles. Use the exact ID shown with `--profile`. Names are optional and can repeat. Check the tabs for that ID before choosing an account.
 - `computer tabs [--profile <id>]` lists open tabs with their IDs (`<tabId>`).
 - `computer tab new <url> [--profile <id>]` opens a new background tab and prints its accessibility tree.
 - `computer tab <tabId> state [--full]`, `click <ref|x,y>`, `fill <label> <val>`, `check <label>`,
@@ -178,6 +178,7 @@ instead of single commands. It saves a round trip for each step the code decides
 | `computer.apps()` | `[{name, bundleId, running, windows, protected}]` | nothing |
 | `app.state()` | the text it printed | what changed, like `computer state`; `{full: true}`, `{screenshot: true}` |
 | `app.find(words)`, `app.elements()` | elements: every match, or the whole window | nothing |
+| `app.waitFor(words)` | like `find`, checking the current window until a match or up to two seconds. Returns `[]` if absent. Check for a unique match before acting. | nothing |
 | `app.screenshot()` | `{path, width, height}` | the screenshot line |
 | `app.window(title)` | the text it printed | that window |
 | `app.click(target, {mouseButton, clickCount, key})`, `set(target, text)`, `type(text)`, `paste(text)`, `key(keys)`, `scroll(target, direction, pages)`, `drag([x, y], [x, y])`, `select(target, text, {prefix, suffix, selectionType})`, `action(target, name)` | nothing | nothing (see below) |

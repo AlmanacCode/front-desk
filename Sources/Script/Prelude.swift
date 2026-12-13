@@ -73,6 +73,7 @@ enum Prelude {
             const methods = {
               state: (options) => printedText(on('state', options)),
               find: (words) => on('find', words).elements.map(element),
+              waitFor: (words) => on('waitFor', words).elements.map(element),
               elements: () => on('elements').elements.map(element),
               screenshot: (options) => {
                 const answer = on('screenshot', options);

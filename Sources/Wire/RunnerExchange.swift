@@ -45,6 +45,8 @@ public enum ScriptOperation: Sendable, Equatable, Codable {
     case targeted(command: Command, id: ElementID)
     /// `app.find(words)`: every matching element, without its parents or children.
     case find(words: String)
+    /// `app.waitFor(words)`: read again until the current window contains a match.
+    case waitFor(words: String)
     /// `app.elements()`.
     case elements
     /// `app.windows()`.

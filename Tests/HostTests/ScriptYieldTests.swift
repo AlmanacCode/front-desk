@@ -53,6 +53,8 @@ struct ScriptYieldTests {
         clock.advance(.seconds(9))
         let reply = await evaluate(
             """
+            if (contacts.waitFor("Bea").length !== 1) throw Error("Missed the changed field")
+            if (contacts.waitFor("missing-control").length) throw Error("Unexpected match")
             contacts.state()
             const types = []
             for (const [id, name] of [[1, "Ana"], [2, "Lee"]]) {

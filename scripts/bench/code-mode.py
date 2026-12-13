@@ -61,6 +61,8 @@ def agent_command(args, arm, cwd):
         # The CLI arm needs the local Front Desk socket. It runs in the benchmark's empty cwd.
         command += ["--sandbox", "danger-full-access"]
     if arm == "codex-mcp":
+        # Noninteractive exec cannot answer approval prompts. Keep review scoped to this run.
+        command += ["--approve-for-me"]
         command += [
             "-c", f"mcp_servers.front_desk.command={json.dumps(args.computer, ensure_ascii=False)}",
             "-c", 'mcp_servers.front_desk.args=["mcp"]',

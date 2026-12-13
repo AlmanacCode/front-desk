@@ -75,7 +75,7 @@ struct FakeHost {
         switch call.operation {
         case .command(.app, let emit): .done(value: .app(app: notesApp), printed: emit)
         case .command(.state, let emit): .done(value: .text(text: "Window \"Notes\" in Notes."), printed: emit)
-        case .find, .elements: .done(value: .elements(elements: [doneButton]), printed: false)
+        case .find, .waitFor, .elements: .done(value: .elements(elements: [doneButton]), printed: false)
         case .command(.click(.element(ElementID(99)), _), _):
             .failed(
                 problem: Problem(

@@ -253,6 +253,8 @@ extension Call {
             return try await answer(command, emit: true, &run, keyboardTarget: id)
         case .apps:
             return .done(value: .apps(apps: try await appInfos()), printed: false)
+        case .waitFor(let words):
+            return try await waitForElements(words, &run)
         case .find(let words):
             let focus = try currentFocus(run)
             let revision = try await read(try focus.openWindow(), app: focus.app, &run)
@@ -280,6 +282,32 @@ extension Call {
         case .browser:
             return .failed(
                 problem: Problem(.appNotFound, detail: "Browser control is unavailable in this host instance."))
+        }
+    }
+
+    /// Observe only. Never repeat the action that triggered the transition or mark a
+    /// read inside the script as output the agent has already seen.
+    private func waitForElements(_ words: String, _ run: inout Progress) async throws -> ScriptAnswer {
+        let end = clock.now() + Timing.controlWait
+        var delay = Timing.launchInitialPoll
+        while true {
+            guard connected(), deadline.remaining > Timing.lineReserve else {
+                return .failed(problem: ScriptError.deadlineReached(shell: shell, before: "the next window read"))
+            }
+            guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
+            try mac.macState().checkScreen()
+            let (_, revision) = try await look(&run, exactWindow: false)
+            if let revision {
+                let found = StateText.matching(words, in: revision)
+                if !found.isEmpty {
+                    run.state.seen.formUnion(found.map(\.id))
+                    return .done(value: .elements(elements: Self.elements(found, in: revision)), printed: false)
+                }
+            }
+            let remaining = end - clock.now()
+            guard remaining > .zero else { return .done(value: .elements(elements: []), printed: false) }
+            try await clock.sleep(min(delay, remaining))
+            delay = min(delay * 2, Timing.launchPoll)
         }
     }
 

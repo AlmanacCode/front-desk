@@ -158,7 +158,13 @@ public enum Timing {
     /// several. Initial.
     public static let launchWindow: Duration = .seconds(4)
 
-    /// 0.25 s: how often that wait looks for the window.
+    /// Give a native app up to two seconds to populate controls after showing its window.
+    public static let controlWait: Duration = .seconds(2)
+
+    /// Start at 30 ms so a window available on the next few frames can be read promptly.
+    public static let launchInitialPoll: Duration = .milliseconds(30)
+
+    /// Cap the interval at 250 ms while a slow app initializes.
     public static let launchPoll: Duration = .milliseconds(250)
 
     /// 2 s: after input to an app with no window open (File > New, ⌘N), how long the output waits

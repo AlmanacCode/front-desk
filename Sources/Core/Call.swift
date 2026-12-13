@@ -195,7 +195,7 @@ public struct Call: Sendable {
             if window == nil { window = try await finder.frontWindow(of: app, deadline: deadline) }
             if launched { run.notes.append("Opened \(ElementText.clean(app.name)) (PID \(app.pid)).") }
             if window == nil, launched {
-                window = try await firstWindow(of: app, finder)
+                window = try await awaitWindow(of: app, finder, within: Timing.launchWindow)
                 if window == nil { run.opening.insert(app.pid) }
             }
             run.trace.add("window-selection", since: picking, now: clock.now())
@@ -259,13 +259,18 @@ public struct Call: Sendable {
         return .read
     }
 
-    /// The first window of an app this call opened. LaunchServices answers before most apps have
-    /// drawn one, and "no window open" would send the agent to File > New for a second one.
-    private func firstWindow(of app: App, _ finder: AppFinder) async throws -> Window? {
-        let started = clock.now()
-        while clock.now() - started < Timing.launchWindow, deadline.remaining > Timing.launchReserve {
-            try await clock.sleep(Timing.launchPoll)
+    /// Launch and File > New can answer before the first window exists. Both callers already
+    /// looked once. Probe quickly for a warm app, backing off while a cold app starts.
+    func awaitWindow(of app: App, _ finder: AppFinder, within limit: Duration) async throws -> Window? {
+        let end = clock.now() + limit
+        var delay = Timing.launchInitialPoll
+        while clock.now() < end, deadline.remaining > Timing.launchReserve {
+            let budget = min(end - clock.now(), deadline.remaining - Timing.launchReserve)
+            guard budget > .zero else { break }
+            try await clock.sleep(min(delay, budget))
+            guard deadline.remaining > Timing.launchReserve else { break }
             if let window = try await finder.frontWindow(of: app, deadline: deadline) { return window }
+            delay = min(delay * 2, Timing.launchPoll)
         }
         return nil
     }
