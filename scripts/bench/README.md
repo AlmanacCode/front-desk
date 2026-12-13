@@ -245,6 +245,11 @@ test. Stop with Control-C or use `--once` for a snapshot. It samples macOS
 from the Chrome for Testing processes with a live Dev bridge. Close unrelated
 Dev trials first. CPU is the change in user and system time for surviving PIDs
 as a percent of one core. Compare measured and found counts for missing samples.
+Within Dev, `scriptCount` and `scriptMiB` show the JavaScript workers already
+included in the total. Sample both before and after a client exits. Named
+conversations keep their variables for 30 idle minutes plus a maintenance
+sweep. The disposable Claude MCP trials use a fresh session ID and reset
+only their own variables when they finish, including on timeout.
 No process names or arguments are logged. Browser GPU allocations are included
 in Chrome. These figures measure the whole running setup, including idle workers.
 

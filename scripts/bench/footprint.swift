@@ -22,7 +22,7 @@ func usage(_ pid: Int32) -> Usage? {
     return Usage(bytes: info.ri_phys_footprint, ticks: info.ri_user_time + info.ri_system_time)
 }
 
-func groups() throws -> [String: Set<Int32>] {
+func groups() throws -> (processes: [String: Set<Int32>], scripts: Set<Int32>) {
     let task = Process()
     let pipe = Pipe()
     task.executableURL = URL(fileURLWithPath: "/bin/ps")
@@ -33,6 +33,7 @@ func groups() throws -> [String: Set<Int32>] {
     task.waitUntilExit()
     guard task.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
     var dev = Set<Int32>()
+    var scripts = Set<Int32>()
     var browsers = Set<Int32>()
     var children: [Int32: [Int32]] = [:]
     var chrome = Set<Int32>()
@@ -42,6 +43,7 @@ func groups() throws -> [String: Set<Int32>] {
         let path = fields[2]
         if path.contains("/Front Desk Dev.app/") {
             dev.insert(pid)
+            if path.hasSuffix("/computer-use-script") { scripts.insert(pid) }
             if path.hasSuffix("/front-desk-browser-bridge") { browsers.insert(parent) }
         } else {
             if path.hasSuffix("/Google Chrome for Testing") { chrome.insert(pid) }
@@ -53,7 +55,7 @@ func groups() throws -> [String: Set<Int32>] {
     while let pid = queue.popLast() {
         for child in children[pid] ?? [] where browsers.insert(child).inserted { queue.append(child) }
     }
-    return ["dev": dev, "chromeForTesting": browsers]
+    return (["dev": dev, "chromeForTesting": browsers], scripts)
 }
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--pid" {
@@ -65,7 +67,7 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--pid" {
 var previous: [Int32: Usage] = [:]
 var last = mach_absolute_time()
 while true {
-    let processes = try groups()
+    let (processes, scripts) = try groups()
     let now = mach_absolute_time()
     var current: [Int32: Usage] = [:]
     var output: [String: [String: Double]] = [:]
@@ -81,6 +83,12 @@ while true {
             if let old = previous[pid], old.ticks <= value.ticks { ticks += value.ticks - old.ticks }
         }
         var sample = ["MiB": Double(bytes) / 1_048_576, "measured": Double(count), "found": Double(pids.count)]
+        if name == "dev" {
+            // Report the subset from the same sample without counting workers twice.
+            let workers = scripts.compactMap { current[$0] }
+            sample["scriptMiB"] = Double(workers.reduce(UInt64(0)) { $0 + $1.bytes }) / 1_048_576
+            sample["scriptCount"] = Double(workers.count)
+        }
         if !previous.isEmpty { sample["cpuPercent"] = 100 * Double(ticks) / Double(now - last) }
         output[name] = sample
     }

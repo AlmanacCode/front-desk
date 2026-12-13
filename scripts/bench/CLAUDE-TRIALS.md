@@ -118,11 +118,38 @@ sample during the repeat measured 132 MiB across Dev processes and 884 MiB
 across Chrome processes. This excludes model and benchmark clients. It does
 not measure idle retention.
 
+## Thirty-minute endurance and idle retention
+
+On signed Dev build 152, three scripted MCP clients completed 2,021 rounds
+in 30 minutes in headless Chrome for Testing. The 6,063 fill, toggle and
+read transactions took a median 76.5 ms each. Every memo and checkbox matched
+on every round. All 2,021 simulated owner characters arrived, with no tab
+activation. These clients used fixed commands, without model latency.
+
+Physical footprint samples tracked the three active JavaScript workers
+separately. Together they went from 32.7 to 40.7 MiB, peaked at 41.0 MiB
+and all exited on disconnect. This run does not establish a long-term
+plateau. Ten workers from previous trials held 106.8 MiB before expiring.
+A separate named session preserved its value across a reconnect, held
+7.2 MiB idle and was gone by 30 minutes 26 seconds. On reconnect it reported
+the idle reset and the old variable was undefined. In a separate isolated
+worker, 100,000 arithmetic evaluations succeeded in 15.7 seconds, ending
+at 12.8 MiB.
+
+Claude supplies a conversation ID even with session persistence disabled.
+The benchmark now assigns each disposable run its own UUID and resets its
+JavaScript state on exit. Three concurrent Claude trials left no new workers
+and preserved a fourth session's value. A forced timeout after eight calls
+also left no worker. The four-agent browser repeat passed all four tasks
+in 75.2 seconds for the longest agent, with all 341 owner characters and
+zero tab activations. The separate scripted browser checks also reset their
+own disposable CLI session. Normal client retention is unchanged.
+
 ## Next failures to address
 
 1. Verify where native drags land, and confirm the resulting page or file order.
 2. Handle sites without a download fallback, native folder selection and disabled Save buttons.
 3. Qualify grid selection, formulas, sort, filters and charts on a signed-in test profile.
-4. Measure idle runner retention separately from browser and native work.
+4. Check whether active worker memory levels off during longer browser workloads.
 
 See the [harness instructions](README.md#concurrent-browser-and-native-document-trials).

@@ -15,6 +15,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 T3_CODEX = (
@@ -72,6 +73,9 @@ def agent_command(args, arm, cwd):
 
 
 def claude_trial(executable, text, trace, timeout_seconds, model):
+    # An ephemeral Claude run still exports a named session to MCP. Give it a
+    # private ID so cleanup cannot clear another client's persistent variables.
+    session = str(uuid.uuid4())
     config = {"mcpServers": {"front_desk": {"command": executable, "args": ["mcp"]}}}
     tool = "mcp__front_desk__js"
     command = [
@@ -79,6 +83,8 @@ def claude_trial(executable, text, trace, timeout_seconds, model):
         "-p",
         "--model",
         model,
+        "--session-id",
+        session,
         "--no-session-persistence",
         "--setting-sources",
         "",
@@ -96,9 +102,18 @@ def claude_trial(executable, text, trace, timeout_seconds, model):
         "stream-json",
         "--verbose",
     ]
-    with tempfile.TemporaryDirectory() as cwd:
-        code, timeout, seconds = run_agent(
-            command, text, cwd, trace, timeout_seconds, ENV
+    try:
+        with tempfile.TemporaryDirectory() as cwd:
+            code, timeout, seconds = run_agent(
+                command, text, cwd, trace, timeout_seconds, ENV
+            )
+    finally:
+        subprocess.run(
+            [executable, "js", "--reset"],
+            env={**ENV, "CLAUDE_CODE_SESSION_ID": session},
+            stdout=subprocess.DEVNULL,
+            timeout=10,
+            check=True,
         )
     calls = {}
     result = {}

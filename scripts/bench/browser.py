@@ -611,6 +611,7 @@ def main():
             exercise_profiles(launch, extension_id, url)
         finally:
             server.shutdown()
+            cli("js", "--reset")
     print("Passed")
 
 
