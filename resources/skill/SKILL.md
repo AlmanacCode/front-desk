@@ -126,9 +126,17 @@ Open and read multiple background tabs concurrently in one call:
     ]'
 
 In `computer js` (or MCP `js`), use `computer.run({ url, close, steps })` and
-`computer.parallel(tasks)`. Supported ops: `goto`, `fill` (`enter: true`), `click`, `check`,
+`computer.parallel(tasks)`. Supported ops: `goto`, `fill` (`enter: true`), `click`, `hover`, `drag`, `scroll`, `select`, `check`,
 `uncheck`, `upload`, `key`, `type`, `waitFor`, `read` (`affordances|headings|list|links|text|title`
 or CSS `selector`), `eval`, `fetch` (authenticated in-origin API replay), `assert`, `close`.
+
+For menus, use `{"op":"hover","target":"Actions"}` before clicking the revealed item.
+For a single-choice HTML dropdown, use `{"op":"select","target":"Carrier","value":"Express"}`
+with one exact enabled label or value. For custom dropdowns, click the control and its option.
+Use viewport CSS coordinates for `{"op":"drag","from":[30,40],"to":[290,40]}`
+and `{"op":"scroll","target":[250,145],"direction":"right","pages":1}`.
+Check the destination or scroll position after a gesture. A covered control or missing row
+is a reason to inspect the tab again. Never repeat a submission based on an uncertain result.
 
 ### Local JIT skills, on-device OCR, Shadow APIs, and opt-in Jev
 

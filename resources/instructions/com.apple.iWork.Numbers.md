@@ -1,2 +1,4 @@
 - Verify the spreadsheet, sheet, table and cell before editing. The same cell address can occur in several tables.
 - In the formula editor, the commit control applies the formula. Read the target cell afterward to confirm the result.
+- A sheet title field can show the new name before the sheet tab changes. Read the field again after setting it, use its current Confirm action if offered, and check the separate tab label. The field ID may change while editing.
+- If a CSV import shows no cells in the tree, check the window screenshot before assuming the sheet is empty. A Stage Manager thumbnail cannot take cell clicks by coordinates.

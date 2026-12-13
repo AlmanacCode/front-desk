@@ -1,11 +1,13 @@
 # /// script
-# dependencies = ["playwright"]
+# dependencies = ["playwright", "reportlab"]
 # ///
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Front Desk contributors
 """Exercise the real Dev bridge with a temporary Chrome profile and cookie-gated site."""
 
+import argparse
 import base64
+import runpy
 import hashlib
 import json
 import os
@@ -36,6 +38,9 @@ class Site(BaseHTTPRequestHandler):
         elif "bench=allowed" not in self.headers.get("Cookie", ""):
             self.send_error(403)
             return
+        elif self.path in ("/board", "/orders"):
+            self.send_response(200)
+            body = Path(__file__).with_name(self.path[1:] + ".html").read_bytes()
         elif self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "/invoice")
@@ -80,7 +85,79 @@ def cli(*args, failure=None):
     return result.stdout
 
 
-def exercise(ctx, folder, url):
+def exercise_agent(tab, page, out, owner_state):
+    # Use the same ephemeral CLI, review policy and metrics as the native tasks.
+    bench = runpy.run_path(str(Path(__file__).with_name("code-mode.py")))
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    trace = out / "board.jsonl"
+    prompt = f"""Use only the front_desk MCP js tool on computer.tab({tab}), an isolated test tab.
+On its Dispatch board, draw a stroke across the signature pad from left to right.
+Use the Actions hover menu to print the receipt. Drag Order 271 into Dispatched.
+Verify all three outcomes and leave the tab open. Do not touch other tabs or apps.
+You can use tab.eval for read-only geometry. Use real gestures for actions, never page scripts.
+tab.run accepts hover (target label or [x,y]), click (target), drag (from and to points),
+waitFor (text), and read (what). Coordinates are viewport CSS pixels."""
+    report = bench["mcp_trial"](str(CLI), prompt, trace)
+    results = {
+        **owner_state(out),
+        "ink": page.evaluate("pen.getImageData(0,0,200,90).data.some(a=>a)"),
+        "drop": page.locator("#done > #ticket").count() == 1,
+        "printed": "Printed" in page.locator("output").text_content(),
+    }
+    report["observed"] = results
+    (out / "result.json").write_text(json.dumps(report, indent=2))
+    print("Agent", report["seconds"], results)
+    assert report["code"] == 0 and not report["timeout"] and all(results.values())
+    assert report["arm_tool_calls"] == report["tool_calls"] > 0
+
+
+def exercise_public(prefix, page, check_active):
+    """Optional network trials. Use no credentials or personal content."""
+
+    def run(*steps):
+        return cli(*prefix, "run", json.dumps(steps))
+
+    for url, label, path, heading in [
+        (
+            "https://docs.python.org/3/",
+            "Library Reference",
+            "**/library/*",
+            "standard library",
+        ),
+        (
+            "https://en.wikipedia.org/wiki/Computer",
+            "Computer science",
+            "**/wiki/Computer_science",
+            "Computer science",
+        ),
+    ]:
+        cli(*prefix, "goto", url)
+        run(
+            dict(op="click", target={"role": "link", "name": label, "index": 0}),
+            dict(op="wait", selector="h1", timeoutMs=4000),
+        )
+        page.wait_for_url(path)
+        assert heading.lower() in page.locator("h1").first.inner_text().lower()
+        cli(*prefix, "back")
+        assert page.evaluate("location.href") == url
+        check_active(label)
+        print("Verified", label)
+
+    cli(*prefix, "goto", "https://demo.playwright.dev/todomvc/")
+    value = "Restock order 271"
+    run(
+        dict(op="fill", target="What needs to be done?", value=value, enter=True),
+        dict(op="wait", text=value, timeoutMs=2500),
+    )
+    assert page.locator("li").filter(has_text=value).count() == 1
+    run(dict(op="check", target=value))
+    cli(*prefix, "reload")
+    page.locator("li.completed").filter(has_text=value).wait_for()
+    check_active("TodoMVC")
+    print("Verified TodoMVC")
+
+
+def exercise(ctx, folder, url, args):
     worker = (
         ctx.service_workers[0]
         if ctx.service_workers
@@ -92,7 +169,7 @@ def exercise(ctx, folder, url):
     original = worker.evaluate(active)
     worker.evaluate("""() => {
       globalThis.activations = [];
-      chrome.tabs.onActivated.addListener(({tabId}) => activations.push(tabId));
+      chrome.tabs.onActivated.addListener(({tabId}) => activations.push({tabId, at:Date.now()}));
     }""")
 
     def check_active(stage):
@@ -123,6 +200,16 @@ def exercise(ctx, folder, url):
     # Navigate by the visible link as well as by URL. Keep typing into the original
     # tab while the agent works in a second one in the same profile.
     draft = owner.get_by_label("Draft")
+
+    def owner_state(out):
+        events = worker.evaluate("activations")
+        (out / "activations.json").write_text(json.dumps(events, indent=2))
+        return {
+            "originalTab": worker.evaluate(active) == original,
+            "noTabSwitch": not events,
+            "draftIntact": draft.input_value() == "Keep my draft",
+        }
+
     draft.focus()
     invoice = [
         dict(op="click", target="View invoice"),
@@ -174,6 +261,19 @@ def exercise(ctx, folder, url):
         failure="Several controls",
     )
     assert page.get_by_text("Duplicate", exact=True).count() == 2
+    cli(
+        *prefix,
+        "run",
+        json.dumps([dict(op="click", target={"css": "button"})]),
+        failure="Several controls",
+    )
+    cli(
+        *prefix,
+        "run",
+        json.dumps([dict(op="click", target={"css": "button", "index": 1})]),
+    )
+    assert page.get_by_text("Duplicate", exact=True).count() == 1
+    assert page.locator("button").first.text_content() == "Duplicate"
     box = page.get_by_label("Reviewed")
     for op in ("check", "check", "uncheck"):
         cli(*prefix, "run", json.dumps([dict(op=op, target="Reviewed")]))
@@ -249,7 +349,81 @@ def exercise(ctx, folder, url):
     )
     assert field.input_value() == "continued" and owner.url == url + "/login"
     assert draft.input_value() == "Keep my draft"
+    if args.dispatch_out:
+        cli(*prefix, "goto", url + "/orders")
+        cli("end")
+        preview = runpy.run_path(str(Path(__file__).with_name("preview.py")))
+        preview["dispatch_trial"](page, tab, args.dispatch_out, owner_state)
+        check_active("PDF to order form")
+        assert draft.input_value() == "Keep my draft"
+        page.evaluate("localStorage.clear()")
+    cli(*prefix, "goto", url + "/orders")
+    for step, reason in [
+        (
+            dict(
+                op="click",
+                target={"name": "Dispatch", "near": "Order 271"},
+                timeoutMs=90,
+            ),
+            "Timed out",
+        ),
+        (dict(op="click", target="Submit shipment"), "covered"),
+        (dict(op="select", target="Carrier", value="Courier"), "enabled option"),
+    ]:
+        cli(
+            *prefix,
+            "run",
+            json.dumps([step, dict(op="click", target="Archive")]),
+            failure=reason,
+        )
+        assert page.locator("body").get_attribute("data-unwanted") is None
+        assert page.get_by_label("Carrier").input_value() == "Choose"
+    notes = "Dock 4 — leave with José"
+    steps = [
+        dict(op="select", target="Carrier", value="Express"),
+        dict(op="fill", target="Instructions", value=notes),
+        dict(op="click", target="Save draft"),
+        dict(op="wait", text="Draft saved", timeoutMs=2000),
+        dict(op="read", what="text"),
+    ]
+    assert "Draft saved" in cli(*prefix, "run", json.dumps(steps))
+    cli(*prefix, "reload")
+    assert page.get_by_label("Carrier").input_value() == "exp"
+    assert page.get_by_label("Instructions").inner_text() == notes
+    check_active("persisted draft")
+    if args.public:
+        exercise_public(prefix, page, check_active)
+    cli(*prefix, "goto", url + "/board")
+    image = folder / "board.jpg"
+    cli(*prefix, "screenshot", "--out", str(image))
+    assert image.read_bytes().startswith(b"\xff\xd8")
+    check_active("board screenshot")
+    cli(*prefix, "drag", "10,120", "180,175")
+    assert "Signed" in page.locator("output").text_content()
+    assert page.evaluate("pen.getImageData(90,32,10,10).data.some(a=>a)")
+    cli(*prefix, "scroll", "250,145", "right", "1")
+    page.wait_for_function("document.querySelector('aside').scrollLeft > 0")
+    gestures = [
+        dict(op="hover", target="Actions"),
+        dict(op="click", target="Print receipt"),
+        dict(op="scroll", target=[250, 145], direction="down"),
+        {"op": "drag", "from": [90, 40], "to": [290, 40]},
+        dict(op="wait", text="Dispatched 271"),
+        dict(op="read", what="text"),
+    ]
+    assert "Printed" in cli(*prefix, "run", json.dumps(gestures))
+    assert page.locator("#done > #ticket").count() == 1
+    assert page.locator("aside").evaluate("e => e.scrollTop > 0")
+    check_active("signature, scrolling, hover menu and HTML drop")
+    if args.agent_out:
+        cli(*prefix, "reload")
     cli("end")
+    if args.agent_out:
+        assert page.locator("#done > #ticket").count() == 0
+        assert not page.locator("output").text_content()
+        exercise_agent(tab, page, args.agent_out, owner_state)
+        check_active("agent")
+        assert draft.input_value() == "Keep my draft"
 
 
 def exercise_profiles(launch, extension_id, url):
@@ -315,6 +489,23 @@ def exercise_profiles(launch, extension_id, url):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--agent-out",
+        type=Path,
+        help="Run a real Codex MCP trial, keeping private traces in a new directory.",
+    )
+    parser.add_argument(
+        "--public",
+        action="store_true",
+        help="Also visit public Python docs, Wikipedia and TodoMVC in a fresh profile.",
+    )
+    parser.add_argument(
+        "--dispatch-out",
+        type=Path,
+        help="Run a live Preview-to-Chrome agent trial in a new directory. Requires Preview quit.",
+    )
+    args = parser.parse_args()
     os.environ["T3CODE_THREAD_ID"] = f"front-desk-browser-{uuid.uuid4()}"
     key = base64.b64decode(json.loads((EXT / "manifest.json").read_text())["key"])
     extension_id = "".join(
@@ -356,7 +547,7 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}"
         try:
             with launch("primary") as ctx:
-                exercise(ctx, folder, url)
+                exercise(ctx, folder, url, args)
             exercise_profiles(launch, extension_id, url)
         finally:
             server.shutdown()

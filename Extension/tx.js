@@ -203,21 +203,22 @@ async function resolveSemanticInPage(tabId, { kind, target, timeoutMs = 3500 }) 
       }
 
       function findMatches() {
-        // 1. Direct CSS selector
-        if (raw && typeof raw === "object" && typeof raw.css === "string") {
-          const nodes = Array.from(document.querySelectorAll(raw.css));
-          const filtered = kind === "upload" ? nodes : nodes.filter(isVisible);
-          const idx = typeof raw.index === "number" ? raw.index : 0;
-          const el = filtered[idx];
-          return el ? [{ el, score: 100 }] : [];
-        }
-
         const queryName = typeof raw === "string" ? raw : (raw && typeof raw === "object" ? (raw.name || raw.text || "") : "");
         const wantRole = raw && typeof raw === "object" && raw.role ? norm(raw.role) : null;
         const nearText = raw && typeof raw === "object" && raw.near ? norm(raw.near) : null;
 
+        // Keep all CSS matches. Picking a default here hid ambiguity and applied index twice.
+        if (raw && typeof raw === "object" && typeof raw.css === "string") {
+          return Array.from(document.querySelectorAll(raw.css))
+            .filter(el => kind === "upload" || isVisible(el))
+            .filter(el => !wantRole || roleOf(el) === wantRole)
+            .filter(el => !nearText || scoreText(rowTextFor(el), nearText) >= 60)
+            .filter(el => !queryName || labelFor(el).some(l => scoreText(l, queryName) >= 60))
+            .map(el => ({ el, score: 100 }));
+        }
+
         // 2. Specialized upload lookup: direct <input type="file"> first
-        if (kind === "upload") {
+        if (kind === "upload" && !nearText && !wantRole) {
           const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
           if (fileInputs.length === 1 && (!queryName || queryName === "file")) {
             return [{ el: fileInputs[0], score: 100 }];
@@ -239,6 +240,8 @@ async function resolveSemanticInPage(tabId, { kind, target, timeoutMs = 3500 }) 
         let selector = 'button, a[href], input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="radio"], [role="option"], [role="textbox"], [role="searchbox"], [role="combobox"], [contenteditable="true"], summary, label';
         if (kind === "check" || kind === "uncheck") {
           selector = 'input[type="checkbox"], [role="checkbox"], [role="switch"]';
+        } else if (kind === "select") {
+          selector = "select";
         } else if (kind === "fill") {
           selector = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="file"]), textarea, [contenteditable="true"], [role="textbox"], [role="searchbox"], [role="combobox"]';
         }
@@ -256,7 +259,7 @@ async function resolveSemanticInPage(tabId, { kind, target, timeoutMs = 3500 }) 
             for (const l of labels) {
               best = Math.max(best, scoreText(l, queryName));
             }
-            if (kind === "check" || kind === "uncheck") {
+            if (!nearText && (kind === "check" || kind === "uncheck")) {
               const rowTxt = rowTextFor(el);
               if (rowTxt) best = Math.max(best, Math.min(95, scoreText(rowTxt, queryName)));
             }
@@ -264,7 +267,7 @@ async function resolveSemanticInPage(tabId, { kind, target, timeoutMs = 3500 }) 
           if (nearText) {
             const rowTxt = rowTextFor(el);
             const nearScore = scoreText(rowTxt, nearText);
-            if (nearScore < 60) continue;
+            if (nearScore < 60 || (queryName && best < 60)) continue;
             best = Math.max(best, 70) + Math.round(nearScore / 10);
           }
           // Prefer real interactive elements over wrapping <label> if tie
@@ -273,7 +276,7 @@ async function resolveSemanticInPage(tabId, { kind, target, timeoutMs = 3500 }) 
         }
 
         // Fallback: if click target didn't match an interactive element, check clickable headings/spans/divs
-        if (scored.length === 0 && kind === "click" && queryName) {
+        if (scored.length === 0 && kind === "click" && queryName && !nearText && !wantRole) {
           const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT);
           let cur;
           while ((cur = walker.nextNode())) {
@@ -697,12 +700,22 @@ export async function runTransaction(
       break;
     }
 
-    if (op === "click" || op === "fill" || op === "set" || op === "check" || op === "uncheck" || op === "upload") {
+    if (op === "drag") {
+      const point = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+      if (!point(step.from) || !point(step.to)) throw new Error("Drag requires from and to points [x,y].");
+      await cdp.drag(tabId, {
+        fromX: step.from[0], fromY: step.from[1], toX: step.to[0], toY: step.to[1], nameTag,
+      });
+      await waitReactiveSettle(tabId, prevUrl);
+      continue;
+    }
+
+    if (op === "select" || op === "hover" || op === "scroll" || op === "click" || op === "fill" || op === "set" || op === "check" || op === "uncheck" || op === "upload") {
       const kind = op === "set" ? "fill" : op;
       const target = step.target;
 
       const point = Array.isArray(target) && target.length === 2 && target.every(Number.isFinite);
-      if (point && op !== "click" && op !== "upload") throw new Error("Use an element or label for this action.");
+      if (point && !["hover", "scroll", "click", "upload"].includes(op)) throw new Error("Use an element or label for this action.");
       let backendNodeId = step.backendNodeId;
       if (!point && backendNodeId == null) {
         if (step.elementId != null) throw new Error("This element is no longer available. Read the tab.");
@@ -755,7 +768,17 @@ export async function runTransaction(
         await setChecked(tabId, backendNodeId, op === "check", nameTag, prevUrl, connection);
         continue;
       }
-      if (op === "click") {
+      if (op === "select") {
+        await cdp.selectOption(tabId, backendNodeId, step.value, connection);
+      } else if (op === "hover") {
+        await cdp.hover(tabId, { ...location, nameTag });
+      } else if (op === "scroll") {
+        const { direction = "down", pages = 1 } = step;
+        if (!["up", "down", "left", "right"].includes(direction) || !Number.isSafeInteger(pages) || pages < 1) {
+          throw new Error("Scroll needs a direction and a positive whole number of pages.");
+        }
+        await cdp.scroll(tabId, { ...location, direction, pages, nameTag });
+      } else if (op === "click") {
         await cdp.click(tabId, {
           ...location, button: step.button || "left", count: step.count || 1, modifiers: step.modifiers || [], nameTag,
         });

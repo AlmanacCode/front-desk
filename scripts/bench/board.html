@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<meta charset="utf-8">
+<title>Dispatch board</title>
+<style>
+body { margin: 0; font: 16px system-ui; }
+main { display: grid; grid-template-columns: 200px 200px; gap: 20px; }
+section, article, aside, button { height: 90px; width: 200px; background: #eee; }
+aside { overflow: auto; }
+aside div { width: 800px; height: 800px; }
+</style>
+<main>
+<article draggable="true" id="ticket">Order 271</article>
+<section id="done">Dispatched</section>
+<canvas aria-label="Signature pad" width="200" height="90"></canvas>
+<aside><div>Timeline</div></aside>
+<button id="options">Actions</button>
+<section><button hidden>Print receipt</button></section>
+</main>
+<output></output>
+<script>
+const output = document.querySelector("output");
+const log = value => output.append(value + " ");
+const ticket = document.querySelector("article");
+const done = document.querySelector("section");
+ticket.ondragstart = e => e.dataTransfer.setData("text/plain", ticket.id);
+done.ondragover = e => e.preventDefault();
+done.ondrop = e => {
+  e.preventDefault();
+  if (!e.isTrusted || e.dataTransfer.getData("text/plain") !== ticket.id) return;
+  done.append(ticket);
+  log("Dispatched 271");
+};
+const pad = document.querySelector("canvas");
+const pen = pad.getContext("2d");
+let moves = 0;
+pad.onpointerdown = e => {
+  if (!e.isTrusted) return;
+  pad.setPointerCapture(e.pointerId);
+  pen.beginPath();
+  pen.moveTo(e.offsetX, e.offsetY);
+};
+pad.onpointermove = e => {
+  if (e.buttons !== 1 || !pad.hasPointerCapture(e.pointerId)) return;
+  pen.lineTo(e.offsetX, e.offsetY);
+  pen.stroke();
+  moves++;
+};
+pad.onpointerup = e => {
+  if (moves >= 2 && e.offsetX > 150) log("Signed");
+};
+const printButton = document.querySelector("button[hidden]");
+document.querySelector("#options").onmouseenter = () => printButton.hidden = false;
+printButton.onclick = e => { if (e.isTrusted) log("Printed"); };
+</script>

@@ -9,9 +9,15 @@ enum MCPTools {
             "js",
             """
             Operate Mac apps and background Chrome tabs in a persistent JavaScript session.
-            Apps: cua.getApp(name) or cua.listApps(). Batch known actions, then read app.getAXState() and verify.
+            const app = cua.getApp(name) prints the current window. Use cua.listApps() to discover apps.
+            app.windows() lists titles. app.window(title) selects one and returns text. Keep using app.
+            app.elements(), app.find(words) and app.waitFor(words) return arrays of elements with IDs.
+            Batch known steps: app.click(id), app.action(id, "Open"), app.setValue(id, text), app.paste(text),
+            app.pressKey("super+s"), app.menu("File > Save"), app.scroll(id, "down", 1), app.drag([x,y],[x,y]).
+            Verify with app.getAXState({disableDiffing:true}) or app.getScreenshot(). After an uncertain
+            action, inspect the result before doing anything else. Never blindly replay input.
 
-            FASTEST browser pattern (1 call, true background tabs, zero focus steal):
+            Browser steps run in order. Check computer.browsers() and choose the exact profile ID if needed.
             - computer.run({ url, close: true, steps: [
                 { op: "upload", target: "file", files: ["/abs/path"] },
                 { op: "fill", target: "placeholder or label", value: "text", enter: true },
@@ -20,6 +26,8 @@ enum MCPTools {
                 { op: "waitFor", text: "Expected text" },
                 { op: "read", what: "headings|list|links|text|affordances" }
               ]})
+            - More steps: {op:"hover", target:"Actions"}, {op:"drag", from:[x,y], to:[x,y]},
+              {op:"scroll", target:[x,y], direction:"right"}, {op:"select", target:"Carrier", value:"Express"}.
             - computer.parallel([{ url, steps: [{ op: "read", what: "headings" }] }, ...]) opens and runs
               multiple background tabs concurrently in one call.
             - Local JIT skills: computer.skill.save(name, spec), computer.skill.run(name, params), list().

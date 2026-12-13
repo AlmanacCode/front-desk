@@ -158,7 +158,7 @@ export async function cdp(tabId, method, params = {}, timeoutMs = 10_000) {
   const info = ATTACHED.get(tabId);
   const click = method === "Input.dispatchMouseEvent" && params.type === "mousePressed";
   const key = method === "Input.dispatchKeyEvent" && ["keyDown", "rawKeyDown"].includes(params.type);
-  if (click || key || ["Input.insertText", "DOM.focus", "DOM.setFileInputFiles", "Page.navigate"].includes(method)) {
+  if ((method === "Input.dispatchMouseEvent" && params.type !== "mouseReleased") || key || ["Input.insertText", "DOM.focus", "DOM.setFileInputFiles", "Page.navigate"].includes(method)) {
     checkControl(tabId);
   }
   if (click || key) {
@@ -373,6 +373,58 @@ export function modifierBitmask(modifiers = []) {
   return mask;
 }
 
+// Resolve the original node again after hover. A menu or modal may now own the
+// click point, even if the requested element is still in the accessibility tree.
+async function verifyHit(tabId, backendNodeId, point) {
+  const { object } = await cdp(tabId, "DOM.resolveNode", { backendNodeId });
+  if (!object?.objectId) throw new Error("The target moved. Read the tab.");
+  try {
+    const { result } = await cdp(tabId, "Runtime.callFunctionOn", {
+      objectId: object.objectId,
+      functionDeclaration: `function(x, y) {
+        const el = this.nodeType === 1 ? this : this.parentElement;
+        if (!el?.isConnected || el.matches(':disabled, [aria-disabled=true]')) return false;
+        const hit = el.getRootNode().elementFromPoint(x, y);
+        if (!hit) return false;
+        if (hit.closest("label")?.control === el) return true;
+        const nested = hit.closest('button, a[href], input, select, [role="button"]');
+        return el.contains(hit) && (!nested || nested === el || !el.contains(nested));
+      }`,
+      arguments: [{value: point.x}, {value: point.y}], returnByValue: true,
+    });
+    if (result?.value !== true) throw new Error("The control moved, is disabled or is covered. Read the tab.");
+  } finally {
+    await cdp(tabId, "Runtime.releaseObject", { objectId: object.objectId }).catch(() => {});
+  }
+}
+
+export async function selectOption(tabId, backendNodeId, value, control) {
+  if (typeof value !== "string") throw new Error("Specify an exact option label or value.");
+  const { object } = await cdp(tabId, "DOM.resolveNode", { backendNodeId });
+  if (!object?.objectId) throw new Error("The dropdown moved. Read the tab.");
+  try {
+    checkControl(tabId, control);
+    const { result } = await cdp(tabId, "Runtime.callFunctionOn", {
+      objectId: object.objectId,
+      functionDeclaration: `function(value) {
+        if (!(this instanceof HTMLSelectElement) || !this.isConnected || this.multiple || this.matches(":disabled")) return false;
+        const options = Array.from(this.options).filter(o => o.label === value || o.value === value);
+        if (options.length !== 1 || options[0].matches(":disabled")) return false;
+        const option = options[0];
+        if (option.selected) return true;
+        this.selectedIndex = option.index;
+        this.dispatchEvent(new Event("input", {bubbles:true}));
+        this.dispatchEvent(new Event("change", {bubbles:true}));
+        return this.isConnected && option.selected && this.selectedOptions[0] === option;
+      }`,
+      arguments: [{ value }], returnByValue: true,
+    });
+    if (result?.value !== true) throw new Error("Could not confirm a unique enabled option. Check the dropdown.");
+  } finally {
+    await cdp(tabId, "Runtime.releaseObject", { objectId: object.objectId }).catch(() => {});
+  }
+}
+
 export async function click(tabId, { backendNodeId, x, y, button = "left", count = 1, modifiers = [], nameTag }) {
   await ensureAttached(tabId);
   let pt = { x, y };
@@ -391,6 +443,7 @@ export async function click(tabId, { backendNodeId, x, y, button = "left", count
     modifiers: modMask,
   });
   for (let i = 1; i <= count; i++) {
+    if (backendNodeId != null) await verifyHit(tabId, backendNodeId, pt);
     await cdp(tabId, "Input.dispatchMouseEvent", {
       type: "mousePressed",
       x: pt.x,
@@ -423,7 +476,8 @@ export async function setValue(tabId, { backendNodeId, text, nameTag }) {
     await cdp(tabId, "Runtime.callFunctionOn", {
       objectId: resolved.object.objectId,
       functionDeclaration: `function(val) {
-        if ('value' in this) {
+        if (!this.isConnected || this.matches(":disabled, [readonly]")) throw Error();
+        if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) {
           const proto = this instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
           const desc = Object.getOwnPropertyDescriptor(proto, 'value');
           if (desc && desc.set) desc.set.call(this, val);
@@ -433,10 +487,19 @@ export async function setValue(tabId, { backendNodeId, text, nameTag }) {
           return true;
         }
         if (this.isContentEditable) {
-          this.textContent = '';
+          if (!val) {
+            this.textContent = '';
+            this.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+            return true;
+          }
+          const range = this.ownerDocument.createRange();
+          range.selectNodeContents(this);
+          const selection = this.ownerDocument.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
           return false;
         }
-        return false;
+        throw Error();
       }`,
       arguments: [{ value: text }],
       returnByValue: true,
@@ -523,6 +586,14 @@ export async function pressKeys(tabId, chords) {
   }
 }
 
+export async function hover(tabId, { backendNodeId, x, y, nameTag }) {
+  const { control } = await ensureAttached(tabId);
+  const point = backendNodeId == null ? { x, y } : await resolveNodeCenter(tabId, backendNodeId);
+  checkControl(tabId, control);
+  await moveCursor(tabId, point.x, point.y, nameTag);
+  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+}
+
 export async function scroll(tabId, { backendNodeId, x, y, direction = "down", pages = 1, nameTag }) {
   await ensureAttached(tabId);
   let pt = { x: x ?? 640, y: y ?? 400 };
@@ -543,19 +614,31 @@ export async function scroll(tabId, { backendNodeId, x, y, direction = "down", p
 }
 
 export async function drag(tabId, { fromX, fromY, toX, toY, nameTag }) {
-  await ensureAttached(tabId);
-  await moveCursor(tabId, fromX, fromY, nameTag, false);
-  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: fromX, y: fromY });
-  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x: fromX, y: fromY, button: "left", clickCount: 1 });
-  const steps = 8;
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const cx = fromX + (toX - fromX) * t;
-    const cy = fromY + (toY - fromY) * t;
-    await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: cx, y: cy, buttons: 1 });
+  const { control } = await ensureAttached(tabId);
+  let x = fromX, y = fromY;
+  const send = (type, params = {}) => cdp(tabId, "Input.dispatchMouseEvent", { type, x, y, ...params });
+  checkControl(tabId, control);
+  await moveCursor(tabId, x, y, nameTag);
+  await send("mouseMoved");
+  // Chromium requires both the changed button and the held-button mask for
+  // pointer capture and HTML dragstart. A sequence of ordinary moves only hovers.
+  checkControl(tabId, control);
+  await send("mousePressed", { button: "left", buttons: 1, clickCount: 1 });
+  try {
+    const steps = 8;
+    for (let i = 1; i <= steps; i++) {
+      checkControl(tabId, control);
+      x = fromX + (toX - fromX) * (i / steps);
+      y = fromY + (toY - fromY) * (i / steps);
+      await send("mouseMoved", { button: "left", buttons: 1 });
+    }
+    await moveCursor(tabId, x, y, nameTag);
+  } finally {
+    // Do not finish a failed drag at the requested destination or in a new attachment.
+    if (ATTACHED.get(tabId)?.control === control) {
+      await send("mouseReleased", { button: "left", buttons: 0, clickCount: 1 });
+    }
   }
-  await moveCursor(tabId, toX, toY, nameTag, false);
-  await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x: toX, y: toY, button: "left", clickCount: 1 });
 }
 
 export async function uploadFiles(tabId, { backendNodeId, x, y, files, nameTag }) {

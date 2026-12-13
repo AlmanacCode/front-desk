@@ -71,6 +71,16 @@ def agent_command(args, arm, cwd):
     return command
 
 
+def mcp_trial(executable, text, trace):
+    args = argparse.Namespace(computer=executable, codex="codex", codex_model=None)
+    with tempfile.TemporaryDirectory() as cwd:
+        code, timeout, seconds = run_agent(
+            agent_command(args, "codex-mcp", cwd), text, cwd, trace, 150, ENV,
+        )
+    return dict(seconds=seconds, code=code, timeout=timeout,
+                **measure(events(trace), "codex-mcp", executable))
+
+
 def prompt(arm, task, note_file, skill, executable):
     if task == "calculator":
         work = "In Calculator, clear the current calculation, enter 7 × 6, and verify the result in the display."

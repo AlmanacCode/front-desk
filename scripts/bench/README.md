@@ -53,6 +53,8 @@ one stdio process open and measures the RPC without an agent. To see the host's
 read, input and settle phases, launch Dev with `--for-agent -FrontDeskTiming YES`
 and collect `log stream --level info --predicate 'category == "timing"'`.
 
+See [the task matrix](CAPABILITIES.md) for live outcomes, failures and the next trials.
+
 ## Chrome background workflows
 
 Start Front Desk Dev with no other browser profiles connected to that copy.
@@ -64,6 +66,63 @@ result independently. Front Desk operates the background tab through its CLI.
 The test uses a loopback site with an HttpOnly cookie and synthetic data.
 It checks navigation, checkboxes, form edits, file contents, tab lifetime,
 timeout and takeover. Printed times include the CLI round trip.
+
+To run the optional live model trial, use a new private output directory and a signed-in Codex CLI.
+
+```sh
+uv run scripts/bench/browser.py --agent-out /tmp/front-desk-board-run
+```
+
+The direct run checks ink, scroll offsets, a hover menu and an HTML drop.
+The model gets a fresh board and the tab ID with no coordinates. It can inspect
+geometry and use the Front Desk MCP tool. The harness records events, wall time,
+token usage and the observed outcome. Review the trace for shortcuts before
+counting a pass. Keep traces out of version control. In a local run Codex took
+40.409 seconds including automatic review, drew a stroke, clicked the revealed
+receipt command and dropped the order into Dispatched in four MCP calls. The
+fixture simulates printing and sends nothing to a printer.
+
+Add `--public` to the browser command to run three network-dependent checks.
+The disposable profile follows a reference link and goes back on Python's
+documentation and Wikipedia. It creates and completes a local item on the
+Playwright React TodoMVC demo, then checks its state after reloading. A site
+redesign or network failure can break this run independently of the local tests.
+
+## Real Preview trial
+
+Quit Preview first and use a free Mac with thumbnails enabled. Run with the
+same GUI lock as the other live scenarios. This runs a real signed-in Codex
+agent, creates a new private directory and leaves the PDF open for inspection.
+
+```sh
+scripts/scenarios/lockf -t 10 /tmp/front-desk-gui.lock uv run scripts/bench/preview.py --agent-out /tmp/front-desk-pdf-run
+```
+
+Front Desk launches Preview first. The harness then opens the generated PDF
+with macOS. Each new PDF has a randomly chosen three-digit carton count. The agent must use the fourth thumbnail, identify the count and
+leave the PDF there. The harness re-reads the selected thumbnail and page
+number independently and compares the PDF hash. Check the screenshot and
+review the saved trace before accepting the trial. A copy of the text of
+every page can appear in the accessibility tree even on the first page.
+
+With the original fixed-count fixture, the first run took 38.485 seconds
+and six calls. After exposing the relevant methods in the MCP tool description,
+the second took 22.432 seconds and two calls. Each timing includes the model.
+One run per version is too little to establish a speedup.
+
+A separate cross-app trial starts from the same PDF and asks the model to
+read the count, complete a shipping form, attach that file and save once.
+Run it on a free Mac with Preview quit and the Dev browser setup above.
+
+```sh
+scripts/scenarios/lockf -t 10 /tmp/front-desk-gui.lock uv run scripts/bench/browser.py --dispatch-out /tmp/front-desk-dispatch-run
+```
+
+The form keeps a local draft with the SHA-256 digest computed in the browser.
+The harness checks it against the original file, verifies the number of saves,
+the untouched owner tab, carrier, quantity and selected PDF page. The page
+does not send a shipment or transmit the file to a third party. The model
+receives synthetic document contents and control labels. Keep the run output private.
 
 ## Local comparison on macOS 14.6, 2026-12-12
 
