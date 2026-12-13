@@ -192,8 +192,8 @@ public enum CallError: Error, Sendable, Equatable {
             Problem(
                 .needsFront,
                 detail: "This needs \(app) in front, so \(Self.what(line)) did not run: Front Desk never brings an "
-                    + "app forward. Use element IDs (click, set, select, action) or `menu` instead, or ask the user "
-                    + "to bring \(app) forward or to do this step.")
+                    + "app forward. Try a toolbar button by element ID or a menu command. If neither works, "
+                    + "leave this step blocked.")
         case .opensInFront(let app):
             Problem(
                 .needsFront,

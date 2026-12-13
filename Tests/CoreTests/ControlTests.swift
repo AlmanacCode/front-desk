@@ -365,6 +365,30 @@ struct ControlTests {
         #expect(await engine.inputs.isEmpty)
     }
 
+    @Test func aScriptCanRecoverFromARefusedShortcutWithoutAskingForTheSameEdit() async throws {
+        let engine = ScriptedEngine()
+        let sessions = sessions()
+        _ = await run(openNotes, engine: engine, sessions: sessions)
+        await engine.refusingBackground(.needsForeground)
+        let call = Call(
+            session: session, agent: agent, shell: .other, deadline: Deadline(fromNow: .seconds(30)),
+            engine: engine, sessions: sessions, mac: FakeUser(clock: clock).mac,
+            instructions: AppInstructions(texts: [:]),
+            files: SessionFiles(folder: FileManager.default.temporaryDirectory), clock: clock.clock)
+        var progress = try await call.open().get()
+        let key = Command.key(chords: [KeyChord(modifiers: [.command], key: .character("s"))])
+        let result = await call.serve(ScriptCall(app: nil, operation: .command(command: key, emit: true)), &progress)
+        await call.handBack(&progress)
+        guard case .failed(let problem) = result else {
+            Issue.record("A background-only shortcut was delivered")
+            return
+        }
+        #expect(problem.type == .needsFront)
+        #expect(problem.effect == .none)
+        #expect(try await sessions.waitOn(nil, for: session, agent: agent, at: clock.now) == nil)
+        #expect(await engine.inputs.isEmpty)
+    }
+
     /// The person typing elsewhere is no reason to wait: nothing will come forward to take their keys.
     @Test func theUsersTypingElsewhereNeverHoldsABackgroundInputUp() async {
         let engine = ScriptedEngine()

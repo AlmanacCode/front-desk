@@ -225,9 +225,10 @@ instead of single commands. It saves a round trip for each step the code decides
   Uncaught, it stops the code; the output shows the current state, the line that failed, and the
   actions that ran, one marked "outcome unknown" if it may or may not have happened.
   `[deadline_reached]` means the shell's time limit (about 10 s in Codex) came first: variables
-  are kept; run the rest. `[waiting_for_person]` means the person was asked: run `computer wait`
-  in your shell, then continue in code. Don't catch `[user_stopped]`: stop and tell the user; continue when
-  they ask.
+  are kept. Check what ran before continuing. JavaScript and MCP do not open requests for
+  help. For `[needs_front]`, use a toolbar element or menu if available. Otherwise leave
+  the step blocked and continue independent work. Never repeat an uncertain action.
+  Stop on `[user_stopped]` until the user asks you to continue.
 - The user-is-here rules hold inside code, counted from your last output (the end of your
   previous call): an action throws `[app_changed]` when what the user changed since then clashes
   with it, and every action on an app throws it once the user touches that app after your code
@@ -268,9 +269,11 @@ reach or verify it. Never send a global shortcut into another app.
 
 ## When you need the person
 
-A Stage Manager thumbnail can reject a command with `[needs_front]` without
-asking the person. Try a different element or menu action. If none can do the
-job, use `computer ask` for the remaining step.
+The following handoff applies to interactive CLI commands. For unattended work use
+MCP or `computer js`. When a step requires a person, leave it in the final report.
+For a download, compare `tab.network()` entries before and after the click. Match
+a new `DOWNLOAD` by guid and check its state and receivedBytes. A suggested filename
+does not establish its final path.
 
 Front Desk never brings an app in front of the person and never types a password. When a step
 needs them (a sign-in, a password field, an input that works only with the app in front), the

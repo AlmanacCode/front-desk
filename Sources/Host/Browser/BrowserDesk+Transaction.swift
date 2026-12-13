@@ -313,10 +313,16 @@ extension BrowserDesk {
             return BrowserReply(output: "", problem: problem)
         case .success(let value):
             guard case .object(let obj) = value, case .array(let reqs) = obj["requests"], !reqs.isEmpty else {
-                return BrowserReply(output: "No API requests recorded yet.", data: .array([]))
+                return BrowserReply(output: "No requests or downloads recorded yet.", data: .array([]))
             }
             let lines = reqs.map { item -> String in
                 let method = stringField(item, "method")
+                if method == "DOWNLOAD" {
+                    let state = stringField(item, "state")
+                    let bytes = intField(item, "receivedBytes").map(String.init) ?? "unknown"
+                    let name = ElementText.clean(stringField(item, "suggestedFilename"))
+                    return "Download [\(state)] \(name) (\(bytes) bytes)"
+                }
                 let status = intField(item, "status").map(String.init) ?? "-"
                 let url = stringField(item, "url")
                 return "\(method) [\(status)] \(url)"
@@ -505,7 +511,7 @@ extension BrowserDesk {
         return steps.map { step in
             guard case .object(var dict) = step,
                 let rawID = dict["elementId"]?.numberValue,
-                let backendID = map[ElementID(Int(rawID))]
+                let id = Int(exactly: rawID), let backendID = map[ElementID(id)]
             else { return step }
             dict["backendNodeId"] = .number(Double(backendID))
             return .object(dict)

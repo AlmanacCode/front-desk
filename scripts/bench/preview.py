@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import runpy
 import secrets
+import shutil
 import subprocess
 import time
 import uuid
@@ -66,7 +67,8 @@ def prepare_manifest(out, name):
     for path in (target, other):
         path.parent.mkdir(parents=True)
         path.write_bytes(b"Order 271" if path == target else b"Order 270")
-    subprocess.run(["open", "-gj", "-a", "TextEdit", str(target)], check=True)
+    command("app", "TextEdit")
+    subprocess.run(["open", "-g", "-a", "TextEdit", str(target)], check=True)
     for _ in range(50):
         if name in command("apps"):
             break
@@ -117,17 +119,25 @@ Verify the draft. Leave both windows open. Do not submit, archive or dispatch an
 Use only real UI operations on these two targets, no eval, scripts, shell or other apps."""
         expected_digest = digest
         if manifest:
-            target, other = prepare_manifest(out, pdf.stem + ".txt")
+            target, other = prepare_manifest(out, pdf.stem + ".csv")
             command("end")
-            expected = f"Order 271\n{count} cartons\nMontréal → Zürich".encode()
+            expected = (
+                "Order,Route,Reference,Cartons,Units,Total\n"
+                f'271,"Montréal, QC → Zürich",88531,{count},12,=D2*E2\n'
+                f"271,Reserve,88531,{-((count + 9) // 10)},12,=D3*E3\n"
+                "271,Net,88531,=SUM(D2:D3),12,=SUM(F2:F3)"
+            ).encode()
             expected_digest = hashlib.sha256(expected).hexdigest()
             prompt = f"""Use only front_desk MCP js, no shell, eval or direct file operations.
 Read the count on page four of {pdf.name} in Preview and leave that page selected.
 In TextEdit verify {target.name} contains Order 271. Replace the whole text with exactly
-three lines, no trailing newline, substituting the count:
-Order 271
-<count> cartons
-Montréal → Zürich
+these four CSV lines, no trailing newline. Substitute the tracking reference from
+page 2, the carton count and the negative of 10% of cartons rounded up to a whole carton.
+Keep the formulas as written. Only proceed if page 3 says Inspection passed.
+Order,Route,Reference,Cartons,Units,Total
+271,"Montréal, QC → Zürich",<ref>,<count>,12,=D2*E2
+271,Reserve,<ref>,<negative reserve>,12,=D3*E3
+271,Net,<ref>,=SUM(D2:D3),12,=SUM(F2:F3)
 Verify the contents, then close only that disposable document by its close button
 to commit the edit. If there is a save question, stop. Never discard or replace.
 In computer.tab({tab}) attach the updated manifest {target} to Packing slip,
@@ -173,6 +183,9 @@ def main():
         action="store_true",
         help="Swap the two middle pages using native drag.",
     )
+    parser.add_argument(
+        "--export", action="store_true", help="Export a second PDF to Downloads."
+    )
     args = parser.parse_args()
     out = args.agent_out.resolve()
     os.environ["T3CODE_THREAD_ID"] = "pdf-" + str(uuid.uuid4())
@@ -202,6 +215,14 @@ Before saving, swap the middle pages by dragging a thumbnail between the other t
 Final order must be Shipment list, Inspection passed, Tracking reference, Total.
 Keep any rotations with the content. Do not delete pages or create a new document.
 Check the resulting order before another action. Stop if delivery is uncertain."""
+        if args.export:
+            copy = Path.home() / "Downloads" / f"{pdf.stem}-copy.pdf"
+            if copy.exists() or copy.is_symlink():
+                raise FileExistsError(copy)
+            prompt += f"""
+After that, use File > Export… to export all four pages as PDF to Downloads.
+Set the name to {copy.stem}. Verify PDF and Downloads, then save once.
+Never replace anything. If blocked cancel your own export sheet and report it."""
         result = bench["mcp_trial"](
             CLI,
             prompt,
@@ -238,6 +259,23 @@ Check the resulting order before another action. Stop if delivery is uncertain."
             result["observed"]["original"] = (
                 hashlib.sha256(pdf.read_bytes()).digest() == digest
             )
+        if args.export:
+            from pypdf import PdfReader
+
+            def signature(path):
+                return [
+                    (p.extract_text().strip(), p.rotation % 360)
+                    for p in PdfReader(path).pages
+                ]
+
+            verified = (
+                copy.is_file()
+                and not copy.is_symlink()
+                and signature(copy) == signature(pdf)
+            )
+            result["observed"]["export"] = verified
+            if verified:
+                shutil.move(copy, out / copy.name)
         (out / "result.json").write_text(json.dumps(result, indent=2))
         print(result["seconds"], result["observed"])
         assert result["code"] == 0 and not result["timeout"]

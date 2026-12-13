@@ -209,7 +209,10 @@ uv run scripts/bench/preview.py --agent-out /tmp/fd-reorder --reorder
 ```
 
 Use a new output directory for each model run. Keep traces private. The concurrent
-and Preview runs use signed-in Codex and can consume model quota. Start Preview
+and Preview runs use signed-in Codex by default and can consume model quota.
+Set `FRONT_DESK_CLAUDE_MODEL=sonnet` to run these MCP tasks in Claude Code. This
+disables built-in tools and limits the model to the Dev MCP JavaScript tool.
+Only run one browser harness at a time with no other Dev profiles connected. Start Preview
 trials with Preview quit on a free test Mac. Stage Manager can restrict drags.
 
 - `--endurance` uses three persistent scripted MCP clients in independent tabs.
@@ -217,18 +220,22 @@ trials with Preview quit on a free test Mac. Stage Manager can restrict drags.
   types, scrolls and moves the pointer in the owner tab. Every round checks all
   fields and the activation event log. RSS includes Dev and its helpers, excludes
   Chrome, and can double count shared memory. CPU samples come from ps.
-- `--concurrent-out` runs three actual models together on Excalidraw, TodoMVC
+- `--concurrent-out` runs three independent agent sessions together on Excalidraw, TodoMVC
   and a local dispatch board. The diagram prompt includes gesture hints. Check
   scene bindings, group membership, downloaded image and persisted tasks separately
   from model claims. `--download-only` disables the native file picker API only
   in that test profile. Omit it to expose the native save boundary.
+- Add `--hard` to `--concurrent-out` for a 20-node diagram with a size constraint
+  and a fourth agent editing a refund in a modal dialog. Verify the stored reason,
+  receipt and attachment digest against the intended CSV and check the wrong buttons.
 - `--samples` times warm title reads over one MCP connection. The crop test checks
   the actual ink pixels returned to the model. The main run also interrupts live
   batches with independent trusted click, key and wheel input.
 - Preview checks PDF text and rotations from the saved file. A thumbnail selection
-  alone cannot establish success.
+  alone cannot establish success. Add `--export` to save a uniquely named copy
+  in Downloads. A matching PDF moves to the run folder after verification.
 
-See [observed results](CAPABILITIES.md) and the [100-task catalog](TRIALS.md).
+See [Claude trials](CLAUDE-TRIALS.md), [observed results](CAPABILITIES.md) and the [100-task catalog](TRIALS.md).
 
 For physical memory, run `swift scripts/bench/footprint.swift` alongside the browser
 test. Stop with Control-C or use `--once` for a snapshot. It samples macOS
@@ -258,9 +265,9 @@ On a free test Mac with Preview and TextEdit quit and PDF thumbnails enabled:
 uv run scripts/bench/browser.py --manifest-out /tmp/fd-manifest
 ```
 
-The harness creates a four-page PDF and two existing same-named text files in
+The harness creates a four-page PDF and two existing same-named CSV files in
 sibling folders under a Unicode path. It opens the PDF and the intended file.
-A real Codex MCP session reads the random count, edits and closes the manifest in
+An MCP session reads the reference and count, calculates a reserve, writes formulas and closes the manifest in
 TextEdit, then uploads it to the local shipping form and saves a draft. The
 verifier checks exact UTF-8 bytes, the other file, PDF hash, browser-computed
 attachment hash, count, shipping choice and action counters. This exercises

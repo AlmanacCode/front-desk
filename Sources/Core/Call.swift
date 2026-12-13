@@ -129,7 +129,11 @@ public struct Call: Sendable {
         /// What changed in each app before the call's first input to it, said with its state.
         var external: [Int32: ExternalChange] = [:]
 
-        init(state: SessionState) {
+        // Only the command-line protocol can wait for a person's answer.
+        let canAsk: Bool
+
+        init(state: SessionState, canAsk: Bool = true) {
+            self.canAsk = canAsk
             self.state = state
             agentSaw = state.baselines
         }
@@ -494,6 +498,8 @@ public struct Call: Sendable {
         case let error as SessionError: return error.problem
         case let error as InputError: return error.problem
         case let error as KeyboardError: return error.problem
+        case PasswordField.write:
+            return Problem(.inputBlocked, detail: "This is a password field. Leave it untouched and skip this step.")
         case let error as AskError: return error.problem(presence: presence)
         case let error as EngineError: return engineProblem(error, line: line, app: app)
         default:

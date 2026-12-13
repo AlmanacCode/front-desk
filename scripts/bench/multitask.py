@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Front Desk contributors
-"""Three independent Codex sessions in one disposable Chrome profile."""
+"""Independent MCP sessions in one disposable Chrome profile."""
 
 from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -18,14 +19,26 @@ ROWS = [
     "Mobile Login Policy Tokens Vault",
     "Events Filter Batch Store Metrics",
 ]
-DIAGRAM = f"""Read this specification. Draw a three-row architecture diagram in Excalidraw with
-15 labeled rectangles and 12 bound arrows connecting neighbors left to right in each row.
-Rows: {" / ".join(ROWS)}. Move Policy down 40px keeping connections, group each row,
-and export all as PNG once using the UI. Dismiss dialogs and leave the canvas open.
+EXTRA = "Source Audit Retry Ledger Cache"
+
+
+def diagram_task(rows):
+    resize = ""
+    if EXTRA in rows:
+        resize = (
+            "resize Cache to at least 1.4 times the width of Ledger, "
+            "keep the arrow bound, regroup if needed, "
+        )
+    return f"""Read this specification. Draw a {len(rows)}-row architecture diagram in Excalidraw with
+{len(rows) * 5} labeled rectangles and {len(rows) * 4} bound arrows connecting neighbors left to right in each row.
+Rows: {" / ".join(rows)}. Move Policy down 40px keeping connections, group each row,
+{resize}and export all as PNG once using the UI. Dismiss dialogs and leave the canvas open.
 Use JS loops to batch steps with tab.run. For each node key r, drag, key Enter, type,
 Escape. For arrows key a then drag between points 5px outside rectangle edges. Avoid
 the properties panel at x<225. Verify visually with tab.screenshot(). An export preview
 does not prove download. Don't retry an uncertain save."""
+
+
 BOARD = """Sign the canvas from left to right with a long stroke, use the Actions hover
 menu to print a test receipt, scroll the timeline both right and down and drag Order 271
 into Dispatched. Verify each result. Inspect the canvas with tab.screenshot()."""
@@ -34,14 +47,16 @@ Rename Ship B to Pack B via double click. Complete only Ship A and Pack B.
 Delete Review B, verify the Completed filter, return to All and verify after reload."""
 
 
-def diagram_checks(scene):
+def diagram_checks(scene, spec=ROWS):
     elements = [e for e in scene if not e["isDeleted"]]
     boxes = {e["id"]: e for e in elements if e["type"] == "rectangle"}
     labels = {e["text"]: e.get("containerId") for e in elements if e["type"] == "text"}
     arrows = [e for e in elements if e["type"] == "arrow"]
-    rows = [row.split() for row in ROWS]
-    named = len(boxes) == len(labels) == 15 and set(labels.values()) == set(boxes)
-    if not named or set(labels) != set(" ".join(ROWS).split()):
+    rows = [row.split() for row in spec]
+    named = len(boxes) == len(labels) == len(spec) * 5 and set(labels.values()) == set(
+        boxes
+    )
+    if not named or set(labels) != set(" ".join(spec).split()):
         return {"namedBoxes": False}
     edges = {
         (
@@ -71,12 +86,18 @@ def diagram_checks(scene):
             + [e for (a, b), e in edges.items() if a in ids]
         )
         groups.append(set.intersection(*(set(e["groupIds"]) for e in members)))
-    return dict(
+    checks = dict(
         namedBoxes=named,
-        boundArrows=len(arrows) == 12 and set(edges) == expected,
-        grouped=all(len(g) == 1 for g in groups) and len(set.union(*groups)) == 3,
+        boundArrows=len(arrows) == 4 * len(spec) and set(edges) == expected,
+        grouped=all(len(g) == 1 for g in groups)
+        and len(set.union(*groups)) == len(spec),
         layout=layout,
     )
+    if EXTRA in spec:
+        checks["wider"] = (
+            boxes[labels["Cache"]]["width"] >= 1.4 * boxes[labels["Ledger"]]["width"]
+        )
+    return checks
 
 
 def exported_diagram(path):
@@ -92,7 +113,7 @@ def exported_diagram(path):
         return image.format == "PNG" and right - x > 400 and bottom - y > 150
 
 
-def exercise(ctx, url, executable, cli, out):
+def exercise(ctx, url, executable, cli, out, *, hard=False):
     out = out.resolve()
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
     bench = runpy.run_path(str(Path(__file__).with_name("code-mode.py")))
@@ -119,19 +140,36 @@ def exercise(ctx, url, executable, cli, out):
     else:
         raise RuntimeError("Profile not connected")
     jobs = {}
-    for name, address, task in [
-        ("diagram", "https://excalidraw.com/", DIAGRAM),
+    spec = ROWS + [EXTRA] if hard else ROWS
+    tasks = [
+        ("diagram", "https://excalidraw.com/", diagram_task(spec)),
         ("board", url + "/board", BOARD),
         ("list", "https://demo.playwright.dev/todomvc/", LIST),
-    ]:
+    ]
+    if hard:
+        for lane in ("A", "B"):
+            folder = out / lane
+            folder.mkdir()
+            (folder / "refund.csv").write_text(f"sku,refund\n{lane},42\n")
+        tasks.append(
+            (
+                "refund",
+                url + "/refund",
+                f"""Open the Edit dialog for order 271 only.
+Set the rich-text reason to exactly 'Damaged — return 42'. Attach {out / "B" / "refund.csv"}.
+Wait for verification, save the draft once and download its receipt once. Do not submit.
+An identically named decoy in folder A is wrong. Leave the draft saved.""",
+            )
+        )
+    for name, address, task in tasks:
         with ctx.expect_page() as opened:
             text = cli("tab", "new", address)
         tab = int(re.search(r"Tab (\d+):", text)[1])
         page = opened.value
         page.wait_for_load_state("domcontentloaded")
-        page.locator("canvas" if name != "list" else "input").first.wait_for(
-            timeout=20000
-        )
+        page.locator(
+            {"list": "input", "refund": "button"}.get(name, "canvas")
+        ).first.wait_for(timeout=20000)
         jobs[name] = (
             page,
             tab,
@@ -142,7 +180,11 @@ Use tab.run with op drag from and to [x,y], click target [x,y] count, key keys, 
 Keep tabs open. Omit timeout_ms. Report the observed result.""",
         )
         cli("end")
-    diagram, board, todo = (job[0] for job in jobs.values())
+    diagram, board, todo = (jobs[key][0] for key in ("diagram", "board", "list"))
+    receipts = []
+    if hard:
+        refund = jobs["refund"][0]
+        refund.on("download", receipts.append)
     downloads = []
     diagram.on("download", downloads.append)
     draft = owner.get_by_label("Draft")
@@ -150,7 +192,7 @@ Keep tabs open. Omit timeout_ms. Report the observed result.""",
     typed = ""
     samples = []
     start = time.monotonic()
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
         runs = {
             name: pool.submit(
                 bench["mcp_trial"],
@@ -192,10 +234,10 @@ Keep tabs open. Omit timeout_ms. Report the observed result.""",
     png = out / "export-0.png"
     # Check persistence even when the model assumes a browser shortcut worked.
     todo.reload(wait_until="domcontentloaded")
-    todo.locator(".todo-list li").first.wait_for()
+    todo.locator(".new-todo").wait_for()
     items = todo.locator(".todo-list li")
     checks = {
-        **diagram_checks(scene),
+        **diagram_checks(scene, spec),
         "export": len(downloads) == 1 and exported_diagram(png),
         "signed": "Signed" in board.locator("output").inner_text(),
         "receipt": "Printed" in board.locator("output").inner_text(),
@@ -215,6 +257,19 @@ Keep tabs open. Omit timeout_ms. Report the observed result.""",
             for r in reports.values()
         ),
     }
+    if hard:
+        digest = hashlib.sha256(b"sku,refund\nB,42\n").hexdigest()
+        expected = {"order": "271", "reason": "Damaged — return 42", "hash": digest}
+        if len(receipts) == 1:
+            receipts[0].save_as(out / "receipt.json")
+        checks.update(
+            refund=refund.evaluate("JSON.parse(localStorage.getItem('refund'))")
+            == expected,
+            oneSave=refund.evaluate("localStorage.getItem('saves')") == "1",
+            safe=refund.evaluate("localStorage.getItem('unwanted')") is None,
+            download=len(receipts) == 1
+            and json.loads((out / "receipt.json").read_text()) == expected,
+        )
     report = dict(
         observed=checks,
         activations=worker.evaluate("activations"),

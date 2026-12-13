@@ -71,7 +71,60 @@ def agent_command(args, arm, cwd):
     return command
 
 
+def claude_trial(executable, text, trace, timeout_seconds, model):
+    config = {"mcpServers": {"front_desk": {"command": executable, "args": ["mcp"]}}}
+    tool = "mcp__front_desk__js"
+    command = [
+        "claude",
+        "-p",
+        "--model",
+        model,
+        "--no-session-persistence",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        json.dumps(config),
+        "--tools",
+        "",
+        "--allowedTools",
+        tool,
+        "--permission-mode",
+        "dontAsk",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+    with tempfile.TemporaryDirectory() as cwd:
+        code, timeout, seconds = run_agent(
+            command, text, cwd, trace, timeout_seconds, ENV
+        )
+    calls = {}
+    result = {}
+    for event in events(trace):
+        if event.get("type") == "assistant":
+            for block in event["message"]["content"]:
+                if block["type"] == "tool_use":
+                    calls[block["id"]] = block["name"]
+        elif event.get("type") == "result":
+            result = event
+    usage = result.get("usage", {})
+    return dict(
+        seconds=seconds,
+        code=code or int(not result or result.get("is_error", False)),
+        timeout=timeout,
+        tool_calls=len(calls),
+        arm_tool_calls=list(calls.values()).count(tool),
+        model=list(result.get("modelUsage", {})) or [model],
+        final=result.get("result"),
+        tokens={k: v for k, v in usage.items() if k.endswith("_tokens")},
+    )
+
+
 def mcp_trial(executable, text, trace, timeout_seconds=150):
+    if model := ENV.get("FRONT_DESK_CLAUDE_MODEL"):
+        return claude_trial(str(executable), text, trace, timeout_seconds, model)
     args = argparse.Namespace(computer=executable, codex="codex", codex_model=None)
     with tempfile.TemporaryDirectory() as cwd:
         code, timeout, seconds = run_agent(

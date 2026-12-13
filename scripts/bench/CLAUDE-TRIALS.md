@@ -1,0 +1,105 @@
+# Unattended Mac trials, December 12, 2026
+
+Claude Code ran with the Sonnet alias through the signed Dev app's MCP tool on
+macOS 14.6. The CLI reported Sonnet and Haiku usage. Every scored agent call
+went through Front Desk JavaScript. No Codex model performed a scored task.
+Separate checks read the files, browser storage, activation events and selected
+controls. The trials used disposable data. This small sample does not establish
+parity with another product.
+
+## What changed
+
+A rejected shortcut opened a takeover request in Preview. The model found a
+toolbar control anyway, leaving a request that could cause a second rotation.
+Code mode cannot wait for the person's answer, so it now returns the refusal
+directly. The interactive CLI keeps its handoff. Across two further reorder
+attempts, the original one prompt fell to zero and the drag still failed.
+
+A quoted upload ID was treated as a label, causing a 3.5 second timeout.
+JavaScript batches now use the same ID parser as individual calls. An invoice
+test uploads through the quoted button ID alongside a static label of the same
+name and verifies the bytes. Chrome also exposes per-tab download completion
+and byte counts through the existing network log. A click alone never proves
+that the file was saved.
+
+## Concurrent Chrome
+
+Four runs used a temporary headless Chrome for Testing profile with the native
+save picker API disabled. Two three-agent runs and two four-agent runs passed
+all 14 task instances. The simulated owner kept all 864 characters, with zero
+tab activations while typing, moving the pointer and scrolling. These checks
+cover browser focus. They do not establish Mac-wide hardware input isolation.
+
+| Run | Longest agent (s) | Calls | Output tokens | Owner keys | Peak Dev RSS (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial three | 48.417 | 25 | 7,580 | 217 | 215 |
+| Repeat three | 38.786 | 24 | 6,850 | 161 | 229 |
+| Four | 55.051 | 37 | 10,157 | 245 | 226 |
+| Four with download events | 53.917 | 37 | 10,569 | 241 | 315 |
+
+A fifth run kept the native picker API enabled. Three of four tasks passed.
+The diagram scene passed every check but produced no downloaded PNG. The
+agent saw no completion event and stopped after one export attempt. The
+owner kept all 199 characters with zero tab activations. This took 45.014
+seconds, 35 calls and 9,472 output tokens. Combined, the five runs passed
+17 of 18 browser tasks, with 1,063 simulated keystrokes preserved.
+
+The larger Excalidraw task used a text specification with gesture hints.
+Both four-agent runs had 20 labeled rectangles, 16 correct bound arrows, four
+groups, a 40-pixel offset, a wider final node and one nonblank PNG. Geometry
+checks establish the final scene, not the exact sequence of edits. The other
+agents edited and reloaded TodoMVC, signed and dispatched on a local board,
+and opened a local modal with duplicate Edit controls, replaced rich text,
+uploaded the correct same-named CSV, saved once and downloaded a matching
+receipt without submitting. The last download-only run confirmed the PNG's 93,502 bytes in
+Chrome. Its aggregate token counts were 82 direct input, 96,855 cache creation,
+603,733 cache reads and 10,569 output.
+
+The 1,000 warm MCP title reads had a 1.05 ms median. Dev RSS went from
+322,144 to 273,312 KiB. This is a cheap repeated read. It excludes model
+latency and says little about complex gestures. RSS sums all Dev processes
+including concurrent native work and idle runners, excludes Chrome and Claude
+and can double count memory. A separate post-run physical footprint sample
+was 231 MiB across 16 processes, rising to 304 MiB across 23 processes
+after more sessions. Named sessions retain variables for up to
+30 minutes plus a sweep interval. Measure isolated long runs before attributing
+a change to a leak or claiming a memory improvement.
+
+## Native and cross-app
+
+- Four PDF to CSV to local draft runs got all artifact checks right. The first
+  two activated TextEdit during setup. Opening TextEdit through Front Desk
+  before handing it the CSV gave two clean runs at 39.034 and 27.999 seconds.
+  No Preview or TextEdit activation or keyboard exception was recorded during
+  those runs. Sampling can miss brief interruptions. The latter used 10 calls
+  and 2,460 output tokens. The verifier checked exact formulas and reserve,
+  the untouched sibling, attachment SHA-256, unchanged PDF, shipping choice,
+  single save and no other action. No message was sent.
+- An independent Google Sheets import of the 575-carton result calculated
+  6,900 gross, −696 reserve and 6,204 net. The test sheet was trashed.
+  The connected browser required sign-in. Interactive Sheets sorting,
+  filtering and charting remain unverified.
+- Preview passed a rotation-only run in 21.538 seconds. Export to a custom
+  directory blocked at the folder picker. A separate export to Downloads
+  passed in 14.992 seconds. Combined rotation and export passed once in two
+  attempts (32.408 seconds). Save was disabled in the failed run. The checker
+  compares extracted text and rotation on each page of the exported PDF.
+- Preview reorder failed three times (61.067, 31.487 and 28.999 seconds).
+  The thumbnail drag did not change the saved page order. The model stopped
+  on uncertain delivery. The output stayed in its original sequence.
+- Three Finder trials with filtered output failed. Two stalled finding the
+  fixture in column view. Explicit find reached the correct file on the third,
+  but rename required foreground. The five input files stayed intact.
+  Compression and nested moves remain unverified.
+- Two Numbers attempts could read the CSV screenshot and neither could select
+  the table on the background desktop. The model could calculate the top
+  values verbally. No spreadsheet edits or chart earned credit.
+
+## Next failures to address
+
+1. Verify where native drags land, and confirm the resulting page or file order.
+2. Handle native browser save pickers, folder selection and disabled Save buttons.
+3. Qualify grid selection, formulas, sort, filters and charts on a signed-in test profile.
+4. Measure idle runner retention separately from browser and native work.
+
+See the [harness instructions](README.md#concurrent-browser-and-native-document-trials).

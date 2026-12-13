@@ -46,7 +46,8 @@ extension Call {
     /// session (a Claude subagent's) waits here until this one closes.
     public func open() async -> Result<Progress, Problem> {
         do {
-            return .success(Progress(state: try await sessions.checkOut(session, agent: agent, at: clock.now())))
+            return .success(
+                Progress(state: try await sessions.checkOut(session, agent: agent, at: clock.now()), canAsk: false))
         } catch {
             return .failure(error.problem)
         }
@@ -125,7 +126,6 @@ extension Call {
             return result
         } catch {
             run.script.lastRead = nil
-            let error = await askedIfNeeded(error, command, line: nil, &run)
             let problem =
                 await stoppedMeanwhile(error)
                 ? SessionError.stopped.problem

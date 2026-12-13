@@ -1,2 +1,3 @@
 - Bind the exact PDF window by its title. For a specific page, click its numbered image thumbnail by ID when the sidebar shows one, or the page navigation controls in the toolbar. View > Thumbnails shows the thumbnail sidebar.
 - After navigation, verify the page number in the PDF window or the selected thumbnail. The text of every page may be listed even while only page one is visible. Use a screenshot of that window when the page content is missing from the text.
+- To rotate a page, select its thumbnail, then click the toolbar's Rotate Left button by ID once per quarter turn. Check the page after each turn. Use the File menu to save. Keyboard shortcuts may require the foreground.

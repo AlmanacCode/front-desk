@@ -38,7 +38,7 @@ class Site(BaseHTTPRequestHandler):
         elif "bench=allowed" not in self.headers.get("Cookie", ""):
             self.send_error(403)
             return
-        elif self.path in ("/board", "/orders"):
+        elif self.path in ("/board", "/orders", "/refund"):
             self.send_response(200)
             body = Path(__file__).with_name(self.path[1:] + ".html").read_bytes()
         elif self.path == "/redirect":
@@ -318,10 +318,20 @@ def exercise(ctx, folder, url, args):
     receipt = folder / "receipt.txt"
     download.value.save_as(receipt)
     assert receipt.read_bytes() == INVOICE
+    expected = f"Download [completed] invoice.txt ({len(INVOICE)} bytes)"
+    for _ in range(25):
+        if expected in cli(*prefix, "network"):
+            break
+        page.wait_for_timeout(40)
+    else:
+        raise AssertionError("Downloaded bytes never confirmed on the originating tab")
+    # Use the ID as printed by an agent. It must bind to the file input even as a string.
     cli(
-        *prefix,
-        "run",
-        json.dumps([dict(op="upload", target="Receipt", files=[str(receipt)])]),
+        "js",
+        f"""const invoiceTab = computer.tab({tab}, {{emit:false}});
+        const inputs = invoiceTab.find("Receipt").filter(e => e.role === "button");
+        if (inputs.length !== 1) throw Error("Ambiguous receipt input");
+        invoiceTab.run([{{op:"upload",target:String(inputs[0].id),files:[{json.dumps(str(receipt))}]}}]);""",
     )
     page.get_by_text(INVOICE.decode(), exact=True).wait_for()
     check_active("upload")
@@ -513,7 +523,7 @@ def main():
     parser.add_argument(
         "--agent-out",
         type=Path,
-        help="Run a real Codex MCP trial, keeping private traces in a new directory.",
+        help="Run a real MCP trial, keeping private traces in a new directory.",
     )
     parser.add_argument("--public", action="store_true", help="Visit Python docs, Wikipedia and TodoMVC.")
     dispatch = parser.add_mutually_exclusive_group()
@@ -529,11 +539,12 @@ def main():
         action="store_true",
         help="Exercise Excalidraw's download path without Chrome's native save picker.",
     )
+    parser.add_argument("--hard", action="store_true", help="Add a fourth session and a larger diagram.")
     parser.add_argument("--samples", type=int, default=0, help="Additional timed MCP board reads.")
     parser.add_argument("--endurance", type=int, help="Seconds with three concurrent MCP clients.")
     args = parser.parse_args()
-    if args.download_only and not args.concurrent_out:
-        parser.error("--download-only requires --concurrent-out")
+    if (args.download_only or args.hard) and not args.concurrent_out:
+        parser.error("--download-only and --hard require --concurrent-out")
     os.environ["T3CODE_THREAD_ID"] = f"front-desk-browser-{uuid.uuid4()}"
     key = base64.b64decode(json.loads((EXT / "manifest.json").read_text())["key"])
     extension_id = "".join(
@@ -583,7 +594,7 @@ def main():
             if args.concurrent_out:
                 trial = runpy.run_path(str(Path(__file__).with_name("multitask.py")))
                 with launch("concurrent") as ctx:
-                    trial["exercise"](ctx, url, CLI, cli, args.concurrent_out)
+                    trial["exercise"](ctx, url, CLI, cli, args.concurrent_out, hard=args.hard)
             with launch("primary") as ctx:
                 exercise(ctx, folder, url, args)
             exercise_profiles(launch, extension_id, url)

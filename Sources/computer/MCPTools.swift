@@ -37,6 +37,8 @@ enum MCPTools {
               fill(label, val, {enter}), check(label), uncheck(label), click(id|label|[x,y]),
               upload(id|label, path), waitFor(text), read(what|css), ocr(query?), clickText(text),
               network(), fetch(url, opts), state/getAXState, find(words), eval(expr), back(), forward(), reload(), close().
+              For downloads compare tab.network() before and after. Look for a new DOWNLOAD guid, state and
+              receivedBytes. A click alone does not confirm a download. Never retry an uncertain export.
               Use tab.screenshot() for a canvas or tab.screenshot({region:[x,y,width,height]}) for a viewport crop.
               After actions only changed controls may print. Use tab.state({full:true}) for a fresh tree.
             - Optional System-1 (when Use Jev is enabled): computer.jev.status/choose/verify/locate.

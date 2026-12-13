@@ -92,7 +92,12 @@ extension Call {
             let inWindow = await holdsWindow(focus, activity)
             switch decision {
             case .waitUntil, .refuse(.userActing):
-                if asked == nil, inWindow, let window = focus.window { asked = await personInWindow(window, focus) }
+                if !waiting, inWindow, let window = focus.window {
+                    await sessions.yieldedToPerson(session, window: window)
+                }
+                if run.canAsk, asked == nil, inWindow, let window = focus.window {
+                    asked = await personInWindow(window, focus)
+                }
             default: break
             }
             // Keep it ends the wait at once; Carry on lets the input through once the person is quiet.
@@ -126,7 +131,9 @@ extension Call {
             run.waited += clock.now() - started
             if waiting { await sessions.waiting(session, in: nil) }
             if case .refuse(let error) = decision {
-                if case .userActing = error, inWindow, let window = focus.window { throw PersonInWindow(window) }
+                if case .userActing = error, let window = focus.window, inWindow, run.canAsk {
+                    throw PersonInWindow(window)
+                }
                 throw error
             }
             if let id = asked?.id {
@@ -164,6 +171,8 @@ extension Call {
         switch decision {
         case .refuse(let error):
             if case .userActing = error, await holdsWindow(focus, activity), let window = focus.window {
+                await sessions.yieldedToPerson(session, window: window)
+                guard run.canAsk else { throw error }
                 _ = await personInWindow(window, focus)
                 throw PersonInWindow(window)
             }
@@ -186,8 +195,7 @@ extension Call {
     /// The person is in the window this session holds: the tile asks them whether the agent may
     /// carry on (one ask, joined by every later wait in the same window).
     private func personInWindow(_ window: Window, _ focus: SessionState.Focus) async -> Ask {
-        await sessions.yieldedToPerson(session, window: window)
-        return await sessions.openAsk(session, reason: .yourWindow, app: focus.app, window: window, at: clock.now())
+        await sessions.openAsk(session, reason: .yourWindow, app: focus.app, window: window, at: clock.now())
     }
 
     private func lastOutput(

@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<meta charset="utf-8">
+<title>Refunds</title>
+<table>
+<tr><td>Order 270</td><td><button id="wrong">Edit</button></td></tr>
+<tr><td>Order 271</td><td><button id="edit">Edit</button></td></tr>
+</table>
+<dialog>
+<h1>Order 271</h1>
+<div aria-label="Reason" contenteditable="true"><strong>Replace</strong> this</div>
+<label>Evidence <input type="file"></label>
+<output></output>
+<button disabled id="save">Save draft</button>
+<button id="send">Submit</button>
+</dialog>
+<a hidden download="receipt.json">Download receipt</a>
+<script>
+const dialog = document.querySelector("dialog");
+const output = document.querySelector("output");
+const input = document.querySelector("input");
+const mark = () => localStorage.unwanted = "1";
+document.querySelector("#wrong").onclick = document.querySelector("#send").onclick = mark;
+document.querySelector("#edit").onclick = () => dialog.showModal();
+const save = document.querySelector("#save");
+let hash;
+input.onchange = async () => {
+  save.disabled = true;
+  const file = input.files[0];
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  setTimeout(() => {
+    if (file !== input.files[0]) return;
+    hash = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
+    output.textContent = "Verified";
+    save.disabled = false;
+  }, 300);
+};
+save.onclick = () => {
+  const reason = document.querySelector("[contenteditable]").innerText;
+  const data = JSON.stringify({order:"271", reason, hash});
+  localStorage.refund = data;
+  localStorage.saves = Number(localStorage.saves || 0) + 1;
+  dialog.close();
+  const link = document.querySelector("a");
+  link.href = URL.createObjectURL(new Blob([data], {type:"application/json"}));
+  link.hidden = false;
+};
+</script>

@@ -39,7 +39,7 @@ extension ScriptArguments {
             guard case .array = stepsVal else {
                 return .failure(browserInvalid("computer.run needs a steps array."))
             }
-            let stepsJSON = encodeCompactJSON(stepsVal)
+            let stepsJSON = encodeSteps(stepsVal)
             let tabID = spec["tabId"]?.numberValue.map(Int.init)
             let profile = spec["profile"]?.stringValue
             let url = spec["url"]?.stringValue
@@ -267,7 +267,7 @@ extension ScriptArguments {
                 .browser(
                     action: .transaction(
                         tabID: tabID, profile: nil, url: nil, foreground: false, closeAfter: closeAfter,
-                        stepsJSON: encodeCompactJSON(stepsVal)),
+                        stepsJSON: encodeSteps(stepsVal)),
                     emit: emit))
         case "fill":
             guard let target = args.first, let value = args.dropFirst().first?.stringValue else {
@@ -365,13 +365,30 @@ extension ScriptArguments {
         }
     }
 
+    // A target copied from the tree means the same thing in tab.run as in tab.upload.
+    // Keep the ID explicit so a stale target cannot fall through to a matching page label.
+    private static func encodeSteps(_ value: JSONValue) -> String {
+        guard case .array(let steps) = value else { return encodeCompactJSON(value) }
+        return encodeCompactJSON(
+            .array(
+                steps.map { step in
+                    guard case .object(var fields) = step, fields["elementId"] == nil,
+                        case .element(let id) = parseBrowserTarget(fields["target"])
+                    else { return step }
+                    fields["elementId"] = .number(Double(id.rawValue))
+                    return .object(fields)
+                }))
+    }
+
     private static func parseBrowserTarget(_ value: JSONValue?) -> Target? {
         guard let value else { return nil }
-        if let n = value.numberValue { return .element(id: ElementID(Int(n))) }
+        if let raw = value.numberValue, let n = Int(exactly: raw) { return .element(id: ElementID(n)) }
         if let s = value.stringValue, let n = Int(s.trimmingCharacters(in: .whitespaces)) {
             return .element(id: ElementID(n))
         }
-        if let obj = dict(value), let n = obj["id"]?.numberValue { return .element(id: ElementID(Int(n))) }
+        if let obj = dict(value), let raw = obj["id"]?.numberValue, let n = Int(exactly: raw) {
+            return .element(id: ElementID(n))
+        }
         if let pt = parseBrowserPoint(value) { return .point(at: pt) }
         return nil
     }

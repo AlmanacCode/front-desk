@@ -74,6 +74,19 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
       .catch(() => {});
   } else if (method === "Page.frameNavigated" && params?.frame && !params.frame.parentId) {
     if (info) info.overlayInjected = false;
+  } else if (method === "Page.downloadWillBegin" && params && info) {
+    // Observe only this attached tab. Keep no local path or signed URL.
+    info.networkLog.push({
+      method: "DOWNLOAD", guid: params.guid, at: Date.now(), state: "inProgress",
+      suggestedFilename: params.suggestedFilename, receivedBytes: 0,
+    });
+    if (info.networkLog.length > 50) info.networkLog.shift();
+  } else if (method === "Page.downloadProgress" && params && info) {
+    const entry = info.networkLog.findLast(item => item.guid === params.guid);
+    if (entry) {
+      entry.state = params.state;
+      entry.receivedBytes = params.receivedBytes;
+    }
   } else if (method === "Network.requestWillBeSent" && params && info) {
     const rtype = params.type || "";
     if (rtype === "Fetch" || rtype === "XHR") {
