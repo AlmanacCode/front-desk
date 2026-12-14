@@ -6,6 +6,24 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
+### Updating
+
+- Reload Front Desk in each Chrome profile and refresh the tabs you want to use. Restart connected agent sessions for the new browser commands. Run `computer browsers` to check profile IDs.
+- This release includes the browser gestures, screenshots and memory improvements listed under 0.3.0.
+
+### Highlights
+
+- Keep browser actions tied to the tab and profile you chose, even when two profiles have the same name. Pass a row from `computer.tabs()` to `computer.tab(row)` to reuse the open page.
+- Read native tabs in a Chrome window with `app.tabStrip()` when the extension is unavailable. Page widgets stay out of the list.
+- Verify downloads and file selections before continuing a browser task. Background batches yield when you select the tab.
+- Read and rearrange saved PDF pages and export a new copy without overwriting the original.
+
+### Known limits
+
+- Without the extension, opening a new Chrome tab can still require Chrome in front. Some native drags and save dialogs still need foreground access.
+
 ### Changed
 
 - A JavaScript handle selected by document title stays on that window when another document in the same app is selected. Use `app.window(title)` to change the target explicitly. Element IDs from sibling documents are rejected.
