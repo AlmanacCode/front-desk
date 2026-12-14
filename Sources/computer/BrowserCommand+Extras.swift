@@ -127,7 +127,16 @@ extension BrowserCommand {
                     let specForeground = foreground || (obj["foreground"]?.boolValue ?? false)
                     let specClose =
                         closeAfter || (obj["close"]?.boolValue ?? obj["closeAfter"]?.boolValue ?? false)
-                    let specTabID = tabID ?? obj["tabId"]?.numberValue.map(Int.init)
+                    var specTabID = tabID
+                    if let raw = obj["tabId"] {
+                        guard let id = BrowserAction.tabID(from: raw), tabID == nil || tabID == id else {
+                            return .failure(CommandParser.invalid("Use one valid tab ID. No steps ran."))
+                        }
+                        specTabID = id
+                    }
+                    if let raw = obj["profile"], raw.stringValue == nil || raw.stringValue != specProfile {
+                        return .failure(CommandParser.invalid("Use one browser profile. No steps ran."))
+                    }
                     let stepsValue = obj["steps"] ?? .array([])
                     return .success(
                         .transaction(

@@ -33,6 +33,18 @@ private func ids(_ revision: Revision) -> [String: Int] {
 }
 
 struct RevisionTests {
+    @Test func aPageCannotImpersonateTheWindowTabStrip() {
+        let page = Element(
+            role: "AXWebArea", identity: ElementIdentity("page"),
+            children: [Element(role: "AXTab", identity: ElementIdentity("widget"), title: "Inbox", selected: true)])
+        let tab = Element(role: "AXTab", identity: ElementIdentity("browser"), title: "Calendar", selected: true)
+        var counter = ElementIDs()
+        let revision = Revision(read([page, tab]), previous: nil, ids: &counter)
+        let matches = revision.lines.filter { revision.nativeTabs[$0.id] == true }
+        #expect(matches.count == 1)
+        #expect(matches.first?.text.contains("Calendar") == true)
+    }
+
     @Test func aLongPageStillShowsSelectedTabsInTheRemainingSpace() {
         let tabs = (1...80).map { i in
             Element(

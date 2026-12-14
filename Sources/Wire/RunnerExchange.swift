@@ -50,13 +50,15 @@ public enum ScriptOperation: Sendable, Equatable, Codable {
     case waitFor(words: String)
     /// `app.elements()`.
     case elements
+    /// Native tabs outside page content.
+    case tabStrip
     /// `app.windows()`.
     case windows
     case windowHandles
     /// `computer.end()`.
     case end
     /// `computer.browsers()`, `computer.tabs()`, `computer.tab(...)`, and `tab.*` calls.
-    case browser(action: BrowserAction, emit: Bool)
+    case browser(action: BrowserAction, emit: Bool, profileKey: String? = nil)
 }
 
 public enum ScriptAnswer: Sendable, Equatable, Codable {

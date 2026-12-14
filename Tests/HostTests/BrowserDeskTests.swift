@@ -239,6 +239,17 @@ struct BrowserDeskTests {
         #expect(clicked.problem == nil)
         #expect(clicked.output.contains("~ 100000 menuitem \"File (open)\""))
 
+        // A stale account selector must never send a batch to the previously selected tab.
+        for id: Int? in [nil, 10] {
+            let wrongAccount = await desk.run(
+                .transaction(
+                    tabID: id, profile: "Work", url: nil, foreground: false, closeAfter: true,
+                    stepsJSON: #"[{"op":"read","what":"title"}]"#),
+                session: session, agent: agent)
+            #expect(wrongAccount.problem?.type == .appNotFound)
+            #expect(wrongAccount.problem?.effect == Problem.Effect.none)
+        }
+
         // Older profiles still support ordinary edits, but cannot attest to the
         // selection. Reject the whole batch before a preceding edit can run.
         let file = try String(decoding: JSONEncoder().encode(#filePath), as: UTF8.self)
@@ -255,6 +266,7 @@ struct BrowserDeskTests {
         }
 
         for tasks in [
+            #"[{"tabId":10},{"profile":"Work","url":"https://example.com"}]"#,
             #"[{"tabId":10},{"tabId":10}]"#,
             #"[{"tabId":10},{"tabId":"10"}]"#,
             #"[{"tabId":10},{"steps":{"op":"upload"}}]"#,

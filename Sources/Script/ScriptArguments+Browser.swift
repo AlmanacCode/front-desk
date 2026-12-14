@@ -8,6 +8,16 @@ extension ScriptArguments {
     /// `computer.tab`, and `Tab` handle methods into typed `BrowserAction` operations.
     static func browserOperation(_ method: String, _ arguments: [JSONValue]) -> Result<ScriptOperation, Problem> {
         let name = String(method.dropFirst("browser.".count))
+        let options: JSONValue? =
+            switch name {
+            case "openTab", "selectTab", "parallel": arguments.dropFirst().first
+            case "tx": arguments.dropFirst(2).first
+            case "run": arguments.first
+            default: nil
+            }
+        if let raw = dict(options)?["profile"], raw.stringValue == nil {
+            return .failure(browserInvalid("Use a browser profile ID or name. No steps ran."))
+        }
         switch name {
         case "browsers":
             return .success(.browser(action: .listBrowsers, emit: false))
@@ -35,13 +45,18 @@ extension ScriptArguments {
             )
             return .success(.browser(action: action, emit: emit))
         case "selectTab":
-            guard let raw = arguments.first?.numberValue else {
+            guard let raw = arguments.first.flatMap(BrowserAction.tabID) else {
                 return .failure(browserInvalid("computer.tab(tabId) needs a numeric tab ID."))
             }
             let opts = dict(arguments.dropFirst().first)
             let profile = opts?["profile"]?.stringValue
             let emit = opts?["emit"]?.boolValue ?? true
-            return .success(.browser(action: .selectTab(tabID: Int(raw), profile: profile), emit: emit))
+            let key = arguments.dropFirst(2).first
+            if let key, key != .null && key.stringValue == nil {
+                return .failure(browserInvalid("Use a tab from computer.tabs()."))
+            }
+            return .success(
+                .browser(action: .selectTab(tabID: raw, profile: profile), emit: emit, profileKey: key?.stringValue))
         case "run":
             guard let spec = dict(arguments.first) else {
                 return .failure(browserInvalid("computer.run(spec) needs { url?, steps, close?, profile? }."))
@@ -51,7 +66,10 @@ extension ScriptArguments {
                 return .failure(browserInvalid("computer.run needs a steps array."))
             }
             let stepsJSON = encodeSteps(stepsVal)
-            let tabID = spec["tabId"]?.numberValue.map(Int.init)
+            let tabID = spec["tabId"].flatMap(BrowserAction.tabID)
+            if spec["tabId"] != nil && tabID == nil {
+                return .failure(browserInvalid("Use a valid tab ID. No steps ran."))
+            }
             let profile = spec["profile"]?.stringValue
             let url = spec["url"]?.stringValue
             let foreground = spec["foreground"]?.boolValue ?? false
@@ -91,13 +109,19 @@ extension ScriptArguments {
             let payload = arguments.dropFirst().first.map(encodeCompactJSON) ?? "{}"
             return .success(.browser(action: .jev(op: op, payloadJSON: payload), emit: false))
         default:
-            return parseTabMethod(name, arguments)
+            guard case .object(let handle) = arguments.first, let key = handle["profileId"]?.stringValue,
+                let tab = handle["tabId"].flatMap(BrowserAction.tabID)
+            else { return .failure(browserInvalid("Use a tab returned by computer.tab().")) }
+            return parseTabMethod(name, tabID: tab, args: Array(arguments.dropFirst())).map { operation in
+                guard case .browser(let action, let emit, _) = operation else { return operation }
+                return .browser(action: action, emit: emit, profileKey: key)
+            }
         }
     }
 
-    private static func parseTabMethod(_ name: String, _ arguments: [JSONValue]) -> Result<ScriptOperation, Problem> {
-        let tabID = arguments.first?.numberValue.map(Int.init)
-        let args = Array(arguments.dropFirst())
+    private static func parseTabMethod(
+        _ name: String, tabID: Int, args: [JSONValue]
+    ) -> Result<ScriptOperation, Problem> {
         switch name {
         case "state":
             let opts = dict(args.first)
@@ -280,7 +304,8 @@ extension ScriptArguments {
             return .success(
                 .browser(
                     action: .transaction(
-                        tabID: tabID, profile: nil, url: nil, foreground: false, closeAfter: closeAfter,
+                        tabID: tabID, profile: opts?["profile"]?.stringValue, url: nil, foreground: false,
+                        closeAfter: closeAfter,
                         stepsJSON: encodeSteps(stepsVal)),
                     emit: emit))
         case "fill":

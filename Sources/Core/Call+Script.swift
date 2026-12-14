@@ -289,11 +289,18 @@ extension Call {
             let found = StateText.matching(words, in: revision)
             run.state.seen.formUnion(found.map(\.id))
             return .done(value: .elements(elements: Self.elements(found, in: revision)), printed: false)
-        case .elements:
+        case .elements, .tabStrip:
             let focus = try currentFocus(run)
             let revision = try await read(try focus.openWindow(), app: focus.app, &run)
-            run.state.seen.formUnion(revision.ids)
-            return .done(value: .elements(elements: Self.elements(revision.lines, in: revision)), printed: false)
+            let lines: [Revision.Line]
+            if operation == .tabStrip {
+                let tabs = revision.nativeTabs
+                lines = revision.lines.filter { tabs[$0.id] != nil }
+            } else {
+                lines = revision.lines
+            }
+            run.state.seen.formUnion(lines.map(\.id))
+            return .done(value: .elements(elements: Self.elements(lines, in: revision)), printed: false)
         case .windows, .windowHandles:
             return try await scriptWindows(&run, handles: operation == .windowHandles)
         case .end:

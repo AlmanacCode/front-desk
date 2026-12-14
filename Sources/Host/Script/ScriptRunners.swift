@@ -123,9 +123,10 @@ actor ScriptRunners {
                 switch line {
                 case .call(let request):
                     let answer: ScriptAnswer
-                    if case .browser(let action, let emit) = request.operation, let browser {
+                    if case .browser(let action, let emit, let profileKey) = request.operation, let browser {
                         let reply = await browser.run(
-                            action, session: call.session, agent: call.agent, deadline: call.deadline, emit: emit)
+                            action, session: call.session, agent: call.agent, deadline: call.deadline, emit: emit,
+                            profileKey: profileKey)
                         run.recordBrowserAction(action, problem: reply.problem)
                         if let problem = reply.problem {
                             answer = .failed(problem: problem)

@@ -224,21 +224,30 @@ public enum StateText {
     }
 }
 
-extension StateText {
-    /// Chrome can put the entire tab strip after a long page. Keep a small
-    /// part of the same text budget for omitted tabs, selected ones first.
-    static func omittedTabs(in revision: Revision, after remaining: ArraySlice<Revision.Line>) -> [String] {
-        guard !remaining.isEmpty else { return [] }
+extension Revision {
+    /// A page can have its own tab widgets, including a selected tab. They
+    /// never identify a browser window or count toward the tab strip.
+    var nativeTabs: [ElementID: Bool] {
         var tabs: [ElementID: Bool] = [:]
         func collect(_ nodes: [Revision.Rendered]) {
-            for node in nodes {
+            for node in nodes where node.element.role != "AXWebArea" {
                 if node.element.role == "AXTab" || ElementText.roleWord(node.element) == "tab" {
                     tabs[node.id] = node.element.selected == true
                 }
                 collect(node.children)
             }
         }
-        collect(revision.roots)
+        collect(roots)
+        return tabs
+    }
+}
+
+extension StateText {
+    /// Chrome can put the entire tab strip after a long page. Keep a small
+    /// part of the same text budget for omitted tabs, selected ones first.
+    static func omittedTabs(in revision: Revision, after remaining: ArraySlice<Revision.Line>) -> [String] {
+        guard !remaining.isEmpty else { return [] }
+        let tabs = revision.nativeTabs
         var result: [String] = []
         var room = Limits.outputCharacters / 10
         for selected in [true, false] {

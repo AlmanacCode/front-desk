@@ -26,7 +26,7 @@ struct InvocationTests {
         #expect(throws: Problem.self) { try Invocation.parse(["js", "--pdf", "relative.pdf", code]).get() }
     }
 
-    @Test(arguments: [[], ["--help"], ["doctor", "--help"], ["-h"]])
+    @Test(arguments: [[], ["--help"], ["doctor", "--help"], ["js", "--help"], ["js", "-h"], ["-h"]])
     func printsHelp(_ arguments: [String]) throws {
         #expect(try Invocation.parse(arguments).get().command == .help)
     }

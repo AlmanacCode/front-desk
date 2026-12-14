@@ -16,6 +16,20 @@ public enum BrowserIdentity {
     public static let bridgeExecutableName = "front-desk-browser-bridge"
 }
 
+extension BrowserAction {
+    /// A malformed explicit target must never become an implicit action on the current tab.
+    public static func tabID(from value: JSONValue) -> Int? {
+        let id: Int?
+        switch value {
+        case .number(let n): id = Int(exactly: n)
+        case .string(let s): id = Int(s)
+        default: return nil
+        }
+        guard let id, id > 0, id <= Int32.max else { return nil }
+        return id
+    }
+}
+
 /// Summary of one connected Chromium browser profile.
 public struct BrowserProfileInfo: Sendable, Equatable, Codable {
     public let id: String

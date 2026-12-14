@@ -12,10 +12,13 @@ extension BrowserDesk {
         session: SessionKey,
         agent: Agent,
         deadline: Deadline? = nil,
-        emit: Bool = true
+        emit: Bool = true,
+        profileKey: String? = nil
     ) async -> BrowserReply {
         let reply = await BrowserCallContext.$deadline.withValue(deadline) {
-            await executeAction(action, session: session, agent: agent)
+            await BrowserCallContext.$profileKey.withValue(profileKey) {
+                await executeAction(action, session: session, agent: agent)
+            }
         }
         if !emit || reply.problem != nil { sessionTabs[session]?.shown = false }
         // A form can replace its controls even when an upload or batch stops.
@@ -52,10 +55,13 @@ extension BrowserDesk {
                 problem: Problem(
                     .appNotFound,
                     detail:
-                        "No browser extension is connected. Load the Front Desk extension in Chrome (chrome://extensions) and make sure Chrome is open."
+                        "No browser extension is connected. For open Chrome windows use computer.app('Google Chrome',{emit:false}).windowHandles() and each handle.app.tabStrip()."
                 ))
         }
 
+        if let key = BrowserCallContext.profileKey, links[key]?.instanceID == nil {
+            return profileSelectionFailure()
+        }
         switch action {
         case .listBrowsers:
             return await handleListBrowsers()
@@ -253,7 +259,7 @@ extension BrowserDesk {
                 sessionTabs[session] = state
                 var out: [String] = ["Tab \(tabID): \(title) (\(finalURL))"]
                 out.append(contentsOf: elements.map(\.line))
-                return BrowserReply(output: out.joined(separator: "\n"))
+                return BrowserReply(output: out.joined(separator: "\n"), data: state.handle)
             }
             sessionTabs[session] = state
             return await handleState(
@@ -267,7 +273,15 @@ extension BrowserDesk {
         session: SessionKey,
         nameTag: String
     ) async -> BrowserReply {
-        guard let (profileID, tab) = await findTab(tabID: tabID, profileFilter: profileFilter) else {
+        let bound = BrowserCallContext.profileKey
+        if let profileFilter {
+            guard let key = resolveProfileKey(filter: profileFilter), bound == nil || bound == key else {
+                return profileSelectionFailure()
+            }
+        }
+        guard let (profileID, tab) = await findTab(tabID: tabID, profileFilter: bound ?? profileFilter),
+            bound == nil || profileID == bound
+        else {
             return BrowserReply(
                 output: "",
                 problem: Problem(
@@ -315,7 +329,8 @@ extension BrowserDesk {
             if let blocked = protection.match(urlString: url) {
                 return BrowserReply(output: "", problem: Problem(.appProtected, detail: blocked.reason))
             }
-            var state = sessionTabs[session] ?? target
+            guard var state = sessionTabs[session], state.profileID == target.profileID, state.tabID == target.tabID
+            else { return noTabSelected() }
             state.title = title
             state.url = url
             let elements = decodeElements(from: value, state: &state)
@@ -352,7 +367,7 @@ extension BrowserDesk {
                 }
             }
 
-            var result = BrowserReply(output: out.joined(separator: "\n") + yieldedNote)
+            var result = BrowserReply(output: out.joined(separator: "\n") + yieldedNote, data: state.handle)
             if withScreenshot {
                 let shotReply = await handleScreenshot(tabID: state.tabID, file: nil, session: session)
                 if shotReply.problem != nil { return shotReply }

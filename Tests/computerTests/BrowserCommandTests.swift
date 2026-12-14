@@ -70,6 +70,20 @@ struct BrowserCommandTests {
                 ]))
     }
 
+    @Test func invalidDestinationsNeverFallBackToTheCurrentTab() throws {
+        for id in ["1.5", "1e50", "false", "null", #""missing""#] {
+            #expect(throws: Problem.self) {
+                try Invocation.parse(["tab", "run", #"{"tabId":\#(id),"close":true}"#]).get()
+            }
+        }
+        let command = try Invocation.parse(["tab", "run", #"{"tabId":"42","steps":[]}"#]).get().command
+        #expect(
+            command
+                == .browser(
+                    .transaction(
+                        tabID: 42, profile: nil, url: nil, foreground: false, closeAfter: false, stepsJSON: "[]")))
+    }
+
     @Test("parses 10x transaction, parallel, OCR, network, fetch, skill, and jev commands")
     func parsesFastPathCommands() throws {
         let tx = try Invocation.parse([

@@ -171,6 +171,8 @@ is a reason to inspect the tab again. Never repeat a submission based on an unce
   `computer.tabs()`, `computer.newTab(url, {profile})` and `computer.tab(id)` (`run`, `fill`, `check`,
   `uncheck`, `waitFor`, `read`, `ocr`, `clickText`, `network`, `fetch`, `state`, `find`, `click`,
   `set`, `type`, `key`, `scroll`, `goto`, `reload`, `upload`, `screenshot`, `eval`, `webmcp`, `close`).
+- To reuse an open page, pass the complete row from `computer.tabs(profile)` to `computer.tab(row)`.
+  This keeps its tab and profile together. After a disconnect, list tabs again before continuing.
 - Use `tab.run([{op:"drag",path:[[10,20],[70,90],[120,20]],modifiers:["Shift"],holdMs:120}])`
   for a custom stroke. Give 2–128 viewport points. The initial hold (0–2000 ms) and
   modifiers are optional. Use two identical points to hold in place.
@@ -222,6 +224,7 @@ instead of single commands. It saves a round trip for each step the code decides
 | `app.waitFor(words)` | like `find`, checking the current window until a match or up to two seconds. Returns `[]` if absent. Check for a unique match before acting. | nothing |
 | `app.screenshot()` | `{path, width, height}` | the screenshot line |
 | `app.window(title)` | the text it printed | that window |
+| `app.tabStrip()` | native tab elements in this window, excluding page widgets | nothing. Check `states.includes("selected")`. These element IDs are for the native window only. |
 | `app.windowHandles()` | one `{id, title, app}` per window, even with identical titles | nothing. Use each returned `app.state()` to read that window. |
 | `app.click(target, {mouseButton, clickCount, key})`, `set(target, text)`, `type(text)`, `paste(text)`, `key(keys)`, `scroll(target, direction, pages)`, `drag([x, y], [x, y])`, `select(target, text, {prefix, suffix, selectionType})`, `action(target, name)` | nothing | nothing (see below) |
 

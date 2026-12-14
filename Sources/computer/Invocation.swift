@@ -101,6 +101,7 @@ struct Invocation: Equatable {
     /// The code is the words after `js`, as the shell split them, joined again; one quoted argument
     /// is the usual form.
     private static func script(_ words: [String], stdin: String?) -> Result<Kind, Problem> {
+        if words == ["--help"] || words == ["-h"] { return .success(.help) }
         if words == ["--reset"] { return .success(.forget) }
         var words = words
         var pdf: String?

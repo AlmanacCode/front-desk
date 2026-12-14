@@ -708,11 +708,33 @@ def exercise_profiles(launch, extension_id, url):
                 failure="Choose one connected profile",
             )
         assert len(first.pages) == len(second.pages) == 1
-        for ctx, other, key in [(first, second, a), (second, first, b)]:
+        # The same title, URL and profile label must still address different
+        # unsaved forms. Opening the URL again would discard the draft.
+        for ctx, key in [(first, a), (second, b)]:
             with ctx.expect_page():
-                cli("tab", "new", url + "/login", "--profile", key)
-            assert len(other.pages) == 1
-            cli("tab", "close")
+                cli("tab", "new", url + "/invoice", "--profile", key)
+        cli(
+            "js",
+            f"""const invoices = [{json.dumps(a)}, {json.dumps(b)}].map(key => {{
+                const row = computer.tabs(key).find(t => t.url === {json.dumps(url + "/invoice")});
+                return cua.getTab(row, {{emit:false}});
+            }});
+            for (const i of [0, 1, 0]) {{
+                invoices[i].run([{{op:"fill",target:"Memo",value:"private-"+i}}], {{emit:false}});
+            }}""",
+        )
+        cli(
+            "js",
+            "computer.run({profile:'retired',close:true,steps:[]})",
+            failure="Choose one connected profile",
+        )
+        for i, ctx in enumerate([first, second]):
+            assert len(ctx.pages) == 2
+            assert ctx.pages[1].get_by_label("Memo").input_value() == f"private-{i}"
+            assert ctx.pages[0].evaluate("document.visibilityState") == "visible"
+            with ctx.pages[1].expect_event("close"):
+                cli("js", f"invoices[{i}].close()")
+            assert len(ctx.pages) == 1
         cli("end")
     with launch("personal") as restarted:
         assert identify(restarted, "two", False) == b

@@ -9,6 +9,8 @@ import Wire
 
 enum BrowserCallContext {
     @TaskLocal static var deadline: Deadline?
+    // A tab handle is valid only on the connection that issued it.
+    @TaskLocal static var profileKey: String?
 
     /// Milliseconds left for the extension to finish and reply cleanly before the host deadline.
     static var remainingBudgetMs: Int? {
@@ -111,6 +113,10 @@ actor BrowserDesk {
         var backendByElement: [ElementID: Int] = [:]
         var elementByBackend: [Int: ElementID] = [:]
         var userActed = false
+
+        var handle: JSONValue {
+            .object(["tabId": .number(Double(tabID)), "profileId": .string(profileID)])
+        }
     }
 
     struct PendingRPC {
@@ -291,27 +297,24 @@ actor BrowserDesk {
             Log.ui.info(
                 "Connected browser profile: \(link.browser, privacy: .public) — \(link.profile, privacy: .public)")
         case "user_acted":
-            if case .number(let rawTab) = dict["tabId"] {
-                let tabID = Int(rawTab)
+            if let tabID = intField(decoded, "tabId") {
                 for (session, var state) in sessionTabs where state.profileID == profileKey && state.tabID == tabID {
                     state.userActed = true
                     sessionTabs[session] = state
                 }
             }
         case "tab_detached":
-            if case .number(let rawTab) = dict["tabId"] {
-                let tabID = Int(rawTab)
+            if let tabID = intField(decoded, "tabId") {
                 for (session, state) in sessionTabs where state.profileID == profileKey && state.tabID == tabID {
                     onLiveEnded(session)
                 }
             }
         case "screencast_frame":
-            if case .number(let rawTab) = dict["tabId"], case .string(let b64) = dict["jpegBase64"],
+            if let tabID = intField(decoded, "tabId"), case .string(let b64) = dict["jpegBase64"],
                 let data = Data(base64Encoded: b64),
                 let source = CGImageSourceCreateWithData(data as CFData, nil),
                 let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
             {
-                let tabID = Int(rawTab)
                 for (session, state) in sessionTabs where state.profileID == profileKey && state.tabID == tabID {
                     onLiveFrame(
                         BrowserLiveFrame(
@@ -418,10 +421,20 @@ actor BrowserDesk {
             effect: readOnly ? .none : .unknown)
     }
 
-    func resolveTarget(tabID: Int?, session: SessionKey, nameTag: String) async -> SessionTabState? {
+    func resolveTarget(
+        tabID: Int?, session: SessionKey, nameTag: String, profileKey: String? = nil
+    ) async -> SessionTabState? {
+        if let bound = BrowserCallContext.profileKey, let profileKey, bound != profileKey { return nil }
+        let profileKey = profileKey ?? BrowserCallContext.profileKey
         if let tabID {
-            if let existing = sessionTabs[session], existing.tabID == tabID { return existing }
-            if let (profileID, tab) = await findTab(tabID: tabID, profileFilter: nil) {
+            if let existing = sessionTabs[session], existing.tabID == tabID,
+                profileKey == nil || existing.profileID == profileKey
+            {
+                return existing
+            }
+            if let (profileID, tab) = await findTab(tabID: tabID, profileFilter: profileKey),
+                profileKey == nil || profileID == profileKey
+            {
                 let state = SessionTabState(
                     profileID: profileID, tabID: tabID, title: tab.title, url: tab.url, nameTag: nameTag)
                 sessionTabs[session] = state
@@ -429,7 +442,8 @@ actor BrowserDesk {
             }
             return nil
         }
-        return sessionTabs[session]
+        guard let held = sessionTabs[session], profileKey == nil || held.profileID == profileKey else { return nil }
+        return held
     }
 
     func decodeElements(from value: JSONValue, state: inout SessionTabState) -> [BrowserElement] {
@@ -522,7 +536,7 @@ actor BrowserDesk {
 
     func intField(_ value: JSONValue, _ key: String) -> Int? {
         guard case .object(let dict) = value, case .number(let n) = dict[key] else { return nil }
-        return Int(n)
+        return Int(exactly: n)
     }
 
     func boolField(_ value: JSONValue, _ key: String) -> Bool {

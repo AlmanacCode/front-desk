@@ -75,6 +75,7 @@ enum Prelude {
               find: (words) => on('find', words).elements.map(element),
               waitFor: (words) => on('waitFor', words).elements.map(element),
               elements: () => on('elements').elements.map(element),
+              tabStrip: () => on('tabStrip').elements.map(element),
               screenshot: (options) => {
                 const answer = on('screenshot', options);
                 const shot = { path: answer.screenshot.path, width: answer.screenshot.width, height: answer.screenshot.height };
@@ -131,9 +132,9 @@ enum Prelude {
             return Object.freeze(app);
           }
 
-          function makeTab(tabId) {
-            const on = (method, ...args) => call(null, 'browser.' + method, [tabId, ...args]);
-            const tab = { tabId, id: String(tabId) };
+          function makeTab({tabId, profileId}) {
+            const on = (method, ...args) => call(null, 'browser.' + method, [{tabId, profileId}, ...args]);
+            const tab = { tabId, id: String(tabId), profileId };
             const methods = {
               state: (options) => printedText(on('state', options)),
               find: (words) => (on('find', words).data || []).map(element),
@@ -205,15 +206,22 @@ enum Prelude {
           }
 
           function openOrSelectTab(target, options) {
+            // A row from tabs() describes an existing page, even when it includes a URL.
+            const row = typeof target === 'object' && target !== null ? target : null;
+            if (row) target = row.tabId ?? row.id ?? row.url;
             const numeric = typeof target === 'number' ? target
               : (typeof target === 'string' && /^\d+$/.test(target.trim()) ? Number(target.trim()) : null);
+            if (row && ('tabId' in row || 'id' in row) && numeric === null) {
+              throw TypeError('Use a numeric tab ID from computer.tabs().');
+            }
             const answer = numeric !== null
-              ? call(null, 'browser.selectTab', [numeric, options])
+              ? call(null, 'browser.selectTab', [numeric, options, row?.profileId])
               : call(null, 'browser.openTab', [target, options]);
             if (answer.printed && answer.text) printedTexts.add(answer.text);
-            const match = typeof answer.text === 'string' ? answer.text.match(/^Tab (\d+):/) : null;
-            const resolvedId = numeric !== null ? numeric : (match ? Number(match[1]) : null);
-            return makeTab(resolvedId);
+            if (!answer.data?.profileId || !Number.isSafeInteger(answer.data.tabId)) {
+              throw Error('Check computer.tabs() before continuing. The tab could not be identified.');
+            }
+            return makeTab(answer.data);
           }
 
           const computer = {
@@ -221,7 +229,7 @@ enum Prelude {
             app: (name, options) => makeApp(call(null, 'app', [name, options]).app),
             apps: () => call(null, 'apps', []).apps,
             browsers: () => call(null, 'browser.browsers', []).data || [],
-            tabs: (profile) => call(null, 'browser.tabs', profile ? [profile] : []).data || [],
+            tabs: (profile) => call(null, 'browser.tabs', profile == null ? [] : [profile]).data || [],
             tab: (target, options) => openOrSelectTab(target, options),
             newTab: (url, options) => openOrSelectTab(url, options),
             run: (first, second, third) => {
@@ -291,7 +299,7 @@ enum Prelude {
               return apps;
             },
             listBrowsers: computer.browsers,
-            listTabs: (options) => computer.tabs(typeof options === 'string' ? options : options?.browser),
+            listTabs: (options) => computer.tabs(typeof options === 'string' ? options : options?.browser ?? options?.profile),
             getBrowser: (options) => {
               const filter = typeof options === 'string' ? options : options?.id ?? options?.profile;
               const browserId = call(null, 'browser.resolveBrowser', [filter]).data;
@@ -302,8 +310,8 @@ enum Prelude {
               foreground: options?.visible === true,
               emit: options?.emit,
             }),
-            getTab: (ref, options) => openOrSelectTab(typeof ref === 'object' && ref !== null ? (ref.url || ref.id) : ref, {
-              profile: options?.browser || options?.profile,
+            getTab: (ref, options) => openOrSelectTab(ref, {
+              profile: options?.browser ?? options?.profile,
               emit: options?.emit,
             }),
           };

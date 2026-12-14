@@ -94,6 +94,10 @@ struct RunnerTests {
             "notes.scroll(3, \"sideways\")": "app.scroll takes a direction",
             "notes.click(3, {clickCount: 3})": "A triple click works only on [x, y]",
             "notes.menu(\"File >\")": "app.menu takes the menu items",
+            "computer.run({tabId:'missing',close:true})": "Use a valid tab ID",
+            "computer.run({tabId:1.5,close:true})": "Use a valid tab ID",
+            "computer.run({profile:42,close:true})": "Use a browser profile",
+            "computer.tab(1e50)": "computer.tab(tabId)",
             "computer.open(\"Notes\")": nil,
         ]
         for (code, detail) in cases {
@@ -260,10 +264,12 @@ struct RunnerTests {
     @Test func tabFindReturnsElementObjectsThatWorkWithClickAndFill() async throws {
         let host = try FakeHost { call in
             switch call.operation {
-            case .browser(.selectTab, _):
+            case .browser(.selectTab, _, _):
                 .done(
-                    value: .json(value: .null, text: "Tab 42: Covered CA (https://apply.coveredca.com)"), printed: true)
-            case .browser(.find, _):
+                    value: .json(
+                        value: .object(["tabId": .number(42), "profileId": .string("work")]),
+                        text: "Tab 42: Covered CA (https://apply.coveredca.com)"), printed: true)
+            case .browser(.find, _, _):
                 .done(
                     value: .json(
                         value: .array([
@@ -292,13 +298,18 @@ struct RunnerTests {
         }
         let evaluation = await host.evaluate(
             """
-            const t = computer.tab(42)
+            const t = cua.getTab({tabId:42, profileId:"work", url:"https://apply.coveredca.com"})
             const enroll = t.find("Enrollment Dashboard")[0]
             t.click(enroll)
             t.fill(enroll, "94107")
             ;[enroll.id, enroll.line, t.elements().length]
             """)
         #expect(evaluation.failure == nil)
+        #expect(
+            evaluation.calls.first
+                == ScriptCall(
+                    app: nil,
+                    operation: .browser(action: .selectTab(tabID: 42, profile: nil), emit: true, profileKey: "work")))
         #expect(
             evaluation.value
                 == .array([
@@ -312,14 +323,14 @@ struct RunnerTests {
                     app: nil,
                     operation: .browser(
                         action: .click(tabID: 42, target: .element(id: ElementID(103_048)), options: Click()),
-                        emit: true))))
+                        emit: true, profileKey: "work"))))
         #expect(
             evaluation.calls.contains(
                 ScriptCall(
                     app: nil,
                     operation: .browser(
                         action: .set(tabID: 42, id: ElementID(103_048), text: "94107"),
-                        emit: true))))
+                        emit: true, profileKey: "work"))))
         await host.end()
     }
 }

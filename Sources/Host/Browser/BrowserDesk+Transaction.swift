@@ -29,15 +29,15 @@ extension BrowserDesk {
 
         let profileID: String
         var resolvedTabID = tabID
-        if let existingTabID = tabID {
-            guard let target = await resolveTarget(tabID: existingTabID, session: session, nameTag: nameTag) else {
-                return noTabSelected()
-            }
-            if let yielded = checkYielded(target) { return yielded }
-            profileID = target.profileID
-            resolvedTabID = target.tabID
-        } else if url == nil {
-            guard let target = sessionTabs[session] else { return noTabSelected() }
+        // A profile constrains an existing tab just as it does a new one.
+        // Check before binding the session or resolving files for the batch.
+        if tabID != nil || url == nil {
+            let requested = profile.flatMap { resolveProfileKey(filter: $0) }
+            if profile != nil && requested == nil { return profileSelectionFailure() }
+            guard
+                let target = await resolveTarget(
+                    tabID: tabID, session: session, nameTag: nameTag, profileKey: requested)
+            else { return noTabSelected() }
             if let yielded = checkYielded(target) { return yielded }
             profileID = target.profileID
             resolvedTabID = target.tabID

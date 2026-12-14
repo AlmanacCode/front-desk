@@ -34,6 +34,14 @@ extension BrowserDesk {
                 return BrowserReply(
                     output: "", problem: Problem(.invalidCommand, detail: "Use one object per tab task."))
             }
+            if let requested = dict["profile"], requested != .null {
+                guard let filter = requested.stringValue, resolveProfileKey(filter: filter) == profileID else {
+                    return BrowserReply(
+                        output: "",
+                        problem: Problem(
+                            .invalidCommand, detail: "Use one profile for all parallel tabs. No tasks started."))
+                }
+            }
             if let id = dict["tabId"], id != .null {
                 guard case .number(let raw) = id, let tab = Int(exactly: raw), tab > 0 else {
                     return BrowserReply(output: "", problem: Problem(.invalidCommand, detail: "Use a numeric tab ID."))
