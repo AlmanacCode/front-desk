@@ -8,6 +8,13 @@ import Wire
 /// screenshot showed; element input carries its own window in the locator. An app with no window
 /// open is named by its pid alone, which the engine reads as "this app's menu bar".
 enum EngineInputs {
+    /// A session as the engine names it. Patch 0068 draws only what comes before the last `#`, and
+    /// takes the cursor's colour from it, so the name shows and the ID tells sessions apart. The
+    /// name travels with every call, so a cursor wears it even after the engine restarted.
+    static func sessionName(_ session: EngineSession) -> String {
+        "\(session.nameTag)#\(session.id.uuidString)"
+    }
+
     static func call(
         for input: EngineInput, to destination: Destination, pixels: Window?
     ) -> (String, [String: JSONValue]) {

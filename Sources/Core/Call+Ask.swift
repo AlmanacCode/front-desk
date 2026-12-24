@@ -163,12 +163,13 @@ extension Call {
         let every = turn == nil ? Timing.askLookWhileWaiting : Timing.askLookEvery
         guard let gone = ask.untilGone, let identity = gone.identity, mac.macState().secureInput == .off,
             input.map({ now - $0.at >= Timing.askQuietBeforeLook }) ?? true,
-            watch.lastLook.map({ now - $0 >= every }) ?? true
+            watch.lastLook.map({ now - $0 >= every }) ?? true,
+            let engineSession = await sessions.engineSession(of: session)
         else { return nil }
         watch.lastLook = now
         do {
             // Front Desk's own look: never shown to the agent, and never a picture.
-            let read = try await engine.read(window, nameTag: ask.nameTag, maxChildren: nil, deadline: engineDeadline)
+            let read = try await engine.read(window, session: engineSession, maxChildren: nil, deadline: engineDeadline)
             guard read.complete, read.lineage == gone.lineage else { return nil }
             return Self.contains(read.roots, identity) ? nil : .elementGone
         } catch .refused(.windowGone) {

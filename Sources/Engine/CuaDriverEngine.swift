@@ -21,7 +21,7 @@ public actor CuaDriverEngine: Engine {
     private var pending: [Int: PendingCall] = [:]
     /// The window each window's latest screenshot was taken of (a panel process's, for a sandboxed
     /// app's Open and Save panels), so pixel input lands where the agent looked.
-    var captures: [String: [Window: ScreenshotTarget]] = [:]
+    var captures: [EngineSession.ID: [Window: ScreenshotTarget]] = [:]
 
     public init(launch: EngineLaunch, pidFile: EnginePIDFile) {
         self.launch = launch

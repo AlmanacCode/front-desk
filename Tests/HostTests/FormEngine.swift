@@ -35,7 +35,7 @@ actor FormEngine: Engine {
     }
 
     func read(
-        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+        _ window: Window, session: EngineSession, maxChildren: Int?, deadline: Deadline
     ) async throws(EngineError) -> WindowRead {
         let children: [Element]
         if saved {
@@ -68,7 +68,7 @@ actor FormEngine: Engine {
     }
 
     func screenshot(
-        _ window: Window, nameTag: String, file: URL, longestSide: Int, deadline: Deadline
+        _ window: Window, session: EngineSession, file: URL, longestSide: Int, deadline: Deadline
     ) async throws(EngineError) -> ScreenshotFile {
         guard let jpeg else { return ScreenshotFile(path: "/shots/contacts.jpg", width: 600, height: 400) }
         do {
@@ -80,7 +80,7 @@ actor FormEngine: Engine {
     }
 
     func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, session: EngineSession, deadline: Deadline
     ) async throws(EngineError) {
         inputs.append(input)
         switch input {
@@ -101,9 +101,9 @@ actor FormEngine: Engine {
 
     func cancelInFlight() async -> Bool { false }
 
-    func startCursor(nameTag: String, deadline: Deadline) async throws(EngineError) {}
+    func startCursor(_ session: EngineSession, deadline: Deadline) async throws(EngineError) {}
 
-    func endCursor(nameTag: String) async {}
+    func endCursor(_ session: EngineSession) async {}
 
     func shutdown() async {}
 }

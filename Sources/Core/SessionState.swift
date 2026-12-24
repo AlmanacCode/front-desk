@@ -28,13 +28,10 @@ public struct SessionState: Sendable {
     var scriptWindows: Set<Window> = []
     /// Apps whose instructions this session has been given, by bundle ID.
     public var instructed: Set<String> = []
-    /// The name the agent cursor wears for this session, unique among live sessions.
-    public var nameTag: String?
-    /// Whether the agent cursor is showing for this session.
+    /// What this session's engine calls carry. `Sessions` hands a call its own at check-out.
+    public internal(set) var engineSession: EngineSession?
+    /// Whether the agent cursor is showing for `engineSession`.
     public var cursorShown = false
-    /// The session's apps were released and its cursor ended since; the engine refuses calls that
-    /// carry an ended name tag until the cursor is started again.
-    public var cursorEnded = false
     /// Each app this session has chosen, by pid, so an element's app keeps its bundle ID (which the
     /// protected-app check reads) after the session has moved on to another app.
     public var apps: [Int32: App] = [:]

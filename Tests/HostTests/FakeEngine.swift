@@ -18,19 +18,19 @@ struct FakeEngine: Engine {
     func windows(of pid: Int32, deadline: Deadline) async throws(EngineError) -> [WindowListing] { [] }
 
     func read(
-        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+        _ window: Window, session: EngineSession, maxChildren: Int?, deadline: Deadline
     ) async throws(EngineError) -> WindowRead {
         throw .refused(.windowGone)
     }
 
     func screenshot(
-        _ window: Window, nameTag: String, file: URL, longestSide: Int, deadline: Deadline
+        _ window: Window, session: EngineSession, file: URL, longestSide: Int, deadline: Deadline
     ) async throws(EngineError) -> ScreenshotFile {
         throw .refused(.windowGone)
     }
 
     func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, session: EngineSession, deadline: Deadline
     ) async throws(EngineError) {
         throw .refused(.windowGone)
     }
@@ -39,9 +39,9 @@ struct FakeEngine: Engine {
 
     func cancelInFlight() async -> Bool { false }
 
-    func startCursor(nameTag: String, deadline: Deadline) async throws(EngineError) {}
+    func startCursor(_ session: EngineSession, deadline: Deadline) async throws(EngineError) {}
 
-    func endCursor(nameTag: String) async {}
+    func endCursor(_ session: EngineSession) async {}
 
     func shutdown() async {}
 }

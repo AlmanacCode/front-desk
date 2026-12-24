@@ -410,12 +410,12 @@ extension Call {
         settable: ElementID?, started: ContinuousClock.Instant
     ) async throws -> Delivery {
         await sessions.workingIn(session, focus: focus)
-        let tag = await label(&run)
+        let engineSession = engineSession(run)
         run.trace.add("checks", since: started, now: clock.now())
         var started = clock.now()
         if !run.state.cursorShown {
             do {
-                try await engine.startCursor(nameTag: tag, deadline: engineDeadline)
+                try await engine.startCursor(engineSession, deadline: engineDeadline)
                 run.state.cursorShown = true
             } catch {
                 // The cursor is for the user to watch; the action does not depend on it.
@@ -440,7 +440,7 @@ extension Call {
         var clipboardChecked = false
         do {
             try await keepingKeyboard(focus, &run) { run in
-                try await send(input, focus, &run, tag: tag, settable: settable, unverified: &unverified)
+                try await send(input, focus, &run, session: engineSession, settable: settable, unverified: &unverified)
                 clipboardChecked = await clipboardAfter(clipboard, focus, waiting: true, &run)
                 let settling = clock.now()
                 await settle.wait(deadline)
@@ -463,13 +463,13 @@ extension Call {
 
     /// Sends the input and names what the engine refused in the agent's terms.
     private func send(
-        _ input: EngineInput, _ focus: SessionState.Focus, _ run: inout Progress, tag: String,
+        _ input: EngineInput, _ focus: SessionState.Focus, _ run: inout Progress, session engineSession: EngineSession,
         settable: ElementID?, unverified: inout Bool
     ) async throws {
         do {
             let sending = clock.now()
             defer { run.trace.add("input", since: sending, now: clock.now()) }
-            try await send(input, focus, nameTag: tag, run)
+            try await send(input, focus, session: engineSession, run)
         } catch EngineError.effectUnverified {
             unverified = true
         } catch EngineError.refused(.notSettable) where settable != nil {
@@ -492,7 +492,7 @@ extension Call {
     /// keyboard stay theirs (D28), so an input only the front takes is refused before anything is
     /// sent, and the agent asks the person or finds another way.
     private func send(
-        _ input: EngineInput, _ focus: SessionState.Focus, nameTag: String, _ run: Progress
+        _ input: EngineInput, _ focus: SessionState.Focus, session engineSession: EngineSession, _ run: Progress
     ) async throws {
         try await checkTarget(focus)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
@@ -525,7 +525,7 @@ extension Call {
             throw SessionError.userActing(app: focus.app.name, typing: true, appKnown: false)
         }
         do {
-            try await engine.perform(input, to: focus.destination, nameTag: nameTag, deadline: engineDeadline)
+            try await engine.perform(input, to: focus.destination, session: engineSession, deadline: engineDeadline)
         } catch let error {
             guard case .refused(.needsForeground) = error else { throw error }
             try await checkPlacement(input, focus)

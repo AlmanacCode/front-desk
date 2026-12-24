@@ -317,7 +317,11 @@ struct ControlTests {
         _ = await run(typeX, engine: engine, sessions: sessions)
         _ = try await sessions.end(session, agent: agent, at: clock.now)
         // What the host does when it hears the release.
-        await engine.endCursor(nameTag: "Claude 1")
+        for await event in sessions.events {
+            guard case .released(let ended) = event else { continue }
+            await engine.endCursor(ended)
+            break
+        }
         let look = await run(openNotes, engine: engine, sessions: sessions)
         #expect(look.problem == nil)
         #expect(look.output.contains("text entry area"))
