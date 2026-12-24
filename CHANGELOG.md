@@ -6,6 +6,8 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-25
+
 ### Fixed
 
 - Agents can use apps again after a break. Once an agent had finished with its apps, the same conversation after 30 minutes, or a new one under the same name days later, could be refused every window until Front Desk was restarted. An agent that came back right after `computer end` could be refused too.
