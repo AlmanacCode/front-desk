@@ -163,7 +163,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 resume: { setup.reopened() },
                 enableScreen: { setup.enableScreen() },
                 screenDisabled: { setup.limited },
-                unfinished: { !setup.isFinished },
+                unfinished: { setup.isUnfinished },
                 settings: { [weak self] in self?.settings?.show() },
                 copyReport: { [weak self] in self?.copyReport() },
                 quit: { [weak self] in self?.quitByUser() }))
@@ -208,8 +208,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
         }
         setup.showSettings = { settings.show() }
         setup.canRestart = { [model] in model.working.isEmpty }
-        setup.changed = { [weak self, weak setup] in
-            self?.liveView?.screenAccess = self?.showsLiveView == true && setup?.decision.allowsScreen == true
+        setup.changed = { [weak self] in
+            self?.liveView?.screenAccess = self?.showsLiveView == true
             self?.offerUpdate()
         }
         setup.closedUnfinished = { gate.declined() }
@@ -224,7 +224,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         if setup.isFinished && setup.decision.allowsApps { setup.connectAgents() }
         if launch == .resume, MacStatus.current().screen == .unlocked { card.show(.resume) }
         let liveView = LiveView(stop: { [weak self] session in self?.stop(session) })
-        liveView.screenAccess = showsLiveView && setup.decision.allowsScreen
+        liveView.screenAccess = showsLiveView
         self.liveView = liveView
         front.start()
         let askDesk = AskDesk(sessions: sessions, liveView: liveView, notices: askNotices, front: front)
@@ -305,13 +305,13 @@ final class HostApp: NSObject, NSApplicationDelegate {
         shield.refresh(trusted: trusted)
         let switches = Permissions.status()
         model.update(switches)
-        liveView?.screenAccess = showsLiveView && setup?.decision.allowsScreen == true
+        liveView?.screenAccess = showsLiveView
     }
 
     /// Standalone Front Desk shows the floating corner Live View; carried helpers (Almanac) suppress it.
     private var showsLiveView: Bool {
-        let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL
-        return InstalledApp.carrier(of: bundle) == bundle
+        guard let setup else { return false }
+        return !setup.isCarried && setup.decision.allowsScreen
     }
 
     /// A downloaded update installs only once no agent holds an app.

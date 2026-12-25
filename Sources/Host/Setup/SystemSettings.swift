@@ -38,8 +38,12 @@ enum SystemSettings {
         NSWorkspace.shared.open(url)
     }
 
-    /// The pane's name as macOS shows it, for the one place setup names it: help when the row
-    /// cannot be found.
+    /// The next step for an agent when no setup window walks the person to the switch.
+    static func instruction(_ permission: Permission) -> String {
+        "Ask the user to turn on \(Product.name) in System Settings > Privacy & Security > \(paneName(permission))."
+    }
+
+    /// The pane's name as macOS shows it, for when words must lead to it.
     static func paneName(_ permission: Permission) -> String {
         switch permission {
         case .accessibility: "Accessibility"

@@ -9,7 +9,8 @@ import Wire
 /// user's screen and waits for the switches, up to its shell's cap; then the agent hears
 /// `setup_in_progress` and runs the command again, so its next call simply works. A switch turned
 /// off after setup gets the Fix card, once per call. "Not now" answers `setup_declined`, and the
-/// card stays away for an hour.
+/// card stays away for an hour. A carried copy shows no card: a call it cannot run hears at once which
+/// switch is off.
 @MainActor
 final class SetupGate {
     private let setup: Setup
@@ -34,7 +35,13 @@ final class SetupGate {
         let decision = setup.decision
         if decision.allowsApps { return passed(agent: agent, session: session, app: app) }
         if decision.step == .move {
-            return Problem(.permissionMissing, detail: InstalledApp.moveInstruction)
+            return .wrongLocation(setup.bundle)
+        }
+        if setup.isCarried {
+            return Problem(
+                .permissionMissing,
+                detail: "\(Product.name) needs Accessibility, so nothing ran. "
+                    + SystemSettings.instruction(.accessibility))
         }
         if setup.isFinished { return lost() }
         if let declined = declinedAt, Date().timeIntervalSince(declined) < Timing.setupDeclinedQuiet.timeInterval {
@@ -80,7 +87,10 @@ final class SetupGate {
     /// The CLI offers a passive invitation. Only a click inside the card opens setup.
     func openSetup() -> String {
         if setup.decision.step == .move { return InstalledApp.moveInstruction }
-        if setup.decision.step == .finish && setup.isFinished {
+        if setup.isCarried, case .permission(let permission) = setup.decision.step {
+            return SystemSettings.instruction(permission)
+        }
+        if setup.decision.step == .finish && !setup.isUnfinished {
             return "\(Product.name) is already set up. Run your command again."
         }
         declinedAt = nil

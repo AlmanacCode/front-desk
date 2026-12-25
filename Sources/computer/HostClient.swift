@@ -18,11 +18,7 @@ struct HostClient {
         let started = CLITrace.now()
         // Even a background open can make Gatekeeper present consent for a download.
         guard InstalledApp.isAllowed(app.bundle) else {
-            return .failure(
-                Problem(
-                    .permissionMissing,
-                    detail: "\(Product.name) is at \(InstalledApp.carrier(of: app.bundle).path). "
-                        + InstalledApp.moveInstruction))
+            return .failure(.wrongLocation(app.bundle))
         }
         let paths = HostPaths(bundleID: app.bundleID)
         guard let address = UnixSocketAddress(paths.socket) else {

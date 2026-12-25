@@ -14,44 +14,6 @@ import Wire
 @MainActor
 @Observable
 final class Setup {
-    enum Screen: Equatable {
-        case move
-        case hello
-        case trip
-        case watch
-        case browser
-        case ready
-        /// A switch turned off later is back on.
-        case fixed
-    }
-
-    enum Mode: String {
-        /// The user opened the app for the first time.
-        case firstRun
-        /// An agent asked before setup was done: no Hello and no practice; the agent's own run is it.
-        case forAgent
-        /// A switch was turned off after setup.
-        case fix
-    }
-
-    /// Where the trip is, for the switch it is on.
-    enum Phase: Equatable {
-        /// Setup explains the current switch and waits for a deliberate action.
-        case announce(at: ContinuousClock.Instant?)
-        /// Setup asked macOS and waits to see whether its prompt appears.
-        case asking(since: ContinuousClock.Instant)
-        /// macOS's own prompt is on screen.
-        case prompt
-        /// A prompt that went away leaves the manual Settings route available.
-        case promptGone(at: ContinuousClock.Instant)
-        /// The pane is open; the guide card sits under it.
-        case settings(since: ContinuousClock.Instant)
-        /// System Settings was closed before the switch was on.
-        case away
-        /// The switch is on and its stamp is landing.
-        case stamped(at: ContinuousClock.Instant)
-    }
-
     var screen: Screen = .hello
     var mode: Mode = .firstRun
     var current: Permission = .accessibility
@@ -63,7 +25,7 @@ final class Setup {
     private(set) var captureFailed = false
     private var capturePath = UserDefaults.standard.string(forKey: Saved.capturePath)
     var canTryScreen: Bool {
-        ScreenAccessCheck.needsConsent && Permissions.live(.screenRecording) && capturePath != appPath
+        !isCarried && ScreenAccessCheck.needsConsent && isOn(.screenRecording) && capturePath != appPath
     }
     private(set) var copies: [AppLocation.Copy] = []
     private(set) var screenLater = UserDefaults.standard.bool(forKey: Saved.screenLater)
@@ -74,9 +36,12 @@ final class Setup {
     private var pendingProbes: Set<Permission> = []
     private var probing = false
     private var restartPending = false
-    var installed = InstalledApp.isAllowed(Bundle.main.bundleURL)
+    let bundle: URL
+    /// Another app carries this copy and does its onboarding (`Setup+Carried`).
+    let isCarried: Bool
+    var installed: Bool
     var screenProblem: Problem? { decision.allowsScreen ? nil : .screenAccessOff }
-    let appPath = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
+    var appPath: String { bundle.path }
     var holdsUpdate: Bool { isWindowVisible && (screen == .trip || screen == .watch || screen == .browser) }
     var limited: Bool { !decision.allowsScreen }
     private var loginStatusChanged = false
@@ -104,6 +69,8 @@ final class Setup {
     /// The name macOS shows in its lists: the app's own name, so the words match the row.
     let appName: String
     private let supportDirectory: URL
+    @ObservationIgnored private let switches: @MainActor () -> [PermissionStatus]
+    @ObservationIgnored var connect: @MainActor (AgentConnections) -> AgentConnections.Result = { $0.connect() }
     @ObservationIgnored private var window: SetupWindow?
     @ObservationIgnored private let card = GuideCard()
     @ObservationIgnored private let finder = SettingsRowFinder()
@@ -133,8 +100,15 @@ final class Setup {
         static let codexMCPEnabled = "CodexMCPEnabled"
     }
 
-    init(supportDirectory: URL, appName: String? = nil) {
+    init(
+        supportDirectory: URL, bundle: URL = Bundle.main.bundleURL, appName: String? = nil,
+        switches: @escaping @MainActor () -> [PermissionStatus] = Permissions.status
+    ) {
         self.supportDirectory = supportDirectory
+        self.bundle = bundle.resolvingSymlinksInPath().standardizedFileURL
+        self.switches = switches
+        isCarried = InstalledApp.isCarried(bundle)
+        installed = InstalledApp.isAllowed(bundle)
         self.appName = appName ?? Product.name
         card.attach { [unowned self] in GuideCardView(setup: self) }
     }
@@ -155,9 +129,13 @@ final class Setup {
     var facts: SetupDecision.Facts {
         .init(
             installed: installed,
-            live: Dictionary(uniqueKeysWithValues: Permissions.status().map { ($0.permission, $0.granted) }),
-            fresh: fresh, attempted: attempted, acknowledged: acknowledged, screenLater: screenLater,
-            capturePending: canTryScreen)
+            live: Dictionary(uniqueKeysWithValues: switches().map { ($0.permission, $0.granted) }),
+            fresh: fresh, attempted: attempted, acknowledged: acknowledged,
+            screenLater: screenLater && !isCarried, capturePending: canTryScreen)
+    }
+
+    private func isOn(_ permission: Permission) -> Bool {
+        switches().contains { $0.permission == permission && $0.granted }
     }
 
     private var restartIdentity: String {
@@ -177,11 +155,11 @@ final class Setup {
             if let rawMode = marker["mode"] as? String, let mode = Mode(rawValue: rawMode) { self.mode = mode }
         }
         UserDefaults.standard.removeObject(forKey: Saved.restart)
-        let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL
-        if launch.focus == .userClick, InstalledApp.carrier(of: bundle) == bundle { reopened() }
+        if launch.focus == .userClick { reopened() }
     }
 
     func reopened() {
+        guard !isCarried else { return }
         Log.setup.notice("Setup: the app was opened again")
         if window != nil {
             show()
@@ -193,11 +171,13 @@ final class Setup {
     }
 
     func fix() {
+        if isCarried { return openSwitch(.accessibility) }
         if finished && !decision.allowsApps { mode = .fix }
         begin(welcome: false)
     }
 
     func enableScreen() {
+        if isCarried { return openSwitch(.screenRecording) }
         screenLater = false
         capturePath = nil
         UserDefaults.standard.removeObject(forKey: Saved.capturePath)
@@ -478,8 +458,8 @@ final class Setup {
     private(set) var loginAttempted = false
 
     func connectAgents() {
-        guard installed, decision.allowsApps else { return }
-        connections = AgentConnections(supportDirectory: supportDirectory, codexMCPEnabled: codexMCPEnabled).connect()
+        guard !isCarried, installed, decision.allowsApps else { return }
+        connections = connect(AgentConnections(supportDirectory: supportDirectory, codexMCPEnabled: codexMCPEnabled))
     }
 
     func setCodexMCPEnabled(_ enabled: Bool) {
@@ -493,9 +473,10 @@ final class Setup {
     // The window.
 
     private func begin(welcome: Bool) {
+        guard !isCarried else { return }
         copies = installed ? AppLocation.otherCopies() : []
         refreshBrowsers()
-        if welcome, decision.step == .permission(.accessibility), !Permissions.live(.screenRecording) {
+        if welcome, decision.step == .permission(.accessibility), !isOn(.screenRecording) {
             screen = .hello
         } else {
             startTrip()
@@ -517,7 +498,7 @@ final class Setup {
 
     func finishBrowserTransition() {
         if browserConnected { UserDefaults.standard.set(false, forKey: "setupBrowserLater") }
-        if finished {
+        if finished || isCarried {
             window?.close()
         } else {
             screen = .ready

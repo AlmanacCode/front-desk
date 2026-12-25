@@ -68,17 +68,14 @@ struct ClientConnection: Sendable {
             if let requested = hello.bundlePath, let running = doctor.bundle?.resolvingSymlinksInPath().path,
                 requested != running
             {
-                let action =
-                    InstalledApp.isAllowed(URL(filePath: running))
-                    ? "Quit the running copy and open \(requested) in Finder." : InstalledApp.moveInstruction
                 send(
                     ReplyEnvelope<NoResult>(
                         id: envelope.id,
                         outcome: .failure(
                             Problem(
-                                .permissionMissing,
+                                .anotherCopyRunning,
                                 detail: "This computer belongs to \(requested). The running copy is \(running). "
-                                    + action))))
+                                    + "Quit the running copy and open \(requested) in Finder."))))
                 return false
             }
             greeted = true

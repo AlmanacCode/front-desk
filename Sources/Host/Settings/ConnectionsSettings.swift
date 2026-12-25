@@ -14,9 +14,11 @@ struct ConnectionsSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             SettingsSection(title: "Browser", action: browserRefresh) { browser }
-            SettingsSection(
-                title: "Agents", action: SectionAction(title: "Refresh") { setup.connectAgents() }
-            ) { agents }
+            if !setup.isCarried {
+                SettingsSection(
+                    title: "Agents", action: SectionAction(title: "Refresh") { setup.connectAgents() }
+                ) { agents }
+            }
         }
         .onAppear { setup.refreshBrowsers() }
     }

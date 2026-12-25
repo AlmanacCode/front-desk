@@ -60,7 +60,7 @@ struct Removal {
     /// Moves the app to the Bin; returns its path when it stayed. A copy carried inside another app
     /// is that app's to remove: taking it out would break the other app's signature.
     static func trash(_ bundle: URL) -> [String] {
-        guard InstalledApp.carrier(of: bundle) == bundle else { return [] }
+        guard !InstalledApp.isCarried(bundle) else { return [] }
         do {
             try FileManager.default.trashItem(at: bundle, resultingItemURL: nil)
             return []

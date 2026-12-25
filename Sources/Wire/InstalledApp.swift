@@ -25,4 +25,11 @@ public enum InstalledApp {
         return app.pathExtension == "app" && helpers.path == app.appending(path: "Contents/Helpers").path
             ? app : bundle
     }
+
+    /// Whether another app carries this one. That app then walks the person through the switches and
+    /// tells their agents about it, so this one does neither.
+    public static func isCarried(_ bundle: URL) -> Bool {
+        let bundle = bundle.resolvingSymlinksInPath().standardizedFileURL
+        return carrier(of: bundle) != bundle
+    }
 }

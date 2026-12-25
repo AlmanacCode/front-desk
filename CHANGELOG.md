@@ -8,7 +8,8 @@ Every change a user or an agent can notice, newest first. The format is
 
 ### Added
 
-- Another app can carry Front Desk in its `Contents/Helpers` under its own name. The carried copy counts as installed when that app is in Applications, uses its own name in menus, reports and errors, restarts into a new version once agents are idle, and stays in place when someone removes it. `scripts/build-app --almanac` builds Almanac Computer Use this way.
+- Another app can carry Front Desk in its `Contents/Helpers` under its own name. The carried copy counts as installed when that app is in Applications, uses its own name in menus, reports and errors, restarts into a new version once agents are idle, and stays in place when someone removes it. It leaves onboarding to that app: no setup window or card, no files for agents, and screenshots work as soon as Screen Recording is on. `scripts/build-app --almanac` builds Almanac Computer Use this way.
+- Two problem types, both exit 77: `wrong_location` when the app is outside Applications, and `another_copy_running` when a different copy is answering. Both used to be `permission_missing`, which now always means Accessibility is off.
 
 ### Fixed
 
