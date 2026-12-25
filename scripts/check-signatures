@@ -1,0 +1,42 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Front Desk contributors
+#
+# Checks every piece of code in an app people install: the architectures, hardened runtime, a secure
+# timestamp, no debugging entitlement, and macOS 14 as the minimum. scripts/build-app runs it on
+# --release and --almanac builds.
+#
+#   scripts/check-signatures APP ARCH...
+set -euo pipefail
+app="$1"
+shift
+
+codesign --verify --deep --strict "$app"
+problems=0
+checked=0
+while IFS= read -r -d '' file; do
+  file -b "$file" | grep -q 'Mach-O' || continue
+  checked=$((checked + 1))
+  label=${file#"$app/"}
+  archs=" $(lipo -archs "$file") "
+  for arch in "$@"; do
+    [[ $archs == *" $arch "* ]] || { echo "no $arch (has$archs): $label"; problems=$((problems + 1)); }
+  done
+  details=$(codesign -dvv "$file" 2>&1)
+  [[ $details == *"(runtime)"* ]] || { echo "no hardened runtime: $label"; problems=$((problems + 1)); }
+  [[ $details == *"Timestamp="* ]] || { echo "no secure timestamp: $label"; problems=$((problems + 1)); }
+  if codesign -d --entitlements - --xml "$file" 2>/dev/null | grep -q get-task-allow; then
+    echo "get-task-allow: $label"
+    problems=$((problems + 1))
+  fi
+  # Sparkle's own tools keep Sparkle's minimum, which is older than ours.
+  if [[ $label != Contents/Frameworks/* ]]; then
+    minimums=$(vtool -show-build "$file" 2>/dev/null | awk '/minos/ {print $2}' | sort -u | tr '\n' ' ')
+    [[ $minimums == "14.0 " ]] || { echo "minimum macOS is ${minimums:-unknown}: $label"; problems=$((problems + 1)); }
+  fi
+done < <(find "$app" -type f -perm +111 -print0)
+if ((problems > 0 || checked == 0)); then
+  echo "check-signatures: $problems problem(s) in $checked Mach-O files" >&2
+  exit 1
+fi
+echo "All $checked Mach-O files: $*, hardened runtime, secure timestamp, no get-task-allow, macOS 14.0 minimum."

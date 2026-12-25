@@ -138,6 +138,28 @@ struct SocketTests {
         #expect(problem.effect == .none)
     }
 
+    /// The switches are fine: the person has to quit one of the two copies.
+    @Test func anotherCopysCommandIsToldWhichCopyRuns() async throws {
+        let running = "/Applications/Front Desk.app"
+        let host = try Harness(bundle: URL(filePath: running))
+        defer { host.remove() }
+        let requested = "/Applications/Almanac.app/Contents/Helpers/Almanac Computer Use.app"
+        let outcome = try await host.asClient { host in
+            let address = try #require(UnixSocketAddress(host.paths.socket))
+            guard case .connected(let connection) = HostConnection.open(address) else { throw Harness.Unreachable() }
+            let hello = Hello(
+                client: Software(name: "computer", version: ProductVersion.current), bundlePath: requested)
+            return connection.call(.hello(hello), expecting: HelloReply.self, deadline: Self.deadline)
+        }
+        guard case .failure(let problem) = outcome else {
+            Issue.record("a command of another copy was let in")
+            return
+        }
+        #expect(problem.type == .anotherCopyRunning)
+        #expect(problem.exitStatus == 77)
+        #expect(problem.detail.contains(running) && problem.detail.contains(requested))
+    }
+
     fileprivate static var deadline: Deadline { Deadline(fromNow: .seconds(5)) }
 
     /// A host socket in a short temporary home (`sun_path` allows 104 bytes), serving a fake engine.
@@ -145,7 +167,7 @@ struct SocketTests {
         let paths: HostPaths
         let stops: StopSwitch
 
-        init() throws {
+        init(bundle: URL? = nil) throws {
             let home = URL(filePath: "/tmp/cu-\(UUID().uuidString.prefix(8))")
             paths = HostPaths(bundleID: "test.computeruse", home: home)
             _ = try SingleInstance(paths: paths)
@@ -155,7 +177,7 @@ struct SocketTests {
             let safety = SafetyStatus(
                 stopShortcut: .ready, activity: .ready, secureInput: false, secureInputHolder: nil, screen: .unlocked,
                 keyboard: .yours, displayAwake: false)
-            let doctor = Doctor(engine: engine, bundleID: paths.bundleID, safety: { safety })
+            let doctor = Doctor(engine: engine, bundleID: paths.bundleID, bundle: bundle, safety: { safety })
             let stops = StopSwitch(file: paths.stopMarks, now: .now)
             let sessions = Sessions(stops: stops, protection: ProtectedApps(ownBundleIDs: []))
             self.stops = stops

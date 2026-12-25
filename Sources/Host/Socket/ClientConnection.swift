@@ -68,21 +68,18 @@ struct ClientConnection: Sendable {
             if let requested = hello.bundlePath, let running = doctor.bundle?.resolvingSymlinksInPath().path,
                 requested != running
             {
-                let action =
-                    InstalledApp.isAllowed(URL(filePath: running))
-                    ? "Quit the running copy and open \(requested) in Finder." : InstalledApp.moveInstruction
                 send(
                     ReplyEnvelope<NoResult>(
                         id: envelope.id,
                         outcome: .failure(
                             Problem(
-                                .permissionMissing,
+                                .anotherCopyRunning,
                                 detail: "This computer belongs to \(requested). The running copy is \(running). "
-                                    + action))))
+                                    + "Quit the running copy and open \(requested) in Finder."))))
                 return false
             }
             greeted = true
-            let host = Software(name: "Front Desk", version: ProductVersion.current)
+            let host = Software(name: Product.name, version: ProductVersion.current)
             send(ReplyEnvelope(id: envelope.id, outcome: .success(HelloReply(host: host))))
         case .doctor(let request):
             guard greeted else {
@@ -302,8 +299,8 @@ struct ClientConnection: Sendable {
     private static var unreadable: Problem {
         Problem(
             .internalError,
-            detail: "Front Desk could not read the command, so nothing ran. "
-                + "Make sure `computer` and Front Desk come from the same install.",
+            detail: "\(Product.name) could not read the command, so nothing ran. "
+                + "Make sure `computer` and \(Product.name) come from the same install.",
             category: .unavailable, context: ["reason": .string("request_unreadable")])
     }
 
@@ -311,14 +308,14 @@ struct ClientConnection: Sendable {
         Problem(
             .internalError,
             detail: "The command was sent before the connection was set up, so nothing ran. "
-                + "Make sure `computer` and Front Desk come from the same install.",
+                + "Make sure `computer` and \(Product.name) come from the same install.",
             category: .unavailable, context: ["reason": .string("greeting_missing")])
     }
 
     private static var versionMismatch: Problem {
         Problem(
             .versionMismatch,
-            detail: "Front Desk was just updated and needs to restart, so nothing ran. "
-                + "Ask the user to quit and reopen Front Desk, then run the command again.")
+            detail: "\(Product.name) was just updated and needs to restart, so nothing ran. "
+                + "Ask the user to quit and reopen \(Product.name), then run the command again.")
     }
 }

@@ -43,6 +43,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     private let askNotices = AskNotices()
     /// Nil in development builds, which have no appcast.
     private var updates: Updates?
+    private let executable = Bundle.main.executableURL.map(LaunchedExecutable.init)
+    private var restarting = false
     private var socket: HostSocket?
     /// Puts the person's app back in front when an app comes forward because of an agent.
     private let front: FrontKeeper
@@ -161,7 +163,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 resume: { setup.reopened() },
                 enableScreen: { setup.enableScreen() },
                 screenDisabled: { setup.limited },
-                unfinished: { !setup.isFinished },
+                unfinished: { setup.isUnfinished },
                 settings: { [weak self] in self?.settings?.show() },
                 copyReport: { [weak self] in self?.copyReport() },
                 quit: { [weak self] in self?.quitByUser() }))
@@ -206,8 +208,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
         }
         setup.showSettings = { settings.show() }
         setup.canRestart = { [model] in model.working.isEmpty }
-        setup.changed = { [weak self, weak setup] in
-            self?.liveView?.screenAccess = setup?.decision.allowsScreen == true
+        setup.changed = { [weak self] in
+            self?.liveView?.screenAccess = self?.showsLiveView == true
             self?.offerUpdate()
         }
         setup.closedUnfinished = { gate.declined() }
@@ -222,6 +224,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         if setup.isFinished && setup.decision.allowsApps { setup.connectAgents() }
         if launch == .resume, MacStatus.current().screen == .unlocked { card.show(.resume) }
         let liveView = LiveView(stop: { [weak self] session in self?.stop(session) })
+        liveView.screenAccess = showsLiveView
         self.liveView = liveView
         front.start()
         let askDesk = AskDesk(sessions: sessions, liveView: liveView, notices: askNotices, front: front)
@@ -253,6 +256,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 }
                 if now >= nextSwitchCheck {
                     self?.refreshSwitches(at: now)
+                    self?.restartIfReplaced()
                     nextSwitchCheck = now + Timing.idleSweep
                 }
                 if now >= nextMaintenance {
@@ -301,7 +305,13 @@ final class HostApp: NSObject, NSApplicationDelegate {
         shield.refresh(trusted: trusted)
         let switches = Permissions.status()
         model.update(switches)
-        liveView?.screenAccess = setup?.decision.allowsScreen == true
+        liveView?.screenAccess = showsLiveView
+    }
+
+    /// Standalone Front Desk shows the floating corner Live View; carried helpers (Almanac) suppress it.
+    private var showsLiveView: Bool {
+        guard let setup else { return false }
+        return !setup.isCarried && setup.decision.allowsScreen
     }
 
     /// A downloaded update installs only once no agent holds an app.
@@ -309,10 +319,23 @@ final class HostApp: NSObject, NSApplicationDelegate {
         updates?.agentsWorking(!model.working.isEmpty || setup?.holdsUpdate == true)
     }
 
+    /// The app that carries this one updated both. The new copy takes over once no agent holds an app
+    /// and setup is not on screen, as quietly as a start by an agent.
+    private func restartIfReplaced() {
+        guard !restarting, model.working.isEmpty, setup?.holdsUpdate != true, executable?.isReplaced == true else {
+            return
+        }
+        Log.ui.notice("The app was replaced on disk; restarting into the new copy")
+        restarting = Relaunch.now(Bundle.main.bundleURL, arguments: [LaunchArgument.forAgent])
+    }
+
     /// The kept-out apps: built in, the defaults, and the user's saved changes to them. Our own
-    /// release and development builds are both kept out, whichever is running.
+    /// release, development and carried builds are all kept out, whichever is running.
     private static func protection(_ bundleID: String) -> (ProtectedApps, unreadable: Bool) {
-        let own: Set<String> = [bundleID, "com.usealmanac.computeruse", "com.usealmanac.computeruse.dev"]
+        let own: Set<String> = [
+            bundleID, "com.usealmanac.computeruse", "com.usealmanac.computeruse.dev",
+            "com.usealmanac.computeruse.desktop",
+        ]
         switch KeepOutStore.load(bundleID: bundleID) {
         case .defaults: return (ProtectedApps(ownBundleIDs: own), false)
         case .choices(let choices): return (ProtectedApps(ownBundleIDs: own, choices: choices), false)

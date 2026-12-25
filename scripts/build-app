@@ -7,6 +7,9 @@
 #
 #   scripts/build-app                  Front Desk Dev.app, this Mac's architecture, Developer ID
 #   scripts/build-app --release        Front Desk.app, universal, secure timestamp
+#   scripts/build-app --almanac        Almanac Computer Use.app and its zip: the release build under
+#                                      Almanac's name, for Almanac to carry in Contents/Helpers and
+#                                      update itself (no appcast), arm64 only
 #   scripts/build-app --universal      arm64 + x86_64 for a development build too
 #   scripts/build-app --adhoc          sign ad hoc (CI, or no certificate); macOS will not keep
 #                                      permissions across builds signed this way
@@ -19,7 +22,7 @@
 #   scripts/build-app --feed-url URL   check this appcast for updates (release builds use the
 #                                      project's; development builds check none unless given one)
 #   scripts/build-app --check-sandbox  start the code-mode runner once to prove its sandbox holds
-#                                      (always for --release and --adhoc)
+#                                      (always for --release, --almanac and --adhoc)
 #   scripts/build-app --build N        the bundle version (default: the commit count); an update
 #                                      test needs two builds with different numbers
 #
@@ -40,6 +43,7 @@ check_sandbox=false
 while (($#)); do
   case "$1" in
     --release) variant=release; universal=true ;;
+    --almanac) variant=almanac ;;
     --universal) universal=true ;;
     --adhoc) adhoc=true ;;
     --install) install=true ;;
@@ -59,10 +63,15 @@ if [[ $variant == release ]]; then
   name="Front Desk"
   # GitHub serves the newest release's assets under this path.
   feed_url=${feed_url:-https://github.com/AlmanacCode/front-desk/releases/latest/download/appcast.xml}
+elif [[ $variant == almanac ]]; then
+  bundle_id=com.usealmanac.computeruse.desktop
+  name="Almanac Computer Use"
 else
   bundle_id=com.usealmanac.computeruse.dev
   name="Front Desk Dev"
 fi
+# What people install is stripped, timestamped for notarization and proven sandboxed.
+if [[ $variant == dev ]]; then shipped=false; else shipped=true; fi
 bundle_id=${custom_id:-$bundle_id}
 name=${custom_name:-$name}
 version=$(sed -n 's/.*static let current = "\(.*\)".*/\1/p' Sources/Wire/ProductVersion.swift)
@@ -74,23 +83,30 @@ if [[ ! -x $engine || ! -f .build/engine/engine.json ]]; then
   exit 69
 fi
 verify_engine=false
-if [[ $variant == release ]] || $install || grep -Eq '"source": "(ci|release)"' .build/engine/engine.json; then
+if $shipped || $install || grep -Eq '"source": "(ci|release)"' .build/engine/engine.json; then
   verify_engine=true
   scripts/fetch-engine --verify "$engine"
 fi
 
 # Build. Under the Command Line Tools a multi-arch `swift build` needs xcbuild, so each architecture
-# builds on its own and lipo joins them.
-if $universal; then arches=(arm64 x86_64); else arches=("$(uname -m)"); fi
+# builds on its own and lipo joins them. The native build system, because the one Xcode 27 defaults to
+# puts products elsewhere than .build/<arch>-apple-macosx/release.
+if $universal; then
+  arches=(arm64 x86_64)
+elif [[ $variant == almanac ]]; then
+  arches=(arm64)
+else
+  arches=("$(uname -m)")
+fi
 for arch in "${arches[@]}"; do
-  swift build -c release --triple "$arch-apple-macosx14.0" -Xswiftc -warnings-as-errors
+  swift build --build-system native -c release --triple "$arch-apple-macosx14.0" -Xswiftc -warnings-as-errors
 done
 binary() {
   local inputs=()
   for arch in "${arches[@]}"; do inputs+=(".build/$arch-apple-macosx/release/$1"); done
   lipo -create "${inputs[@]}" -output "$2"
   # Swift's link-time debug map contains the build machine's source and object paths.
-  if [[ $variant == release ]]; then xcrun strip -S "$2"; fi
+  if $shipped; then xcrun strip -S "$2"; fi
 }
 
 # Lay out the bundle. The engine sits in Contents/MacOS: its macOS 15+ capture-consent check finds
@@ -142,13 +158,24 @@ mkdir -p "$contents/Resources/skill"
 cp resources/skill/SKILL.md "$contents/Resources/skill/SKILL.md"
 
 # The icon, drawn by scripts/draw-icon.swift and kept until the drawing changes. Development builds
-# carry a "DEV" plate so they are never mistaken for the release.
-if [[ $variant == release ]]; then icon_flags=(); else icon_flags=(--dev); fi
-icon_cache=".build/icon/$variant-$(shasum scripts/draw-icon.swift | cut -c1-12)"
+# carry a "DEV" plate so they are never mistaken for the release. Almanac's is its own.
+if [[ $variant == dev ]]; then icon_flags=(--dev); else icon_flags=(); fi
+if [[ $variant == almanac ]]; then icon_source=resources/almanac-icon.png; else icon_source=scripts/draw-icon.swift; fi
+icon_cache=".build/icon/$variant-$(shasum "$icon_source" | cut -c1-12)"
 if [[ ! -f $icon_cache/AppIcon.icns ]]; then
   rm -rf ".build/icon/$variant-"*
   mkdir -p "$icon_cache"
-  swift scripts/draw-icon.swift "$icon_cache/AppIcon.iconset" ${icon_flags[@]+"${icon_flags[@]}"}
+  if [[ $variant == almanac ]]; then
+    mkdir "$icon_cache/AppIcon.iconset"
+    for size in 16 32 128 256; do
+      sips -z $size $size "$icon_source" --out "$icon_cache/AppIcon.iconset/icon_${size}x$size.png" >/dev/null
+      sips -z $((size * 2)) $((size * 2)) "$icon_source" \
+        --out "$icon_cache/AppIcon.iconset/icon_${size}x$size@2x.png" >/dev/null
+    done
+    cp "$icon_source" "$icon_cache/AppIcon.iconset/icon_512x512.png"
+  else
+    swift scripts/draw-icon.swift "$icon_cache/AppIcon.iconset" ${icon_flags[@]+"${icon_flags[@]}"}
+  fi
   iconutil -c icns -o "$icon_cache/AppIcon.icns" "$icon_cache/AppIcon.iconset"
 fi
 cp "$icon_cache/AppIcon.icns" "$contents/Resources/AppIcon.icns"
@@ -169,11 +196,14 @@ else
     exit 77
   fi
   # Notarization needs a secure timestamp; development builds skip the round trip to Apple.
-  if [[ $variant == release ]]; then timestamp=--timestamp; else timestamp=--timestamp=none; fi
+  if $shipped; then timestamp=--timestamp; else timestamp=--timestamp=none; fi
 fi
 sign() { codesign --force --options runtime "$timestamp" --sign "$identity" "$@"; }
 # Verify the staged bytes immediately before signing, as well as the source before compiling.
 if $verify_engine; then scripts/fetch-engine --verify "$contents/MacOS/computer-use-engine"; fi
+if [[ $variant == almanac ]]; then
+  lipo "$engine" -thin arm64 -output "$contents/MacOS/computer-use-engine"
+fi
 sign --identifier "$bundle_id.engine" --entitlements resources/engine.entitlements "$contents/MacOS/computer-use-engine"
 sign --identifier "$bundle_id.computer" "$contents/Helpers/computer"
 sign --identifier "$bundle_id.browser-bridge" "$contents/Helpers/front-desk-browser-bridge"
@@ -185,12 +215,14 @@ sign "$sparkle/Versions/B/Updater.app"
 sign "$sparkle"
 sign --entitlements resources/host.entitlements "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
+# An ad hoc signature has no timestamp, and nobody installs such a build.
+if $shipped && ! $adhoc; then scripts/check-signatures "$app" "${arches[@]}"; fi
 # The runner's walls must hold as signed: every escape it tries must be refused. Releases and ad hoc
 # builds (CI) always check. A local development build checks only with --check-sandbox: each build
 # has a new code hash, and starting it makes macOS ask whether this "differs from previously opened
 # versions" may use its sandbox container (unnotarized builds only), in front of whatever the
 # developer is typing.
-if [[ $variant == release ]] || $adhoc || $check_sandbox; then
+if $shipped || $adhoc || $check_sandbox; then
   if ! "$contents/Helpers/computer-use-script" --check-sandbox; then
     echo "build-app: code mode's runner is not sandboxed as signed" >&2
     exit 70
@@ -199,6 +231,13 @@ else
   echo "build-app: skipped the runner's sandbox check (add --check-sandbox to run it)"
 fi
 echo "Built $app ($version, build $build, ${arches[*]}, signed by ${identity/#-/ad hoc})"
+
+if [[ $variant == almanac ]]; then
+  zip=".build/app/${name// /-}.zip"
+  rm -f "$zip"
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+  echo "Zipped $zip ($(stat -f %z "$zip") bytes, sha256 $(shasum -a 256 "$zip" | cut -d' ' -f1))"
+fi
 
 if $install; then
   destination="/Applications/$name.app"

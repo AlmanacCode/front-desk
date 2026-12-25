@@ -80,7 +80,7 @@ extension BrowserDesk {
     }
 
     func handleText(tabID: Int?, method: String, text: String, session: SessionKey) async -> BrowserReply {
-        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         if let yielded = checkYielded(active) { return yielded }
@@ -95,7 +95,7 @@ extension BrowserDesk {
     }
 
     func handleKey(tabID: Int?, chords: [KeyChord], session: SessionKey) async -> BrowserReply {
-        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         if let yielded = checkYielded(active) { return yielded }
@@ -254,7 +254,7 @@ extension BrowserDesk {
     }
 
     func handleEval(tabID: Int?, expression: String, session: SessionKey) async -> BrowserReply {
-        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         let params: JSONValue = .object(["tabId": .number(Double(active.tabID)), "expression": .string(expression)])
@@ -267,7 +267,7 @@ extension BrowserDesk {
     }
 
     func handleReadSelection(tabID: Int?, session: SessionKey) async -> BrowserReply {
-        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         switch await sendRPC(
@@ -284,7 +284,7 @@ extension BrowserDesk {
     }
 
     func handleWebMCPList(tabID: Int?, session: SessionKey) async -> BrowserReply {
-        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         switch await sendRPC(
@@ -305,7 +305,7 @@ extension BrowserDesk {
         inputJSON: String,
         session: SessionKey
     ) async -> BrowserReply {
-        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         let inputValue: JSONValue
@@ -329,7 +329,7 @@ extension BrowserDesk {
     }
 
     func handleSimple(tabID: Int?, method: String, label: String, session: SessionKey) async -> BrowserReply {
-        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         switch await sendRPC(
@@ -343,7 +343,7 @@ extension BrowserDesk {
     }
 
     func handleClose(tabID: Int?, session: SessionKey) async -> BrowserReply {
-        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         switch await sendRPC(
@@ -361,7 +361,7 @@ extension BrowserDesk {
     }
 
     func handleDetach(tabID: Int?, session: SessionKey) async -> BrowserReply {
-        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let active = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         sessionTabs.removeValue(forKey: session)

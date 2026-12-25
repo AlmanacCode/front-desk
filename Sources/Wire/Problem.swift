@@ -44,8 +44,15 @@ public struct Problem: Error, Sendable, Equatable, Codable {
         Problem(
             .screenAccessOff,
             detail:
-                "Screenshots and live view need screen access. Ask the user to choose Turn On Screen Access in the Front Desk menu."
+                "Screenshots and live view need screen access. Ask the user to choose Turn On Screen Access in the \(Product.name) menu."
         )
+    }
+
+    /// macOS keeps privacy switches only for an app at a stable path.
+    public static func wrongLocation(_ bundle: URL) -> Problem {
+        Problem(
+            .wrongLocation,
+            detail: "\(Product.name) is at \(InstalledApp.carrier(of: bundle).path). " + InstalledApp.moveInstruction)
     }
 
     public static func diskFull(effect: Effect = .none) -> Problem {
@@ -140,6 +147,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case screenAccessOff = "screen_access_off"
     case screenshotStale = "screenshot_stale"
     case permissionMissing = "permission_missing"
+    case wrongLocation = "wrong_location"
+    case anotherCopyRunning = "another_copy_running"
     case keyboardReturned = "keyboard_returned"
     case waitingForPerson = "waiting_for_person"
     case declinedByPerson = "declined_by_person"
@@ -152,10 +161,10 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
 
     public var title: String {
         switch self {
-        case .computerNotRunning: "Front Desk is not running"
-        case .computerUpdating: "Front Desk is updating"
+        case .computerNotRunning: "\(Product.name) is not running"
+        case .computerUpdating: "\(Product.name) is updating"
         case .diskFull: "There is not enough disk space"
-        case .versionMismatch: "Front Desk needs to restart"
+        case .versionMismatch: "\(Product.name) needs to restart"
         case .sandboxBlocked: "The shell's sandbox blocked the connection"
         case .fileChanged: "The file has changed"
         case .fileExists: "A file already exists there"
@@ -187,9 +196,11 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .actionNotFound: "The element has no such action"
         case .textNotFound: "The text is not in the element"
         case .menuNotFound: "No menu item has that path"
-        case .setupInProgress: "Front Desk setup is incomplete"
-        case .setupDeclined: "The user chose not to set up Front Desk"
+        case .setupInProgress: "\(Product.name) setup is incomplete"
+        case .setupDeclined: "The user chose not to set up \(Product.name)"
         case .permissionMissing: "A switch was turned off"
+        case .wrongLocation: "\(Product.name) is not in Applications"
+        case .anotherCopyRunning: "Another copy of \(Product.name) is running"
         case .screenAccessOff: "Screen access is off"
         case .screenshotStale: "The screenshot needs refreshing"
         case .keyboardReturned: "The user's keyboard was given back"
@@ -200,7 +211,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .scriptError: "Your code threw an error"
         case .scriptReset: "Your code was ended"
         case .outcomeUnknown: "The command may have run"
-        case .internalError: "Front Desk hit an internal error"
+        case .internalError: "\(Product.name) hit an internal error"
         }
     }
 
@@ -210,7 +221,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
             .windowNotVisible, .screenshotTitleRedacted, .diskFull, .askExpired:
             .unavailable
         case .sandboxBlocked, .userStopped, .inputBlocked, .permissionMissing, .screenAccessOff, .setupDeclined,
-            .needsFront, .windowInStageManagerStrip, .appNeedsOpen, .declinedByPerson:
+            .needsFront, .windowInStageManagerStrip, .appNeedsOpen, .declinedByPerson, .wrongLocation,
+            .anotherCopyRunning:
             .needsAuth
         case .invalidCommand, .appProtected, .appNotFound, .appAmbiguous, .appNotChosen, .windowNotFound,
             .elementUnknown, .screenshotContextMissing,

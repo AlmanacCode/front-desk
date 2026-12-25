@@ -84,7 +84,7 @@ public enum EngineError: Error, Sendable, Equatable {
         case .unavailable:
             Problem(
                 .computerNotRunning,
-                detail: "Front Desk could not start reading apps, so nothing ran. "
+                detail: "\(Product.name) could not start reading apps, so nothing ran. "
                     + "Run `computer doctor` and tell the user what it says.")
         case .appUnavailable:
             Problem(
@@ -94,13 +94,13 @@ public enum EngineError: Error, Sendable, Equatable {
         case .timedOut, .crashed, .cancelled:
             Problem(
                 .outcomeUnknown,
-                detail: "Front Desk stopped responding during the command, so it may or may not "
+                detail: "\(Product.name) stopped responding during the command, so it may or may not "
                     + "have run. Check the app before you repeat it.",
                 effect: .unknown)
         case .deliveryUnconfirmed, .effectUnverified:
             Problem(
                 .outcomeUnknown,
-                detail: "Front Desk could not confirm what happened. Check the app before you repeat the command.",
+                detail: "\(Product.name) could not confirm what happened. Check the app before you repeat the command.",
                 effect: .unknown)
         case .refused(.screenshotContextMissing):
             CallError.screenshotContextMissing.problem
@@ -116,15 +116,15 @@ public enum EngineError: Error, Sendable, Equatable {
         case .refused(.permissionMissing):
             Problem(
                 .permissionMissing,
-                detail: "Front Desk can no longer see app windows because one of its switches was turned off, so "
-                    + "nothing ran. Ask the user to open Front Desk from the menu bar and turn it back on, then "
+                detail: "\(Product.name) can no longer see app windows because one of its switches was turned off, so "
+                    + "nothing ran. Ask the user to open \(Product.name) from the menu bar and turn it back on, then "
                     + "run the command again.")
         case .refused(.screenLocked):
             SessionError.screenUnavailable(.locked).problem
         case .refused(let refusal):
             Problem(
                 .internalError,
-                detail: "Front Desk could not do that in the app, so nothing ran. "
+                detail: "\(Product.name) could not do that in the app, so nothing ran. "
                     + "Run `computer state` and try another way.",
                 category: .unavailable,
                 // The reason's code, which the host's log may not keep (macOS drops a process's log

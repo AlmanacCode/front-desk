@@ -30,7 +30,7 @@ public enum ScriptReset: Sendable, Equatable {
         case .stopped: reason = "you were stopped while your code kept running"
         case .cutOff: reason = "your last call was cut off while your code kept running"
         case .crashed: reason = "code mode stopped unexpectedly"
-        case .restarted: reason = "Front Desk restarted"
+        case .restarted: reason = "\(Product.name) restarted"
         case .idle: reason = "this conversation was idle for 30 minutes"
         case .forgotten: return nil
         }

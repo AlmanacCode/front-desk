@@ -182,7 +182,7 @@ struct JevClient: Sendable {
             return .failure(
                 Problem(
                     .invalidCommand,
-                    detail: "Jev is not enabled. Turn on Use Jev in Front Desk Settings or set TYPESAFE_API_KEY."))
+                    detail: "Jev is not enabled. Turn on Use Jev in \(Product.name) Settings or set TYPESAFE_API_KEY."))
         }
         guard let url = URL(string: config.endpoint) else {
             return .failure(Problem(.invalidCommand, detail: "Invalid Jev endpoint URL."))

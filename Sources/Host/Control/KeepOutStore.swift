@@ -4,6 +4,7 @@
 import Core
 import Foundation
 import Security
+import Wire
 
 /// Where the user's "Keep agents out of" choices live: one item in their login keychain, written by
 /// Front Desk. macOS lets only the app that made an item read or change it without asking the
@@ -56,7 +57,7 @@ enum KeepOutStore {
         if status == errSecItemNotFound {
             var item = query
             item[kSecValueData] = data
-            item[kSecAttrLabel] = "Front Desk: apps agents are kept out of"
+            item[kSecAttrLabel] = "\(Product.name): apps agents are kept out of"
             status = SecItemAdd(item as CFDictionary, nil)
         }
         guard status == errSecSuccess else {

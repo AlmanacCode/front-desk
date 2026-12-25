@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Front Desk contributors
 
 import AppKit
+import Wire
 
 /// The menu bar glyph: the app icon's name tag, drawn as a template image so it takes the menu
 /// bar's colour. Outline when idle, filled while an agent works, and an outline with a dot when
@@ -24,9 +25,9 @@ enum NameTagGlyph {
         image.isTemplate = true
         image.accessibilityDescription =
             switch state {
-            case .idle: "Front Desk"
-            case .working: "Front Desk: an agent is working"
-            case .needsYou: "Front Desk: needs you"
+            case .idle: Product.name
+            case .working: "\(Product.name): an agent is working"
+            case .needsYou: "\(Product.name): needs you"
             }
         return image
     }

@@ -3,6 +3,7 @@
 
 import Core
 import Foundation
+import Wire
 
 /// Keeps the display on while a session holds an app. On a Mac the person has left alone, the
 /// display would dim and the Mac lock part way through a task, and every later call would answer
@@ -27,7 +28,7 @@ final class KeepAwake {
             end: { ProcessInfo.processInfo.endActivity($0) })
     }
 
-    static let reason = "Front Desk: an agent is working in an app"
+    static let reason = "\(Product.name): an agent is working in an app"
 
     private let activity: Activity
     private var token: (any NSObjectProtocol)?

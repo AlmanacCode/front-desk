@@ -132,7 +132,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(entry("Settings…", #selector(settings), key: ","))
         menu.addItem(entry("Copy a report", #selector(copyReport)))
         menu.addItem(.separator())
-        menu.addItem(entry("Quit Front Desk", #selector(quit), key: "q"))
+        menu.addItem(entry("Quit \(Product.name)", #selector(quit), key: "q"))
     }
 
     /// Needs you: each open ask, with its buttons, answerable from the keyboard (⌃⌘C opens the menu).

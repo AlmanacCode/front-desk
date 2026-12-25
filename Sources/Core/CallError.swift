@@ -67,7 +67,7 @@ public enum CallError: Error, Sendable, Equatable {
         case .screenshotContextMissing:
             Problem(
                 .screenshotContextMissing,
-                detail: "Front Desk has no current screenshot for this window, so the point was not sent. "
+                detail: "\(Product.name) has no current screenshot for this window, so the point was not sent. "
                     + "Take a new screenshot and use its coordinates.")
         case .screenshotTitleRedacted:
             Problem(
@@ -140,7 +140,7 @@ public enum CallError: Error, Sendable, Equatable {
             Problem(
                 .elementGone,
                 detail:
-                    "Element \(id) comes from an output Front Desk no longer has, so \(Self.what(line)) did not run. Run "
+                    "Element \(id) comes from an output \(Product.name) no longer has, so \(Self.what(line)) did not run. Run "
                     + "`computer app <name>` and use the new IDs.")
         case .behindDialog(let app, let line):
             Problem(
@@ -188,7 +188,7 @@ public enum CallError: Error, Sendable, Equatable {
         case .menuWindowUnconfirmed(let app):
             Problem(
                 .appChanged,
-                detail: "Front Desk could not confirm which document would receive the command in \(app). "
+                detail: "\(Product.name) could not confirm which document would receive the command in \(app). "
                     + "The command did not run. Check the target window and its open dialogs.")
         case .menuNotFound(let app, let path):
             Problem(
@@ -203,13 +203,15 @@ public enum CallError: Error, Sendable, Equatable {
         case .needsFront(let app, let line):
             Problem(
                 .needsFront,
-                detail: "This needs \(app) in front, so \(Self.what(line)) did not run: Front Desk never brings an "
+                detail:
+                    "This needs \(app) in front, so \(Self.what(line)) did not run: \(Product.name) never brings an "
                     + "app forward. Try a toolbar button by element ID or a menu command. If neither works, "
                     + "leave this step blocked.")
         case .opensInFront(let app):
             Problem(
                 .needsFront,
-                detail: "\(app) brings itself to the front when it opens, so Front Desk did not open it: Front Desk "
+                detail:
+                    "\(app) brings itself to the front when it opens, so \(Product.name) did not open it: \(Product.name) "
                     + "never brings an app forward. Use an already open alternative or leave this step blocked.")
         case .pointsMiss(let app, .stageStrip):
             Problem(
@@ -246,7 +248,7 @@ public enum CallError: Error, Sendable, Equatable {
         case .stageStrip: "Stage Manager shows \(app)'s window only as a small picture"
         case .notOnScreen: "\(app)'s window is outside the visible desktop"
         case .minimized: "\(app)'s window is minimised"
-        case .unresolved: "Front Desk could not verify where \(app)'s window is drawn"
+        case .unresolved: "\(Product.name) could not verify where \(app)'s window is drawn"
         }
     }
 
