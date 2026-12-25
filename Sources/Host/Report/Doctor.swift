@@ -65,7 +65,7 @@ struct Doctor: Sendable {
                 host: host, bundleID: bundleID, macOS: macOS, permissions: permissions, engine: engineStatus,
                 safety: safety, step: decision.step, path: copy?.path, command: commandOnPath, resolved: resolved,
                 limited: !decision.allowsScreen, wrongCommand: wrongCommand, browserProfiles: browsers,
-                chromeProfileMissing: missing),
+                chromeProfileMissing: missing, carried: bundle.map(InstalledApp.isCarried) ?? false),
             setupBlocked: wrongCommand || !decision.allowsApps)
     }
 
@@ -76,7 +76,8 @@ struct Doctor: Sendable {
         host: Software, bundleID: String, macOS: String, permissions: [PermissionStatus], engine: EngineStatus,
         safety: SafetyStatus, step: SetupDecision.Step? = nil, path: String? = nil,
         command: String? = nil, resolved: String? = nil, limited: Bool? = nil, wrongCommand: Bool = false,
-        browserProfiles: [BrowserProfileInfo]? = nil, chromeProfileMissing: Bool = false
+        browserProfiles: [BrowserProfileInfo]? = nil, chromeProfileMissing: Bool = false,
+        carried: Bool = false
     ) -> String {
         var lines = ["\(Product.name) \(host.version) is running."]
         if let path { lines.append("App: \(path)") }
@@ -132,6 +133,8 @@ struct Doctor: Sendable {
         }
         switch actual {
         case .move: lines.append(InstalledApp.moveInstruction)
+        case .permission(.accessibility) where carried:
+            lines.append(SystemSettings.instruction(.accessibility))
         case .permission(.accessibility), .repair(.accessibility):
             lines.append("Open \(path ?? Product.name) in Finder to finish Accessibility setup.")
         case .reopen(.accessibility), .restart(.accessibility):

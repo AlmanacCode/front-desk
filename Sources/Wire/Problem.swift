@@ -48,6 +48,13 @@ public struct Problem: Error, Sendable, Equatable, Codable {
         )
     }
 
+    /// macOS keeps privacy switches only for an app at a stable path.
+    public static func wrongLocation(_ bundle: URL) -> Problem {
+        Problem(
+            .wrongLocation,
+            detail: "\(Product.name) is at \(InstalledApp.carrier(of: bundle).path). " + InstalledApp.moveInstruction)
+    }
+
     public static func diskFull(effect: Effect = .none) -> Problem {
         Problem(
             .diskFull,
@@ -140,6 +147,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
     case screenAccessOff = "screen_access_off"
     case screenshotStale = "screenshot_stale"
     case permissionMissing = "permission_missing"
+    case wrongLocation = "wrong_location"
+    case anotherCopyRunning = "another_copy_running"
     case keyboardReturned = "keyboard_returned"
     case waitingForPerson = "waiting_for_person"
     case declinedByPerson = "declined_by_person"
@@ -190,6 +199,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .setupInProgress: "\(Product.name) setup is incomplete"
         case .setupDeclined: "The user chose not to set up \(Product.name)"
         case .permissionMissing: "A switch was turned off"
+        case .wrongLocation: "\(Product.name) is not in Applications"
+        case .anotherCopyRunning: "Another copy of \(Product.name) is running"
         case .screenAccessOff: "Screen access is off"
         case .screenshotStale: "The screenshot needs refreshing"
         case .keyboardReturned: "The user's keyboard was given back"
@@ -210,7 +221,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
             .windowNotVisible, .screenshotTitleRedacted, .diskFull, .askExpired:
             .unavailable
         case .sandboxBlocked, .userStopped, .inputBlocked, .permissionMissing, .screenAccessOff, .setupDeclined,
-            .needsFront, .windowInStageManagerStrip, .appNeedsOpen, .declinedByPerson:
+            .needsFront, .windowInStageManagerStrip, .appNeedsOpen, .declinedByPerson, .wrongLocation,
+            .anotherCopyRunning:
             .needsAuth
         case .invalidCommand, .appProtected, .appNotFound, .appAmbiguous, .appNotChosen, .windowNotFound,
             .elementUnknown, .screenshotContextMissing,

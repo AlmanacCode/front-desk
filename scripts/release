@@ -101,32 +101,7 @@ app=$(sed -n 's/^Built \(.*\.app\) (.*/\1/p' "$build_log")
 rm "$build_log"
 [[ -d $app ]] || fail "build-app did not say which app it built"
 
-say "Verify the signatures"
-codesign --verify --deep --strict "$app"
-# Every piece of code: both architectures, hardened runtime, a secure timestamp, no debugging
-# entitlement, and macOS 14 as the minimum.
-problems=0
-while IFS= read -r -d '' file; do
-  file -b "$file" | grep -q 'Mach-O' || continue
-  label=${file#"$app/"}
-  archs=$(lipo -archs "$file")
-  [[ $archs == *arm64* && $archs == *x86_64* ]] || { echo "not universal ($archs): $label"; problems=$((problems + 1)); }
-  details=$(codesign -dvv "$file" 2>&1)
-  [[ $details == *"(runtime)"* ]] || { echo "no hardened runtime: $label"; problems=$((problems + 1)); }
-  [[ $details == *"Timestamp="* ]] || { echo "no secure timestamp: $label"; problems=$((problems + 1)); }
-  if codesign -d --entitlements - --xml "$file" 2>/dev/null | grep -q get-task-allow; then
-    echo "get-task-allow: $label"
-    problems=$((problems + 1))
-  fi
-  # Sparkle's own tools keep Sparkle's minimum, which is older than ours.
-  if [[ $label != Contents/Frameworks/* ]]; then
-    minimums=$(vtool -show-build "$file" 2>/dev/null | awk '/minos/ {print $2}' | sort -u | tr '\n' ' ')
-    [[ $minimums == "14.0 " ]] || { echo "minimum macOS is ${minimums:-unknown}: $label"; problems=$((problems + 1)); }
-  fi
-done < <(find "$app" -type f -perm +111 -print0)
-((problems == 0)) || fail "$problems signing problem(s) above"
 codesign -dvv "$app" 2>&1 | grep -E '^(Identifier|Authority=Developer|TeamIdentifier|Timestamp)'
-echo "Every Mach-O file: universal, hardened runtime, secure timestamp, no get-task-allow."
 
 rm -rf "$dist"
 mkdir -p "$dist"

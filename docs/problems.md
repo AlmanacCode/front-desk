@@ -71,6 +71,8 @@ improve, the types are [public API](public-api.md).
 | <a id="screen_access_off"></a>`screen_access_off` | Screen access is off | `needs_auth` | 77 |
 | <a id="screenshot_stale"></a>`screenshot_stale` | The screenshot needs refreshing | `conflict` | 80 |
 | <a id="permission_missing"></a>`permission_missing` | A switch was turned off | `needs_auth` | 77 |
+| <a id="wrong_location"></a>`wrong_location` | Front Desk is not in Applications | `needs_auth` | 77 |
+| <a id="another_copy_running"></a>`another_copy_running` | Another copy of Front Desk is running | `needs_auth` | 77 |
 | <a id="keyboard_returned"></a>`keyboard_returned` | The user's keyboard was given back | `outcome_unknown` | 82 |
 | <a id="waiting_for_person"></a>`waiting_for_person` | The person has been asked | `transient` | 75 |
 | <a id="declined_by_person"></a>`declined_by_person` | The person said not now | `needs_auth` | 77 |

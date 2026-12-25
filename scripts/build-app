@@ -215,6 +215,8 @@ sign "$sparkle/Versions/B/Updater.app"
 sign "$sparkle"
 sign --entitlements resources/host.entitlements "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
+# An ad hoc signature has no timestamp, and nobody installs such a build.
+if $shipped && ! $adhoc; then scripts/check-signatures "$app" "${arches[@]}"; fi
 # The runner's walls must hold as signed: every escape it tries must be refused. Releases and ad hoc
 # builds (CI) always check. A local development build checks only with --check-sandbox: each build
 # has a new code hash, and starting it makes macOS ask whether this "differs from previously opened

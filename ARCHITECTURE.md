@@ -102,8 +102,9 @@ exception to "agents are kept out of Front Desk".
 exchanges: the wire contract. `Tests/EngineTests/Replies` holds recorded engine replies and
 `Goldens` the state text rendered from them.
 
-**`scripts/`**: `build-app` (lay out, sign inside out), `fetch-engine`, `engine-id`, `check`
-(the repository's rules), `test`, `release`, `generate-appcast`, `publish-check`.
+**`scripts/`**: `build-app` (lay out, sign inside out), `check-signatures` (what ships),
+`fetch-engine`, `engine-id`, `check` (the repository's rules), `test`, `release`,
+`generate-appcast`, `publish-check`.
 **`resources/`**: Info.plist templates, entitlements, the skill, per-app instructions.
 **`vendor/`**: the engine pin, patches and checksums; acorn.
 
@@ -156,10 +157,12 @@ Actors own mutable state (`Sessions`, `CuaDriverEngine`); the UI is `@MainActor`
 (`App/Updates.swift`). Development builds have no appcast.
 
 **Carried copies.** Another app may carry this one in its `Contents/Helpers`, built with
-`scripts/build-app --almanac`. There is no embedded mode: `InstalledApp.carrier` judges the location
-by the outer app, `Product.name` reads the bundle's own name, and without an appcast the outer app's
-updater replaces both. The host then sees a new file where it was started from
-(`App/LaunchedExecutable.swift`) and restarts once no agent holds an app.
+`scripts/build-app --almanac`. `InstalledApp.carrier` judges the location by the outer app,
+`Product.name` reads the bundle's own name, and without an appcast the outer app's updater replaces
+both. Onboarding is the outer app's too: `Setup.isCarried` keeps the setup window, its cards and the
+agents' files away, and a call without Accessibility answers `permission_missing`. After an update
+the host sees a new file where it was started from (`App/LaunchedExecutable.swift`) and restarts
+once no agent holds an app.
 
 ## Glossary
 
