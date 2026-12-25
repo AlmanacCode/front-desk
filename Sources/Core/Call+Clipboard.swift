@@ -52,7 +52,7 @@ extension Call {
         // the older clipboard could lose that, so it stays as it is, and both are told.
         if let last = mac.lastUserInputAnywhere(), last.at >= before.at {
             run.notes.append(
-                "The person was using the Mac while this ran, and the clipboard changed; Front Desk left it as it "
+                "The person was using the Mac while this ran, and the clipboard changed; \(Product.name) left it as it "
                     + "is. It may hold what the app copied.")
             await sessions.note(.clipboardChanged, app: focus.app.name, session: session)
             return true
@@ -78,7 +78,7 @@ extension Call {
         }
         Log.sessions.error(
             "An input to \(focus.app.name, privacy: .public) changed the user's clipboard and it could not be put back")
-        run.notes.append("This also changed the person's clipboard; Front Desk could not put theirs back.")
+        run.notes.append("This also changed the person's clipboard; \(Product.name) could not put theirs back.")
         await sessions.note(.clipboardChanged, app: focus.app.name, session: session)
         return true
     }
@@ -104,7 +104,7 @@ extension Call {
     }
 
     static func copiedNote(_ copied: String) -> String {
-        "The app copied \(copied.count) characters. Front Desk put the person's clipboard back and keeps the copy "
+        "The app copied \(copied.count) characters. \(Product.name) put the person's clipboard back and keeps the copy "
             + "for you: key cmd+v or menu Edit > Paste puts it in."
     }
 

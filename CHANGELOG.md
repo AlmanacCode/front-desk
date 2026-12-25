@@ -6,6 +6,14 @@ Every change a user or an agent can notice, newest first. The format is
 
 ## [Unreleased]
 
+### Added
+
+- Another app can carry Front Desk in its `Contents/Helpers` under its own name. The carried copy counts as installed when that app is in Applications, uses its own name in menus, reports and errors, restarts into a new version once agents are idle, and stays in place when someone removes it. `scripts/build-app --almanac` builds Almanac Computer Use this way.
+
+### Fixed
+
+- Front Desk no longer hangs when it reopens itself after a macOS switch changes. It could stop answering agents until it was force quit.
+
 ## [0.4.1] - 2026-12-25
 
 ### Fixed

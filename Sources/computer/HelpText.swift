@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import Wire
+
 /// The whole reference an agent needs, in one screen. Commands appear here only once they work.
 enum HelpText {
     static let text = """
-        computer: see and operate apps on this Mac. Part of Front Desk, computer use for every agent.
+        computer: see and operate apps on this Mac. Part of \(Product.name), computer use for every agent.
 
         Usage
           computer <command> [arguments]     run one command
@@ -89,7 +91,7 @@ enum HelpText {
 
         When you need the person
           A step only they can do (a sign-in, a password field, an app that must be in front)
-          ends with [waiting_for_person]: Front Desk has asked them on screen. Never type a
+          ends with [waiting_for_person]: \(Product.name) has asked them on screen. Never type a
           password, card number or one-time code yourself.
           wait [ask] [--for 30m]   wait for their answer, then print what changed. Exits 75
                                    while they have not answered yet: run it again, and don't

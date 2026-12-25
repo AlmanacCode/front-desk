@@ -208,7 +208,7 @@ extension Call {
         switch ask.reason {
         case .signIn, .payment:
             let what = ask.reason == .signIn ? "signing in to \(ask.app.name)" : "the payment details"
-            return "The person finished \(what) (\(took)). Front Desk did not look while they typed."
+            return "The person finished \(what) (\(took)). \(Product.name) did not look while they typed."
         case .firstOpen:
             return
                 "The person answered the first-open request for \(ask.app.name) (\(took)). Run your `computer app` command again."

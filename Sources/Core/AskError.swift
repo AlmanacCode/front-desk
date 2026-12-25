@@ -41,23 +41,23 @@ public enum AskError: Error, Sendable, Equatable {
             switch need {
             case .front(let line):
                 lead =
-                    "This needs \(ask.app.name) in front, so \(Self.what(line)) did not run. Front Desk asked the "
+                    "This needs \(ask.app.name) in front, so \(Self.what(line)) did not run. \(Product.name) asked the "
                     + "person to do this step (ask \(ask.id))."
             case .firstOpen(let line):
                 lead =
                     "macOS may ask for approval, so \(Self.what(line)) did not open \(ask.app.name). "
-                    + "Front Desk asked the person to open it once (ask \(ask.id))."
+                    + "\(Product.name) asked the person to open it once (ask \(ask.id))."
             case .secureField(let id, let line):
                 lead =
                     "Element \(id) is a password field, which you never type into, so \(Self.what(line)) did not run. "
-                    + "Front Desk asked the person to sign in to \(ask.app.name) (ask \(ask.id))."
+                    + "\(Product.name) asked the person to sign in to \(ask.app.name) (ask \(ask.id))."
             case .agent:
-                lead = "Front Desk asked the person (ask \(ask.id)); nothing ran yet."
+                lead = "\(Product.name) asked the person (ask \(ask.id)); nothing ran yet."
             case .yourWindow(let line):
                 let window = ask.window.map { "“\(ElementText.clean($0.title))”" } ?? "your window"
                 lead =
                     "The person is using \(window) in \(ask.app.name), the window you hold, so \(Self.what(line)) "
-                    + "did not run. Front Desk asked them whether you may carry on (ask \(ask.id))."
+                    + "did not run. \(Product.name) asked them whether you may carry on (ask \(ask.id))."
             }
             let next =
                 (ask.isPersonsTurn ? nil : presence.sentence(ask: ask.id))
@@ -102,13 +102,15 @@ public enum AskError: Error, Sendable, Equatable {
             let name = id.map { " (\($0))" } ?? String()
             return Problem(
                 .askExpired,
-                detail: "You have no open ask\(name): Front Desk may have restarted. Run your command again; it asks "
+                detail:
+                    "You have no open ask\(name): \(Product.name) may have restarted. Run your command again; it asks "
                     + "the person again if it still needs them.")
         case .held(let ask):
             let title = ask.window.map { " “\(ElementText.clean($0.title))”" } ?? String()
             return Problem(
                 .userActing,
-                detail: "The person is signing in in\(title) in \(ask.app.name), so Front Desk holds every read of "
+                detail:
+                    "The person is signing in in\(title) in \(ask.app.name), so \(Product.name) holds every read of "
                     + "that window until they are done. Work in another window, or run it again in a minute.")
         }
     }

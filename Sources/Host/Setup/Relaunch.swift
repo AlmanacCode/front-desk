@@ -26,7 +26,9 @@ enum Relaunch {
             Log.setup.error("Could not reopen \(path, privacy: .public): \(error, privacy: .public)")
             return false
         }
-        NSApplication.shared.terminate(nil)
+        // Quitting waits in a nested run loop for work on the main queue. Called from a main-actor task,
+        // which already occupies that queue, it would wait forever; from the run loop it does not.
+        NSApplication.shared.perform(#selector(NSApplication.terminate), with: nil, afterDelay: 0)
         return true
     }
 }

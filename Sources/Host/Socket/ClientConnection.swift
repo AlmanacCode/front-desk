@@ -82,7 +82,7 @@ struct ClientConnection: Sendable {
                 return false
             }
             greeted = true
-            let host = Software(name: "Front Desk", version: ProductVersion.current)
+            let host = Software(name: Product.name, version: ProductVersion.current)
             send(ReplyEnvelope(id: envelope.id, outcome: .success(HelloReply(host: host))))
         case .doctor(let request):
             guard greeted else {
@@ -302,8 +302,8 @@ struct ClientConnection: Sendable {
     private static var unreadable: Problem {
         Problem(
             .internalError,
-            detail: "Front Desk could not read the command, so nothing ran. "
-                + "Make sure `computer` and Front Desk come from the same install.",
+            detail: "\(Product.name) could not read the command, so nothing ran. "
+                + "Make sure `computer` and \(Product.name) come from the same install.",
             category: .unavailable, context: ["reason": .string("request_unreadable")])
     }
 
@@ -311,14 +311,14 @@ struct ClientConnection: Sendable {
         Problem(
             .internalError,
             detail: "The command was sent before the connection was set up, so nothing ran. "
-                + "Make sure `computer` and Front Desk come from the same install.",
+                + "Make sure `computer` and \(Product.name) come from the same install.",
             category: .unavailable, context: ["reason": .string("greeting_missing")])
     }
 
     private static var versionMismatch: Problem {
         Problem(
             .versionMismatch,
-            detail: "Front Desk was just updated and needs to restart, so nothing ran. "
-                + "Ask the user to quit and reopen Front Desk, then run the command again.")
+            detail: "\(Product.name) was just updated and needs to restart, so nothing ran. "
+                + "Ask the user to quit and reopen \(Product.name), then run the command again.")
     }
 }

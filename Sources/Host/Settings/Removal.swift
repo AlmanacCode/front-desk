@@ -11,7 +11,7 @@ import Wire
 /// recorded writing (the agents' skills, the `computer` link, any folders it made for them), the
 /// section it added to Codex's config, its
 /// own folders, caches and preferences, its keychain item, its login item and its rows in System
-/// Settings; then the app itself goes to the Bin. Only what Front Desk made goes: a folder that
+/// Settings; then the app itself goes to the Bin, unless another app carries it. Only what Front Desk made goes: a folder that
 /// now holds something else stays, and so does a `computer` link that points somewhere else.
 struct Removal {
     let paths: HostPaths
@@ -52,14 +52,22 @@ struct Removal {
             Log.setup.notice("No login item to remove: \(error, privacy: .public)")
         }
         if !Self.resetSwitches(paths.bundleID) { left.append("its switches in System Settings") }
-        do {
-            try FileManager.default.trashItem(at: bundle, resultingItemURL: nil)
-        } catch {
-            Log.setup.error("Could not move the app to the Bin: \(error, privacy: .public)")
-            left.append(bundle.path(percentEncoded: false))
-        }
+        left += Self.trash(bundle)
         Log.setup.notice("Removed Front Desk; \(left.count, privacy: .public) things stayed")
         return left
+    }
+
+    /// Moves the app to the Bin; returns its path when it stayed. A copy carried inside another app
+    /// is that app's to remove: taking it out would break the other app's signature.
+    static func trash(_ bundle: URL) -> [String] {
+        guard InstalledApp.carrier(of: bundle) == bundle else { return [] }
+        do {
+            try FileManager.default.trashItem(at: bundle, resultingItemURL: nil)
+            return []
+        } catch {
+            Log.setup.error("Could not move the app to the Bin: \(error, privacy: .public)")
+            return [bundle.path(percentEncoded: false)]
+        }
     }
 
     /// A record can be edited by other programs. Only fixed setup paths can be removed.

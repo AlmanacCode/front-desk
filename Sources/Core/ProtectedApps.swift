@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Front Desk contributors
 
+import Wire
+
 /// The apps agents never operate, read or not. Three tiers:
 ///
 /// - `builtIn`: Front Desk itself and the macOS processes that ask for passwords and consent.
@@ -77,7 +79,7 @@ public struct ProtectedApps: Sendable, Equatable {
     /// The listing that keeps agents out of the app with this bundle ID, if any.
     public func listing(for bundleID: String) -> Listing? {
         if ownBundleIDs.contains(where: { $0.lowercased() == bundleID.lowercased() }) {
-            return Listing(id: "computer-use", name: "Front Desk", bundleIDs: [bundleID], tier: .builtIn)
+            return Listing(id: "computer-use", name: Product.name, bundleIDs: [bundleID], tier: .builtIn)
         }
         if let listing = Self.builtIn.first(where: { $0.matches(bundleID) }) { return listing }
         if let listing = Self.byDefault.first(where: { $0.matches(bundleID) }), !choices.allowed.contains(listing.id) {

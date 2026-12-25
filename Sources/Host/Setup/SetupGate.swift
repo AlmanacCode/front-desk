@@ -81,7 +81,7 @@ final class SetupGate {
     func openSetup() -> String {
         if setup.decision.step == .move { return InstalledApp.moveInstruction }
         if setup.decision.step == .finish && setup.isFinished {
-            return "Front Desk is already set up. Run your command again."
+            return "\(Product.name) is already set up. Run your command again."
         }
         declinedAt = nil
         if card.form == nil || isContact, MacStatus.current().screen == .unlocked {
@@ -110,7 +110,7 @@ final class SetupGate {
         if card.form == nil { card.show(.fix(.accessibility)) }
         return Problem(
             .permissionMissing,
-            detail: "Front Desk needs Accessibility. Open \(setup.appPath) in Finder to restore it.")
+            detail: "\(Product.name) needs Accessibility. Open \(setup.appPath) in Finder to restore it.")
     }
 
     private var declinedAt: Date? {
@@ -127,8 +127,8 @@ final class SetupGate {
     static var declined: Problem {
         Problem(
             .setupDeclined,
-            detail: "The user chose not to set up Front Desk now, so nothing ran. Ask the user whether they "
-                + "want to set up Front Desk; don't run `computer setup` unless they say yes.")
+            detail: "The user chose not to set up \(Product.name) now, so nothing ran. Ask the user whether they "
+                + "want to set up \(Product.name); don't run `computer setup` unless they say yes.")
     }
 }
 
@@ -151,5 +151,5 @@ struct SetupAccess: Sendable {
 
     /// Setup is done and every switch is on.
     static let done = SetupAccess(
-        admit: { _, _, _, _, _ in nil }, open: { "Front Desk is already set up. Run your command again." })
+        admit: { _, _, _, _, _ in nil }, open: { "\(Product.name) is already set up. Run your command again." })
 }

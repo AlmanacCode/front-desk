@@ -155,6 +155,12 @@ Actors own mutable state (`Sessions`, `CuaDriverEngine`); the UI is `@MainActor`
 **Updates.** Sparkle 2, EdDSA-signed, checked daily, installed only while no agent holds an app
 (`App/Updates.swift`). Development builds have no appcast.
 
+**Carried copies.** Another app may carry this one in its `Contents/Helpers`, built with
+`scripts/build-app --almanac`. There is no embedded mode: `InstalledApp.carrier` judges the location
+by the outer app, `Product.name` reads the bundle's own name, and without an appcast the outer app's
+updater replaces both. The host then sees a new file where it was started from
+(`App/LaunchedExecutable.swift`) and restarts once no agent holds an app.
+
 ## Glossary
 
 | Word | Means |

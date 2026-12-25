@@ -416,8 +416,8 @@ actor BrowserDesk {
         return Problem(
             .deadlineReached,
             detail: readOnly
-                ? "The browser command (\(method)) reached its time limit before finishing. Front Desk is still running — retry or shorten the wait."
-                : "The browser command (\(method)) reached its time limit before finishing. Front Desk is still running — check `computer tab state` before repeating it.",
+                ? "The browser command (\(method)) reached its time limit before finishing. \(Product.name) is still running — retry or shorten the wait."
+                : "The browser command (\(method)) reached its time limit before finishing. \(Product.name) is still running — check `computer tab state` before repeating it.",
             effect: readOnly ? .none : .unknown)
     }
 

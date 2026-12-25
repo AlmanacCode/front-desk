@@ -44,7 +44,7 @@ public struct Problem: Error, Sendable, Equatable, Codable {
         Problem(
             .screenAccessOff,
             detail:
-                "Screenshots and live view need screen access. Ask the user to choose Turn On Screen Access in the Front Desk menu."
+                "Screenshots and live view need screen access. Ask the user to choose Turn On Screen Access in the \(Product.name) menu."
         )
     }
 
@@ -152,10 +152,10 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
 
     public var title: String {
         switch self {
-        case .computerNotRunning: "Front Desk is not running"
-        case .computerUpdating: "Front Desk is updating"
+        case .computerNotRunning: "\(Product.name) is not running"
+        case .computerUpdating: "\(Product.name) is updating"
         case .diskFull: "There is not enough disk space"
-        case .versionMismatch: "Front Desk needs to restart"
+        case .versionMismatch: "\(Product.name) needs to restart"
         case .sandboxBlocked: "The shell's sandbox blocked the connection"
         case .fileChanged: "The file has changed"
         case .fileExists: "A file already exists there"
@@ -187,8 +187,8 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .actionNotFound: "The element has no such action"
         case .textNotFound: "The text is not in the element"
         case .menuNotFound: "No menu item has that path"
-        case .setupInProgress: "Front Desk setup is incomplete"
-        case .setupDeclined: "The user chose not to set up Front Desk"
+        case .setupInProgress: "\(Product.name) setup is incomplete"
+        case .setupDeclined: "The user chose not to set up \(Product.name)"
         case .permissionMissing: "A switch was turned off"
         case .screenAccessOff: "Screen access is off"
         case .screenshotStale: "The screenshot needs refreshing"
@@ -200,7 +200,7 @@ public enum ProblemType: String, Sendable, Codable, CaseIterable {
         case .scriptError: "Your code threw an error"
         case .scriptReset: "Your code was ended"
         case .outcomeUnknown: "The command may have run"
-        case .internalError: "Front Desk hit an internal error"
+        case .internalError: "\(Product.name) hit an internal error"
         }
     }
 

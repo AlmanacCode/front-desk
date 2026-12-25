@@ -20,17 +20,17 @@ public enum KeyboardError: Error, Sendable, Equatable {
                 .keyboardReturned,
                 detail: "\(app) took the user's keyboard during your command, so "
                     + (returned
-                        ? "Front Desk gave it back to the user. "
-                        : "Front Desk tried to give it back and asked the user to click their own window. ")
+                        ? "\(Product.name) gave it back to the user. "
+                        : "\(Product.name) tried to give it back and asked the user to click their own window. ")
                     + (sent
                         ? "The command may or may not have run. Run `computer state` and check before you repeat it."
                         : "The command did not run. Keys and text to this window take the user's keyboard, so "
-                            + "Front Desk will not send them: use element IDs (click, set, select) or leave this step blocked."),
+                            + "\(Product.name) will not send them: use element IDs (click, set, select) or leave this step blocked."),
                 effect: sent ? .unknown : .none)
         case .personActed(let app):
             Problem(
                 .userActing,
-                detail: "The user's typing reached \(app) during your command, so Front Desk gave them their "
+                detail: "The user's typing reached \(app) during your command, so \(Product.name) gave them their "
                     + "keyboard back. The command may or may not have run. Run `computer state` and check before "
                     + "you repeat it, and don't end your turn.",
                 effect: .unknown)

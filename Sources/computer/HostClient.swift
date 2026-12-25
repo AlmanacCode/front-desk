@@ -21,7 +21,8 @@ struct HostClient {
             return .failure(
                 Problem(
                     .permissionMissing,
-                    detail: "Front Desk is at \(app.bundle.path). " + InstalledApp.moveInstruction))
+                    detail: "\(Product.name) is at \(InstalledApp.carrier(of: app.bundle).path). "
+                        + InstalledApp.moveInstruction))
         }
         let paths = HostPaths(bundleID: app.bundleID)
         guard let address = UnixSocketAddress(paths.socket) else {
@@ -29,7 +30,7 @@ struct HostClient {
                 Problem(
                     .computerNotRunning,
                     detail:
-                        "The socket path is too long at \(paths.socket.path). Use Front Desk from an account with a shorter home path."
+                        "The socket path is too long at \(paths.socket.path). Use \(Product.name) from an account with a shorter home path."
                 ))
         }
 
@@ -160,27 +161,27 @@ struct HostClient {
     static var notInsideApp: Problem {
         Problem(
             .computerNotRunning,
-            detail: "This `computer` is not inside Front Desk.app, so it cannot find Front Desk. "
-                + "Run the `computer` that Front Desk installed.")
+            detail: "This `computer` is not inside \(Product.name).app, so it cannot find \(Product.name). "
+                + "Run the `computer` that \(Product.name) installed.")
     }
 
     static var notRunning: Problem {
         Problem(
             .computerNotRunning,
-            detail: "Front Desk is not running and did not start, so nothing ran. "
+            detail: "\(Product.name) is not running and did not start, so nothing ran. "
                 + "Run `computer doctor` and tell the user what it says.")
     }
 
     private static var updating: Problem {
         Problem(
             .computerUpdating,
-            detail: "Front Desk is updating, so nothing ran. Run the command again after Front Desk reopens.")
+            detail: "\(Product.name) is updating, so nothing ran. Run the command again after \(Product.name) reopens.")
     }
 
     static var userQuit: Problem {
         Problem(
             .userStopped,
-            detail: "The user turned Front Desk off, so nothing ran. Tell them what you finished; "
-                + "they can open Front Desk again if they want you to continue.")
+            detail: "The user turned \(Product.name) off, so nothing ran. Tell them what you finished; "
+                + "they can open \(Product.name) again if they want you to continue.")
     }
 }

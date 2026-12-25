@@ -23,7 +23,7 @@ if let check = CommandLine.arguments.firstIndex(of: PermissionProbe.argument),
 
 guard let bundleID = Bundle.main.bundleIdentifier else {
     FileHandle.standardError.write(
-        Data("Front Desk runs from its app bundle; build it with scripts/build-app.\n".utf8))
+        Data("\(Product.name) runs from its app bundle; build it with scripts/build-app.\n".utf8))
     exit(EX_USAGE)
 }
 let paths = HostPaths(bundleID: bundleID)

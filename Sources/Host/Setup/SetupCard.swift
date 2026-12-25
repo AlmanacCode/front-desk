@@ -158,7 +158,7 @@ struct SetupCardView: View {
             case .fix(let permission): fix(permission)
             case .resume:
                 VStack(alignment: .leading, spacing: 14) {
-                    title("Front Desk reopened")
+                    title("\(Product.name) reopened")
                     HStack(spacing: 16) {
                         Spacer()
                         Button("Not now") { card.hide() }.buttonStyle(QuietButtonStyle())
