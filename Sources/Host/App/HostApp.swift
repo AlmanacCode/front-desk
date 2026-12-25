@@ -43,6 +43,8 @@ final class HostApp: NSObject, NSApplicationDelegate {
     private let askNotices = AskNotices()
     /// Nil in development builds, which have no appcast.
     private var updates: Updates?
+    private let executable = Bundle.main.executableURL.map(LaunchedExecutable.init)
+    private var restarting = false
     private var socket: HostSocket?
     /// Puts the person's app back in front when an app comes forward because of an agent.
     private let front: FrontKeeper
@@ -253,6 +255,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
                 }
                 if now >= nextSwitchCheck {
                     self?.refreshSwitches(at: now)
+                    self?.restartIfReplaced()
                     nextSwitchCheck = now + Timing.idleSweep
                 }
                 if now >= nextMaintenance {
@@ -309,10 +312,23 @@ final class HostApp: NSObject, NSApplicationDelegate {
         updates?.agentsWorking(!model.working.isEmpty || setup?.holdsUpdate == true)
     }
 
+    /// The app that carries this one updated both. The new copy takes over once no agent holds an app
+    /// and setup is not on screen, as quietly as a start by an agent.
+    private func restartIfReplaced() {
+        guard !restarting, model.working.isEmpty, setup?.holdsUpdate != true, executable?.isReplaced == true else {
+            return
+        }
+        Log.ui.notice("The app was replaced on disk; restarting into the new copy")
+        restarting = Relaunch.now(Bundle.main.bundleURL, arguments: [LaunchArgument.forAgent])
+    }
+
     /// The kept-out apps: built in, the defaults, and the user's saved changes to them. Our own
-    /// release and development builds are both kept out, whichever is running.
+    /// release, development and carried builds are all kept out, whichever is running.
     private static func protection(_ bundleID: String) -> (ProtectedApps, unreadable: Bool) {
-        let own: Set<String> = [bundleID, "com.usealmanac.computeruse", "com.usealmanac.computeruse.dev"]
+        let own: Set<String> = [
+            bundleID, "com.usealmanac.computeruse", "com.usealmanac.computeruse.dev",
+            "com.usealmanac.computeruse.desktop",
+        ]
         switch KeepOutStore.load(bundleID: bundleID) {
         case .defaults: return (ProtectedApps(ownBundleIDs: own), false)
         case .choices(let choices): return (ProtectedApps(ownBundleIDs: own, choices: choices), false)

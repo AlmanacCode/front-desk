@@ -406,7 +406,7 @@ extension BrowserDesk {
     func handleScreenshot(
         tabID: Int?, file: String?, session: SessionKey, region: [Int]? = nil
     ) async -> BrowserReply {
-        guard let target = await resolveTarget(tabID: tabID, session: session, nameTag: "Front Desk") else {
+        guard let target = await resolveTarget(tabID: tabID, session: session, nameTag: Product.name) else {
             return noTabSelected()
         }
         switch await captureTabScreenshot(profileID: target.profileID, tabID: target.tabID, region: region) {

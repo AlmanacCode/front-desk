@@ -9,6 +9,17 @@ import Testing
 /// Remove takes away exactly what setup recorded writing: files, the `computer` link while it is
 /// ours, and folders it made once they are empty. Anything else stays.
 struct RemovalTests {
+    /// Taking a carried copy out would break the app around it.
+    @Test func leavesACarriedCopyInItsApp() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appending(path: "cu-carried-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: root) }
+        let app = root.appending(path: "Almanac.app/Contents/Helpers/Almanac Computer Use.app")
+        try files.createDirectory(at: app, withIntermediateDirectories: true)
+        #expect(Removal.trash(app).isEmpty)
+        #expect(files.fileExists(atPath: app.path))
+    }
+
     @Test func keepsAnEditedSkillAndAFolderManagedElsewhere() throws {
         let files = FileManager.default
         let root = files.temporaryDirectory.appending(path: "cu-removal-\(UUID().uuidString)")

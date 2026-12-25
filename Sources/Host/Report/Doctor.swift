@@ -52,7 +52,7 @@ struct Doctor: Sendable {
             && ChromeProfile.read().prefix(8).contains {
                 $0.lastActive && $0.missingExtension()
             }
-        let host = Software(name: "Front Desk", version: ProductVersion.current)
+        let host = Software(name: Product.name, version: ProductVersion.current)
         let macOS = Self.macOSVersion
         return DoctorReport(
             host: host,
@@ -78,7 +78,7 @@ struct Doctor: Sendable {
         command: String? = nil, resolved: String? = nil, limited: Bool? = nil, wrongCommand: Bool = false,
         browserProfiles: [BrowserProfileInfo]? = nil, chromeProfileMissing: Bool = false
     ) -> String {
-        var lines = ["Front Desk \(host.version) is running."]
+        var lines = ["\(Product.name) \(host.version) is running."]
         if let path { lines.append("App: \(path)") }
         if let command {
             if let resolved {
@@ -103,10 +103,10 @@ struct Doctor: Sendable {
         case .attributedElsewhere:
             lines.append(
                 "✗ Reading apps and sending input: macOS counts it as part of another app, so the switches above "
-                    + "do not cover it. Quit Front Desk and open it from Finder, not from a terminal.")
+                    + "do not cover it. Quit \(Product.name) and open it from Finder, not from a terminal.")
         case .unavailable:
             lines.append(
-                "✗ Reading apps and sending input: did not start. Quit and reopen Front Desk; "
+                "✗ Reading apps and sending input: did not start. Quit and reopen \(Product.name); "
                     + "if this stays, copy a report from its menu.")
         }
         lines += safetyLines(safety)
@@ -126,21 +126,22 @@ struct Doctor: Sendable {
                     live: Dictionary(uniqueKeysWithValues: permissions.map { ($0.permission, $0.granted) }))
             ).step
         if wrongCommand, actual != .move {
-            lines.append("Run “\(path ?? "Front Desk.app")/Contents/Helpers/computer” instead of the command on PATH.")
+            lines.append(
+                "Run “\(path ?? "\(Product.name).app")/Contents/Helpers/computer” instead of the command on PATH.")
             return lines.joined(separator: "\n")
         }
         switch actual {
         case .move: lines.append(InstalledApp.moveInstruction)
         case .permission(.accessibility), .repair(.accessibility):
-            lines.append("Open \(path ?? "Front Desk") in Finder to finish Accessibility setup.")
+            lines.append("Open \(path ?? Product.name) in Finder to finish Accessibility setup.")
         case .reopen(.accessibility), .restart(.accessibility):
-            lines.append("Reopen \(path ?? "Front Desk") in Finder so macOS can apply Accessibility.")
+            lines.append("Reopen \(path ?? Product.name) in Finder so macOS can apply Accessibility.")
         default:
             if DoctorReport.isReady(permissions: permissions, engine: engine, safety: safety) {
                 if screenOff {
-                    lines.append("To turn on screen access, choose Turn On Screen Access in the Front Desk menu.")
+                    lines.append("To turn on screen access, choose Turn On Screen Access in the \(Product.name) menu.")
                 } else if command == "", let path {
-                    lines.append("Run “\(path)/Contents/Helpers/computer” to use Front Desk.")
+                    lines.append("Run “\(path)/Contents/Helpers/computer” to use \(Product.name).")
                 } else {
                     lines.append("Ready.")
                 }
@@ -157,7 +158,7 @@ struct Doctor: Sendable {
         case .ready:
             lines.append("✓ Stop shortcut ⌃⌘⎋: ready")
         case .taken:
-            lines.append("✗ Stop shortcut ⌃⌘⎋: another app already uses it. Stop is still in Front Desk's menu.")
+            lines.append("✗ Stop shortcut ⌃⌘⎋: another app already uses it. Stop is still in \(Product.name)'s menu.")
         }
         let noticing = "Noticing when the user takes over"
         switch safety.activity {
@@ -170,8 +171,8 @@ struct Doctor: Sendable {
             lines.append("✗ \(noticing): needs “\(Permission.accessibility.benefit)” on.")
         case .noKeyPresses:
             lines.append(
-                "✗ \(noticing): could not verify key events. Front Desk is using activity timing instead. "
-                    + "Quit and reopen Front Desk.")
+                "✗ \(noticing): could not verify key events. \(Product.name) is using activity timing instead. "
+                    + "Quit and reopen \(Product.name).")
         }
         if safety.secureInput {
             let owner = safety.secureInputHolder.map { " (macOS reports \($0))" } ?? String()
@@ -189,7 +190,7 @@ struct Doctor: Sendable {
                 "! Keyboard: a panel or another window has focus. Pause keyboard input until focus returns.")
         case .partlyWatched:
             lines.append(
-                "! Keyboard: yours, but macOS does not say which window gets key presses, so Front Desk checks only "
+                "! Keyboard: yours, but macOS does not say which window gets key presses, so \(Product.name) checks only "
                     + "the app in front around each input.")
         }
         if let panels = safety.panelFocus {
@@ -214,7 +215,7 @@ struct Doctor: Sendable {
     private static func browserLines(_ profiles: [BrowserProfileInfo]) -> [String] {
         guard !profiles.isEmpty else {
             return [
-                "! Browser: Chrome extension not connected yet (optional; open Front Desk → Settings → Your browser)"
+                "! Browser: Chrome extension not connected yet (optional; open \(Product.name) → Settings → Your browser)"
             ]
         }
         return profiles.map { profile in

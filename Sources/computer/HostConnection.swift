@@ -155,8 +155,8 @@ final class HostConnection {
         Problem(
             .deadlineReached,
             detail: effect == .unknown
-                ? "The command reached its time limit before finishing. Front Desk is still running — check state before repeating it."
-                : "The command reached its time limit before finishing. Front Desk is still running — retry or shorten the wait.",
+                ? "The command reached its time limit before finishing. \(Product.name) is still running — check state before repeating it."
+                : "The command reached its time limit before finishing. \(Product.name) is still running — retry or shorten the wait.",
             effect: effect)
     }
 
@@ -164,7 +164,7 @@ final class HostConnection {
     private static var broken: Problem {
         Problem(
             .computerNotRunning,
-            detail: "Front Desk stopped answering, so the command may not have finished. "
+            detail: "\(Product.name) stopped answering, so the command may not have finished. "
                 + "Run `computer doctor` and tell the user what it says.")
     }
 }

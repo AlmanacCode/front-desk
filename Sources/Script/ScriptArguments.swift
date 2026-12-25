@@ -141,7 +141,7 @@ enum ScriptArguments {
 
     private static func unsupportedHold(_ options: [String: JSONValue]) -> Problem? {
         guard let value = options["durationMs"], value != .null, value != .number(0) else { return nil }
-        return invalid("Front Desk does not hold a press for a duration. Omit durationMs and try a regular press.")
+        return invalid("A press cannot be held for a duration. Omit durationMs and try a regular press.")
     }
 
     private static func click(_ parsed: Parsed) -> Result<ScriptOperation, Problem> {

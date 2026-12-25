@@ -3,6 +3,7 @@
 
 import AppKit
 import SwiftUI
+import Wire
 
 /// Settings' Connections tab: the browser profiles connected through the extension, and the agents
 /// setup connected with every folder it wrote, so a developer can see exactly what changed.
@@ -89,7 +90,7 @@ struct ConnectionsSettings: View {
         if setup.connections.agents.contains(where: { $0.name == "Codex" }) {
             SettingsRow {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Front Desk code mode in Codex").font(.system(size: 13)).foregroundStyle(Ink.ink)
+                    Text("\(Product.name) code mode in Codex").font(.system(size: 13)).foregroundStyle(Ink.ink)
                     if setup.connections.codexMCPOn {
                         SettingsPath(text: "~/.codex/config.toml, front_desk")
                         Text("Restart Codex to load the connection.").font(.system(size: 11.5))
@@ -100,7 +101,7 @@ struct ConnectionsSettings: View {
                 }
                 Spacer()
                 Toggle(
-                    "Front Desk code mode in Codex",
+                    "\(Product.name) code mode in Codex",
                     isOn: Binding(get: { setup.codexMCPEnabled }, set: { setup.setCodexMCPEnabled($0) })
                 )
                 .toggleStyle(InkSwitch())

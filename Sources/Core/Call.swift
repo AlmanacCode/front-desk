@@ -494,7 +494,7 @@ public struct Call: Sendable {
             Log.sessions.error("A call failed: \(error, privacy: .private)")
             return Problem(
                 .internalError,
-                detail: "Front Desk hit an internal error, so this command may not have finished. Run "
+                detail: "\(Product.name) hit an internal error, so this command may not have finished. Run "
                     + "`computer state` before you continue.", effect: .unknown)
         }
     }

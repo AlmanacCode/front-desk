@@ -135,9 +135,7 @@ final class Setup {
 
     init(supportDirectory: URL, appName: String? = nil) {
         self.supportDirectory = supportDirectory
-        self.appName =
-            appName ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
-            ?? ProcessInfo.processInfo.processName
+        self.appName = appName ?? Product.name
         card.attach { [unowned self] in GuideCardView(setup: self) }
     }
 
