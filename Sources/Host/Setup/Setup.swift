@@ -177,7 +177,8 @@ final class Setup {
             if let rawMode = marker["mode"] as? String, let mode = Mode(rawValue: rawMode) { self.mode = mode }
         }
         UserDefaults.standard.removeObject(forKey: Saved.restart)
-        if launch.focus == .userClick { reopened() }
+        let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL
+        if launch.focus == .userClick, InstalledApp.carrier(of: bundle) == bundle { reopened() }
     }
 
     func reopened() {
