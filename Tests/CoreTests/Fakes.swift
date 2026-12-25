@@ -57,9 +57,9 @@ actor ScriptedEngine: Engine {
     /// How every background input is refused, with nothing done, while set.
     var backgroundRefusal: EngineError.Refusal?
     var refusesInserts = false
-    /// Name tags whose cursor was ended: like the real engine, calls carrying one are refused until
+    /// Sessions whose cursor was ended: like the real engine, calls carrying one are refused until
     /// its cursor starts again.
-    var ended: Set<String> = []
+    var ended: Set<EngineSession.ID> = []
     /// Runs as the next input lands, then ends that input's cursor: the user pressing Stop while
     /// the action is in flight.
     var stopDuringNextInput: (@Sendable () -> Void)?
@@ -138,11 +138,11 @@ actor ScriptedEngine: Engine {
     }
 
     func read(
-        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+        _ window: Window, session: EngineSession, maxChildren: Int?, deadline: Deadline
     ) async throws(EngineError) -> WindowRead {
         treeReads += 1
         lastReadBudget = deadline.remaining
-        if ended.contains(nameTag) { throw .refused(.sessionEnded) }
+        if ended.contains(session.id) { throw .refused(.sessionEnded) }
         if quit { throw .refused(.appGone) }
         if mainClosed, window.number == self.window.number { throw closeReadError ?? .refused(.windowGone) }
         let body = Element(
@@ -187,15 +187,15 @@ actor ScriptedEngine: Engine {
     }
 
     func screenshot(
-        _ window: Window, nameTag: String, file: URL, longestSide: Int, deadline: Deadline
+        _ window: Window, session: EngineSession, file: URL, longestSide: Int, deadline: Deadline
     ) async throws(EngineError) -> ScreenshotFile {
         ScreenshotFile(path: file.path(percentEncoded: false), width: longestSide, height: longestSide * 3 / 4)
     }
 
     func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, session: EngineSession, deadline: Deadline
     ) async throws(EngineError) {
-        if ended.contains(nameTag) { throw .refused(.sessionEnded) }
+        if ended.contains(session.id) { throw .refused(.sessionEnded) }
         if quit { throw .refused(.appGone) }
         if closeReadError != nil { mainClosed = true }
         if quitsOnNextInput {
@@ -239,7 +239,7 @@ actor ScriptedEngine: Engine {
         if let stop = stopDuringNextInput {
             stopDuringNextInput = nil
             stop()
-            ended.insert(nameTag)
+            ended.insert(session.id)
         }
     }
 
@@ -264,12 +264,12 @@ actor ScriptedEngine: Engine {
         return true
     }
 
-    func startCursor(nameTag: String, deadline: Deadline) async throws(EngineError) {
-        cursors.append(nameTag)
-        ended.remove(nameTag)
+    func startCursor(_ session: EngineSession, deadline: Deadline) async throws(EngineError) {
+        cursors.append(session.nameTag)
+        ended.remove(session.id)
     }
 
-    func endCursor(nameTag: String) async { ended.insert(nameTag) }
+    func endCursor(_ session: EngineSession) async { ended.insert(session.id) }
 
     func shutdown() async {}
 }

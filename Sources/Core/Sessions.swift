@@ -79,7 +79,10 @@ public actor Sessions {
         var focusOwner: ProcessIdentity?
         var lastCall: ContinuousClock.Instant
         var state = SessionState()
-        var nameTag: String { state.nameTag ?? agent.name }
+        /// Replaced the moment it is released: a running call keeps the one it began with, which
+        /// the engine then refuses, and the next call takes this one.
+        var engineSession: EngineSession
+        var nameTag: String { engineSession.nameTag }
         /// A call of this session is running; the next one waits for it.
         var busy = false
         var waiting: [CheckedContinuation<Void, Never>] = []
@@ -87,8 +90,6 @@ public actor Sessions {
         var released: Set<Int32> = []
         /// The app whose user the session is waiting for.
         var waitingIn: String?
-        /// The cursor was ended since the session's last call began, handed to its next call.
-        var cursorEnded = false
         /// Until when its inputs wait: the person was typing while their keyboard was being given
         /// back from one of its apps.
         var pausedUntil: ContinuousClock.Instant?
@@ -149,7 +150,7 @@ public actor Sessions {
         let holder = exclusive ?? conflictingSession(hold, excluding: session)
         guard let holder, let record = records[holder] else { return nil }
         return .windowInUse(
-            app: app.name, holder: record.state.nameTag ?? record.agent.name, window: hold.window?.title)
+            app: app.name, holder: record.nameTag, window: hold.window?.title)
     }
 
     /// A short-lived MCP client can exit between two inputs, before the next sweep.
@@ -276,10 +277,9 @@ public actor Sessions {
             records[session]?.state.released.formUnion(released)
             records[session]?.released = []
         }
-        if records[session]?.cursorEnded == true {
+        if let current = records[session]?.engineSession, records[session]?.state.engineSession != current {
+            records[session]?.state.engineSession = current
             records[session]?.state.cursorShown = false
-            records[session]?.state.cursorEnded = true
-            records[session]?.cursorEnded = false
         }
         return records[session]?.state ?? SessionState()
     }
@@ -452,9 +452,9 @@ public actor Sessions {
             throw .stopped
         }
         if records[session] == nil {
-            var record = Record(agent: agent, lastCall: now)
+            let tag = recentNames.removeValue(forKey: session)?.tag ?? nameTag(for: agent)
+            var record = Record(agent: agent, lastCall: now, engineSession: EngineSession(nameTag: tag))
             record.state.ids = ElementIDs(startingAt: savedIDs.next(for: session))
-            record.state.nameTag = recentNames.removeValue(forKey: session)?.tag ?? nameTag(for: agent)
             records[session] = record
         }
         // The latest agent wins: under T3 Code a thread's key outlives the agent process behind it.
@@ -463,8 +463,8 @@ public actor Sessions {
     }
 
     /// Lets go of the session's apps: every one, or, `leaving` some processes, those no other
-    /// process of the session still uses, or `only` the apps with these pids. The cursor ends with
-    /// the last app.
+    /// process of the session still uses, or `only` the apps with these pids. The engine session ends
+    /// with the last app.
     @discardableResult
     private func release(
         _ session: SessionKey, leaving processes: Set<ProcessIdentity>? = nil, only pids: Set<Int32>? = nil
@@ -482,13 +482,6 @@ public actor Sessions {
             }
         }
         let kept = record.apps.filter { app in !apps.contains(app) }
-        // Stop the preview as soon as the app is released, before the host waits for the cursor.
-        defer {
-            if kept.isEmpty, record.state.cursorShown, !record.cursorEnded, let tag = record.state.nameTag {
-                records[session]?.cursorEnded = true
-                continuation.yield(.released(nameTag: tag))
-            }
-        }
         guard !apps.isEmpty else { return [] }
         records[session]?.apps = kept
         if processes == nil {
@@ -499,7 +492,12 @@ public actor Sessions {
         if kept.isEmpty { records[session]?.waitingIn = nil }
         // Beside the state rather than in it: a running call holds the state and hands it back.
         records[session]?.released.formUnion(apps.map(\.pid))
+        // Stop the preview as soon as the app is released, before the host waits for the cursor.
         publishWorking()
+        if kept.isEmpty {
+            records[session]?.engineSession = EngineSession(nameTag: record.nameTag)
+            continuation.yield(.released(record.engineSession))
+        }
         return apps
     }
 
@@ -585,7 +583,12 @@ public actor Sessions {
 
     /// The name the session's cursor wears, for its asks.
     func nameTag(of session: SessionKey) -> String? {
-        records[session].map { $0.state.nameTag ?? $0.agent.name }
+        records[session]?.nameTag
+    }
+
+    /// The engine session its next call uses, for Front Desk's own looks between calls.
+    func engineSession(of session: SessionKey) -> EngineSession? {
+        records[session]?.engineSession
     }
 
     func agentName(of session: SessionKey) -> String? {

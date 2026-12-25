@@ -48,6 +48,7 @@ build it in CI from the commit pinned in `vendor/cua-driver/pin.env`, with the p
 | 0013 covered by sheet | An element an attached sheet covers is refused as covered, not as gone |
 | 0014 host only | The engine starts only as the app's own child: run any other way, macOS would lend it the app's switches |
 | 0018 background menus and launches | A menu runs in the background for any of the app's windows (focus record, no raise) and for items macOS validates only in an active app (AppKit activation posted to that app alone); its launch guard is no longer reached: the host opens apps itself |
+| 0068 session display name | The engine refuses an ended session's name for good, so the host sends `<name tag>#<id>`; the cursor draws only the name and takes its colour from it |
 
 People and agents never see the engine's name: it is renamed in the bundle, and `scripts/check`
 keeps it out of UI text, CLI output, Problems and the skill. This page, the README and the notices
@@ -163,6 +164,8 @@ Actors own mutable state (`Sessions`, `CuaDriverEngine`); the UI is `@MainActor`
 | agent / agent app | the AI program / the app it runs in (T3 Code, Codex, Claude) |
 | user | the person at the Mac |
 | session | one agent conversation's use of the Mac, keyed by its thread ID |
+| engine session | what the engine calls a session: one stretch of work, from a session's first read until its last app is released. Each has an ID of its own, never used again |
+| name tag | the name a session's cursor, tile and Recently rows show ("Claude 1"). Only a label: the same name is worn again later |
 | call | one agent-visible request: a command, a batch, or a `js` run |
 | lease | one session's hold on a window (or on the app menu when no window is open); another session gets `window_in_use` for a conflicting action |
 | Stop | the user ends an agent's work (⌃⌘⎋, the menu, the live view) |

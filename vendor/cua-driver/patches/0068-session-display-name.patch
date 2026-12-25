@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Front Desk contributors <contributors@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:00:00 +0000
+Subject: [PATCH] Draw a session's name without its unique id
+
+An ended session's name stays refused, so a host that shows one name for
+several sessions in turn names each "<name>#<id>". The cursor's label, mark
+and colour come from the name alone.
+
+---
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/session_badge.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/session_badge.rs
+index 3650252..3b56c96 100644
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/session_badge.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/session_badge.rs
+@@ -169,6 +169,13 @@ fn ellipsize_to_width(
+     text_bounds(&layout).map(|bounds| ("…".to_owned(), bounds))
+ }
+ 
++/// The part of a session name that is drawn: what comes before its last `#`.
++/// A host that shows the same name again for new work appends a unique id
++/// there, because an ended session's name stays refused.
++pub fn session_display_name(session: &str) -> &str {
++    session.rsplit_once('#').map_or(session, |(name, _)| name)
++}
++
+ /// Convert an untrusted public session label into compact display text.
+ ///
+ /// Controls are removed, all whitespace runs collapse to one ASCII space,
+@@ -177,7 +184,7 @@ fn ellipsize_to_width(
+ pub fn sanitize_session_label(input: &str) -> Option<String> {
+     let mut normalized = String::new();
+     let mut pending_space = false;
+-    for character in input.chars() {
++    for character in session_display_name(input).chars() {
+         if character.is_control() {
+             continue;
+         }
+@@ -638,6 +645,10 @@ mod tests {
+             Some("Research run".to_owned())
+         );
+         assert_eq!(sanitize_session_label("\n\t"), None);
++        assert_eq!(
++            sanitize_session_label("Claude 1#0B7D3C52-6E1F-4C0A-9D52-0F6A2B1C7E11"),
++            Some("Claude 1".into())
++        );
+         let long = sanitize_session_label("abcdefghijklmnopqrstuvwxyz0123456789").unwrap();
+         assert_eq!(long.chars().count(), MAX_SESSION_LABEL_CHARS);
+         assert!(long.ends_with('…'));
+diff --git a/libs/cua-driver/rust/crates/cursor-overlay/src/theme.rs b/libs/cua-driver/rust/crates/cursor-overlay/src/theme.rs
+index dda956f..547238c 100644
+--- a/libs/cua-driver/rust/crates/cursor-overlay/src/theme.rs
++++ b/libs/cua-driver/rust/crates/cursor-overlay/src/theme.rs
+@@ -41,6 +41,8 @@ const SESSION_CURSOR_FILLS: &[[u8; 4]] = &[
+ /// hash into the former multi-cursor palette so concurrent runs are visually
+ /// distinct without accepting an agent-controlled styling argument.
+ pub fn session_fill_rgba(session_id: &str) -> [u8; 4] {
++    // One name keeps one colour, whichever session wears it.
++    let session_id = crate::session_badge::session_display_name(session_id);
+     if session_id.is_empty() || session_id == "default" {
+         return DEFAULT_CURSOR_FILL;
+     }
+@@ -251,6 +253,8 @@ mod tests {
+         assert_eq!(session_fill_rgba("agent-1"), session_fill_rgba("agent-1"));
+         assert_ne!(session_fill_rgba("agent-1"), session_fill_rgba("agent-2"));
+         assert_ne!(session_fill_rgba("agent-2"), DEFAULT_CURSOR_FILL);
++        assert_eq!(session_fill_rgba("Claude 1#0B7D3C52"), session_fill_rgba("Claude 1#5F21A9E4"));
++        assert_eq!(session_fill_rgba("Claude 1#0B7D3C52"), session_fill_rgba("Claude 1"));
+     }
+ 
+     #[test]

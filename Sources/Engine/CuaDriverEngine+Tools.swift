@@ -46,13 +46,14 @@ extension CuaDriverEngine {
     }
 
     public func read(
-        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+        _ window: Window, session: EngineSession, maxChildren: Int?, deadline: Deadline
     ) async throws(EngineError) -> WindowRead {
         var arguments: [String: JSONValue] = [
             "pid": .number(Double(window.pid)), "window_id": .number(Double(window.number)),
             "tree_format": .string("elements"), "include_screenshot": .bool(false),
             "max_elements": .number(Double(Limits.readElements)),
-            "timeout_ms": .number(Double(Timing.readWalk.timeInterval * 1000)), "session": .string(nameTag),
+            "timeout_ms": .number(Double(Timing.readWalk.timeInterval * 1000)),
+            "session": .string(EngineInputs.sessionName(session)),
         ]
         if let maxChildren { arguments["max_children"] = .number(Double(maxChildren)) }
         let result = try await callTool("get_window_state", arguments, deadline)
@@ -70,7 +71,7 @@ extension CuaDriverEngine {
     }
 
     public func screenshot(
-        _ window: Window, nameTag: String, file: URL, longestSide: Int, deadline: Deadline
+        _ window: Window, session: EngineSession, file: URL, longestSide: Int, deadline: Deadline
     ) async throws(EngineError) -> ScreenshotFile {
         let capture = try await captureWindow(for: window, deadline: deadline)
         guard !PrivateText.containsSecret(capture.title) else { throw .refused(.screenshotTitleRedacted) }
@@ -82,7 +83,8 @@ extension CuaDriverEngine {
                 "include_accessibility_tree": .bool(false),
                 "screenshot_out_file": .string(file.path(percentEncoded: false)),
                 "screenshot_format": .string("jpeg"), "screenshot_quality": .number(80),
-                "max_image_dimension": .number(Double(longestSide)), "session": .string(nameTag),
+                "max_image_dimension": .number(Double(longestSide)),
+                "session": .string(EngineInputs.sessionName(session)),
             ], deadline)
         let structured = result["structuredContent"]
         guard let path = structured?["screenshot_file_path"]?.stringValue,
@@ -90,7 +92,7 @@ extension CuaDriverEngine {
             let height = structured?["screenshot_height"]?.numberValue
         else { throw .refused(.other(code: "no_screenshot")) }
         let current = ScreenshotTarget.Frame.current(capture)
-        captures[nameTag, default: [:]][window] = ScreenshotTarget(
+        captures[session.id, default: [:]][window] = ScreenshotTarget(
             window: capture, geometry: geometry == current ? geometry : nil)
         return ScreenshotFile(path: path, width: Int(width), height: Int(height))
     }
@@ -128,9 +130,9 @@ extension CuaDriverEngine {
     /// One input in the background, to the app where it is. No foreground delivery exists: the
     /// engine's `bring_to_front` is called only to give the person's own window its keyboard back.
     public func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, session: EngineSession, deadline: Deadline
     ) async throws(EngineError) {
-        let screenshot = input.isPixel ? destination.window.flatMap { captures[nameTag]?[$0] } : nil
+        let screenshot = input.isPixel ? destination.window.flatMap { captures[session.id]?[$0] } : nil
         if input.isPixel, screenshot == nil { throw .refused(.screenshotContextMissing) }
         var (tool, arguments) = EngineInputs.call(for: input, to: destination, pixels: screenshot?.window)
         if EngineInputs.skipsWindowReport(input) {
@@ -145,7 +147,8 @@ extension CuaDriverEngine {
             arguments["post_action_wait"] = .string("verify")
         }
         _ = try await callTool(
-            tool, arguments.merging(["session": .string(nameTag)]) { ours, _ in ours }, deadline,
+            tool, arguments.merging(["session": .string(EngineInputs.sessionName(session))]) { ours, _ in ours },
+            deadline,
             mutation: Mutation(
                 destination: destination, appWide: input.requiresWholeApp || destination.window == nil,
                 usesKeyboard: input.usesAppKeyboard),
@@ -161,11 +164,11 @@ extension CuaDriverEngine {
         _ = try await callTool("bring_to_front", arguments, deadline)
     }
 
-    public func startCursor(nameTag: String, deadline: Deadline) async throws(EngineError) {
+    public func startCursor(_ session: EngineSession, deadline: Deadline) async throws(EngineError) {
         _ = try await callTool(
             "start_session",
             [
-                "session": .string(nameTag),
+                "session": .string(EngineInputs.sessionName(session)),
                 "cursor_motion": .object([
                     "style": .string("spring_settle"), "timing": .string("fixed"),
                     "glide_duration_ms": .number(Timing.cursorGlideMilliseconds),
@@ -178,10 +181,12 @@ extension CuaDriverEngine {
         if Log.timingEnabled { Log.timing.info("Presence cursor started") }
     }
 
-    public func endCursor(nameTag: String) async {
-        captures.removeValue(forKey: nameTag)
+    public func endCursor(_ session: EngineSession) async {
+        captures.removeValue(forKey: session.id)
         do {
-            _ = try await callTool("end_session", ["session": .string(nameTag)], Deadline(fromNow: Timing.engineCall))
+            _ = try await callTool(
+                "end_session", ["session": .string(EngineInputs.sessionName(session))],
+                Deadline(fromNow: Timing.engineCall))
             if Log.timingEnabled { Log.timing.info("Presence cursor retired") }
         } catch {
             Log.engine.error("Could not end an agent cursor: \(String(describing: error), privacy: .public)")

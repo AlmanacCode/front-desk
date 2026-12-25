@@ -292,11 +292,12 @@ public struct Call: Sendable {
     ) async throws -> Revision {
         try await checkTarget(SessionState.Focus(app: app, window: window))
         try await checkNotHeld(window)
-        let tag = await label(&run)
+        let engineSession = engineSession(run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
         let readStarted = clock.now()
         let readDeadline = min(engineDeadline, limit ?? deadline)
-        let read = try await engine.read(window, nameTag: tag, maxChildren: maxChildren, deadline: readDeadline)
+        let read = try await engine.read(
+            window, session: engineSession, maxChildren: maxChildren, deadline: readDeadline)
         run.trace.add("read", since: readStarted, now: clock.now())
         let revision = Revision(read, previous: run.state.revisions[window], ids: &run.state.ids, cut: cutValue)
         run.state.store(revision)
@@ -313,23 +314,8 @@ public struct Call: Sendable {
         }
     }
 
-    func nameTag(_ run: Progress) -> String {
-        run.state.nameTag ?? agent.name
-    }
-
-    /// The name tag for an engine call. After a release the engine refuses calls that carry the
-    /// ended tag, so the cursor is started again first.
-    func label(_ run: inout Progress) async -> String {
-        let tag = nameTag(run)
-        guard run.state.cursorEnded else { return tag }
-        do {
-            try await engine.startCursor(nameTag: tag, deadline: engineDeadline)
-            run.state.cursorEnded = false
-            run.state.cursorShown = true
-        } catch {
-            Log.engine.error("The agent cursor did not start again: \(String(describing: error), privacy: .private)")
-        }
-        return tag
+    func engineSession(_ run: Progress) -> EngineSession {
+        run.state.engineSession ?? EngineSession(nameTag: agent.name)
     }
 
     /// Whether the engine refused because the user stopped this agent while the call was on its way:
@@ -387,12 +373,12 @@ public struct Call: Sendable {
         } catch  where DiskSpace.exhausted(error) {
             throw Problem.diskFull()
         }
-        let tag = await label(&run)
+        let engineSession = engineSession(run)
         guard await sessions.admits(session, agent: agent, at: clock.now()) else { throw SessionError.stopped }
         let capture: ScreenshotFile
         do {
             capture = try await engine.screenshot(
-                window, nameTag: tag, file: files.newFile("shot", extension: "jpg"),
+                window, session: engineSession, file: files.newFile("shot", extension: "jpg"),
                 longestSide: Self.longestSide(Self.frame(of: window, in: run.state)), deadline: engineDeadline)
         } catch .refused(.screenAccessOff) {
             throw CallError.screenAccessOff

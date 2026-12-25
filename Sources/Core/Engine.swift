@@ -6,8 +6,8 @@ public import Wire
 
 /// The reading-and-input layer: a child process the host starts and talks to. A protocol because
 /// that process is a boundary we do not own; its conformers are the adapter in the `Engine`
-/// module and the tests' fake. Every call takes a deadline; actions take the session's name tag,
-/// which the agent cursor shows while it glides to each target before the input.
+/// module and the tests' fake. Every call takes a deadline; reads and actions take the
+/// engine session, whose name the agent cursor shows while it glides to each target before the input.
 public protocol Engine: Sendable {
     /// Its version, and whether macOS attributes it to the host. Starts it if it is not running.
     func health(deadline: Deadline) async throws(EngineError) -> EngineHealth
@@ -20,18 +20,18 @@ public protocol Engine: Sendable {
 
     /// The window's elements. Pass nil to walk each list without a child limit.
     func read(
-        _ window: Window, nameTag: String, maxChildren: Int?, deadline: Deadline
+        _ window: Window, session: EngineSession, maxChildren: Int?, deadline: Deadline
     ) async throws(EngineError) -> WindowRead
 
     /// A JPEG of the window at `file`, its longest side at most `longestSide` pixels.
     func screenshot(
-        _ window: Window, nameTag: String, file: URL, longestSide: Int, deadline: Deadline
+        _ window: Window, session: EngineSession, file: URL, longestSide: Int, deadline: Deadline
     ) async throws(EngineError) -> ScreenshotFile
 
     /// One input, to the app where it is. Never brings an app forward: an input the app takes only
     /// in front is refused with `.needsForeground`, with nothing sent.
     func perform(
-        _ input: EngineInput, to destination: Destination, nameTag: String, deadline: Deadline
+        _ input: EngineInput, to destination: Destination, session: EngineSession, deadline: Deadline
     ) async throws(EngineError)
 
     /// Gives the person's app the keyboard back: makes `window` (its focused window) key again
@@ -43,11 +43,11 @@ public protocol Engine: Sendable {
     /// whether any call was in flight. The next call starts a new child.
     func cancelInFlight() async -> Bool
 
-    /// Shows the agent cursor for a session, wearing `nameTag`.
-    func startCursor(nameTag: String, deadline: Deadline) async throws(EngineError)
+    /// Shows the agent cursor for a session, wearing its name tag.
+    func startCursor(_ session: EngineSession, deadline: Deadline) async throws(EngineError)
 
     /// Hides a session's agent cursor and forgets the session's engine state.
-    func endCursor(nameTag: String) async
+    func endCursor(_ session: EngineSession) async
 
     /// Ends the running child, for a host that is quitting.
     func shutdown() async

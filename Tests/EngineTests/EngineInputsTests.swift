@@ -15,6 +15,16 @@ struct EngineInputsTests {
         EngineInputs.call(for: input, to: .window(window), pixels: pixels ?? window)
     }
 
+    @Test func sessionsWithOneNameAreDifferentSessionsToTheEngine() {
+        let ended = EngineInputs.sessionName(EngineSession(nameTag: "Claude 1"))
+        let next = EngineInputs.sessionName(EngineSession(nameTag: "Claude 1"))
+        #expect(ended != next)
+        // The engine shows what comes before the last `#`.
+        for name in [ended, next] {
+            #expect(name.lastIndex(of: "#").map { name[..<$0] } == "Claude 1")
+        }
+    }
+
     @Test func missingScreenshotContextIsAPreDispatchRefusal() {
         let result: JSONValue = .object([
             "isError": .bool(true),

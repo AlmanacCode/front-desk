@@ -231,7 +231,7 @@ final class HostApp: NSObject, NSApplicationDelegate {
         refreshSwitches(at: .now)
         Task { [weak self, model, sessions, engine, liveView, askDesk] in
             for await event in sessions.events {
-                if case .released(let nameTag) = event { await engine.endCursor(nameTag: nameTag) }
+                if case .released(let session) = event { await engine.endCursor(session) }
                 model.apply(event)
                 liveView.apply(event)
                 if case .asks(let asks) = event { askDesk.apply(asks) }

@@ -178,7 +178,7 @@ struct AskLoopTests {
         await engine.refusingBackground(nil)
         // The person does the step: the note changes.
         _ = try await engine.perform(
-            .setValue(ElementLocator("body"), "Milk, eggs"), to: .app(7), nameTag: "x",
+            .setValue(ElementLocator("body"), "Milk, eggs"), to: .app(7), session: EngineSession(nameTag: "x"),
             deadline: Deadline(fromNow: .seconds(5)))
         await sessions.finish(id, .personSaidDone, at: clock.now)
         let waited = await run("wait", .wait(ask: nil, seconds: nil), engine: engine, sessions: sessions)

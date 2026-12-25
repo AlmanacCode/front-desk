@@ -10,8 +10,8 @@ public enum SessionEvent: Sendable, Equatable {
     case working([WorkingSession])
     /// Something the user should be able to look back on in Recently.
     case happened(RecentEntry)
-    /// A session let go of its apps: the agent cursor wearing `nameTag` should go.
-    case released(nameTag: String)
+    /// A session let go of its last app: its engine session and agent cursor should go.
+    case released(EngineSession)
     /// A call of the session showed the agent this window, which it is working in now. The live
     /// view puts the session's tile on it and brings that tile to the front.
     case workingIn(WorkingWindow)

@@ -24,14 +24,14 @@ struct SessionsTests {
             (anotherCodexThread, codex, "Codex 2"),
         ] {
             let state = try await sessions.checkOut(thread, agent: agent, at: start)
-            #expect(state.nameTag == name)
+            #expect(state.engineSession?.nameTag == name)
             await sessions.checkIn(thread, state: state, at: start)
         }
 
         try await sessions.acquire(mail, for: codexThread, agent: codex, at: start)
         _ = try await sessions.end(codexThread, agent: codex, at: start)
         let resumed = try await sessions.checkOut(codexThread, agent: codex, at: start)
-        #expect(resumed.nameTag == "Codex 1")
+        #expect(resumed.engineSession?.nameTag == "Codex 1")
         await sessions.checkIn(codexThread, state: resumed, at: start)
     }
 
@@ -200,15 +200,16 @@ struct SessionsTests {
         try await sessions.acquire(mail, for: claudeThread, agent: claude, at: start)
         await sessions.stopped(stops.stopAll(at: start + .seconds(1)), at: start + .seconds(1))
         var events: [SessionEvent] = []
-        for await event in sessions.events.prefix(3) {
+        for await event in sessions.events.prefix(4) {
             events.append(event)
         }
         #expect(events[0] == .working([WorkingSession(session: claudeThread, nameTag: "Claude 1", apps: ["Mail"])]))
         #expect(events[1] == .working([]))
-        guard case .happened(let entry) = events[2] else {
-            Issue.record("no Recently entry")
+        guard case .released(let ended) = events[2], case .happened(let entry) = events[3] else {
+            Issue.record("no release, or no Recently entry")
             return
         }
+        #expect(ended.nameTag == "Claude 1")
         #expect(entry.nameTag == "Claude 1" && entry.app == "Mail" && entry.step == .stoppedByUser)
     }
 
